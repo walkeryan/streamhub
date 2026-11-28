@@ -35,6 +35,30 @@ GAME = (
             ("Herons at Otters", "Otters", "Herons"),
         ),
         ("The Herons travel to Lakeside Arena to face the Otters.", ("Herons at Otters", "Otters", "Herons")),
+        # "A and B meet at <ground>": both sides lead the sentence and the ground is not a side.
+        (
+            "The Herons (6-5, 3-5 League) and the No. 21 Otters (7-4, 5-3 League) meet at Lakeside Bowl. "
+            "Herons broke a two-game skid.",
+            ("Herons vs Otters", "Herons", "Otters"),
+        ),
+        ("The Herons (6-5) and the Otters (6-5) battle at Lane Field.", ("Herons vs Otters", "Herons", "Otters")),
+        ("The Herons and the No. 5 Otters face off at Lakeside Bowl.", ("Herons vs Otters", "Herons", "Otters")),
+        ("Herons and Otters meet.", ("Herons vs Otters", "Herons", "Otters")),
+        (
+            "The Herons (5-6) face off against the Otters (5-6, 2-5 League) at Lakeside Bowl in Halden.",
+            ("Herons vs Otters", "Herons", "Otters"),
+        ),
+        # A visit "for a ... game" is a game, however the league is spelt out.
+        (
+            "The Halden Herons visit the No. 10 Lakeside Otters for an NCAA Division I FBS conference game. "
+            "The Halden Herons lost 40-21.",
+            ("Halden Herons at Lakeside Otters", "Lakeside Otters", "Halden Herons"),
+        ),
+        ("The Herons visit the Otters for a League game.", ("Herons at Otters", "Otters", "Herons")),
+        # Presenters meet to talk, and a place is still not a side.
+        ("Jo Smith and Sam Lee meet to discuss the week's games.", None),
+        ("Jo Smith, Sam Lee and Pat Roe present all the day's news.", None),
+        ("The Herons visit the Sunshine State for a conference game against the Otters.", None),
         # "visit" a place is not a game; a studio show "hosts" experts.
         ("The Herons visit the Sunshine State for a battle with the Otters.", None),
         ("Jo Smith hosts Network's top experts for a daily discussion.", None),
@@ -86,6 +110,28 @@ async def test_sports_events_show_and_group_a_described_game_and_search_finds_it
     assert (await sports_events(api.c.channels, api.profile_id, now=now(), language="all", days=2, q="riverside"))[
         "total"
     ] == 0
+
+
+async def test_stations_whose_guide_says_two_sides_meet_are_one_game_with_every_feed(api: Api) -> None:
+    meet = (
+        "The Herons (6-5, 3-5 League) and the No. 21 Otters (7-4, 5-3 League) meet at Lakeside Bowl. "
+        "Herons broke a two-game skid."
+    )
+    stations = [("fox1", "Station One", 1055), ("fox2", "Station Two", 1186), ("fox3", "Station Three", 1203)]
+    await seed(
+        api,
+        *(channel(key, name, number) for key, name, number in stations),
+        *(
+            programme(key, "Live: College Football", timedelta(hours=3), 210, description=meet, category="Sports")
+            for key, _, _ in stations
+        ),
+    )
+    day = now().astimezone().date()
+    data = await sports_events(api.c.channels, api.profile_id, now=now(), language="all", days=2, date=day.isoformat())
+    assert [e["title"] for e in data["events"]] == ["Herons vs Otters"]
+    assert [f["channel_number"] for f in data["events"][0]["feeds"]] == [1055, 1186, 1203]
+    found = await sports_events(api.c.channels, api.profile_id, now=now(), language="all", days=2, q="otters")
+    assert [e["title"] for e in found["events"]] == ["Herons vs Otters"]
 
 
 async def test_sports_on_now_shows_the_described_matchup(api: Api) -> None:

@@ -139,15 +139,23 @@ _SIDE = (
     r"(?:[Tt]he\s+)?(?:undefeated\s+)?(?:(?:[Nn]o\.|#)\s*\d+\s+)?([A-Z0-9][\w.'&-]*(?:\s+(?:[A-Z0-9][\w.'&-]*|of))*)"
 )
 _HOME_FIRST = ("host", "hosts", "welcome", "welcomes")
-_EVEN = ("take on", "takes on", "face", "faces", "meet", "meets", "battle", "battles", "play", "plays")
+_EVEN = (
+    *("take on", "takes on", "face off against", "faces off against", "face", "faces"),
+    *("meet", "meets", "battle", "battles", "play", "plays"),
+)
 _VERBS = "|".join(re.escape(v) for v in sorted((*_HOME_FIRST, *_EVEN, "visit", "visits"), key=len, reverse=True))
 _LEAD_MATCHUP = re.compile(rf"^\s*{_SIDE}\s+(?P<verb>{_VERBS})\s+{_SIDE}(?P<rest>.*)$")
 # "A travel to Pasadena to take on B": B is the side, Pasadena only where they play.
 _TRAVEL = re.compile(
     rf"^\s*{_SIDE}\s+(?:travels?|heads?)\s+to\s+[^.]*?\s+to\s+(?:take on|face|meet|play|battle)\s+{_SIDE}(?P<rest>.*)$"
 )
-# After "visit X" a game goes on with where or when; "visit the Sunshine State for a..." is a place.
-_AFTER_VISIT = re.compile(r"^(?:$|[,;:]|\s+(?:at|in|on|this|tonight|today)\b)")
+# "A and B meet at <ground>": both sides lead the sentence and the verb follows them.
+_PAIR = re.compile(rf"^\s*{_SIDE}\s+and\s+{_SIDE}\s+(?:meet|battle|clash|face off|square off|play)(?P<rest>.*)$")
+# After "visit X" or "A and B meet" a game goes on with where or when; "visit the Sunshine State
+# for a..." is a place, and presenters "meet to discuss".
+_WHERE_OR_WHEN = re.compile(r"^(?:$|[,;:]|\s+(?:at|in|on|this|tonight|today)\b)")
+# "visit X for an <league> conference game": the sentence ends on the game, so X is the side.
+_FOR_A_GAME = re.compile(r"^\s+for\s+an?\s+[^,;:]*\bgame$")
 # Capitalised words that end a side without being part of it: "host the Badgers Saturday".
 _NOT_A_NAME = re.compile(
     r"(?:\s+(?:of|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Tonight|Today|In|On|At))+$"
@@ -166,20 +174,25 @@ def description_matchup(description: str | None) -> tuple[str, str | None, str |
 
     "A host B" is "B at A" with A at home, "A visit B" and "A travel to <place> to take on B" are
     "A at B", and an even verb ("take on", "face", "meet") is "A vs B" as a title would put it.
+    "A and B meet at <ground>" is "A vs B" too: the ground does not say whose it is.
     Rankings and records are not names. Anything else names no sides.
     """
     if not description:
         return None
     sentence = _SENTENCE_END.split(_RECORD.sub("", description[:400]), maxsplit=1)[0]
     travel = _TRAVEL.match(sentence)
-    found = travel or _LEAD_MATCHUP.match(sentence)
+    pair = None if travel else _PAIR.match(sentence)
+    found = travel or pair or _LEAD_MATCHUP.match(sentence)
     if not found:
         return None
-    first, second = _side(found.group(1)), _side(found.group(2 if travel else 3))
+    first, second = _side(found.group(1)), _side(found.group(2 if travel or pair else 3))
     if first is None or second is None or first.casefold() == second.casefold():
         return None
-    verb = "travel" if travel else found.group("verb")
-    if verb in ("visit", "visits") and not _AFTER_VISIT.match(found.group("rest")):
+    rest = found.group("rest")
+    verb = "travel" if travel else "meet" if pair else found.group("verb")
+    if pair and not _WHERE_OR_WHEN.match(rest):
+        return None
+    if verb in ("visit", "visits") and not (_WHERE_OR_WHEN.match(rest) or _FOR_A_GAME.match(rest)):
         return None
     if verb in _HOME_FIRST:
         return f"{second} at {first}", first, second
