@@ -16,11 +16,13 @@ export function RecordingIssueDialog({ id, positionMs, onClose }: { id: string; 
     onSuccess: () => { toast(`Recording report received at ${fmtDuration(positionMs / 1000)}.`, 'success'); onClose() },
   })
   return <Modal open onClose={onClose} title="Report a recording issue" firstFocusKey="issue:wrong_programme" variant="sheet" testId="recording-issue">
-    <p>Playback position · {fmtDuration(positionMs / 1000)}</p>
+    <p className="muted">Playback position · {fmtDuration(positionMs / 1000)}</p>
     <div className="lib-chips">{(Object.keys(reasons) as Category[]).map(key =>
       <Chip key={key} focusKey={`issue:${key}`} pressed={category === key} onEnter={() => setCategory(key)}>{reasons[key]}</Chip>)}</div>
-    {send.error && <p role="alert">The report could not be sent. Try again.</p>}
-    <div className="lib-chips"><Button focusKey="issue:submit" primary disabled={send.isPending} onEnter={() => send.mutate()}>Send report</Button>
-      <Button focusKey="issue:close" onEnter={onClose}>Cancel</Button></div>
+    {send.error && <p className="lib-alert" role="alert">The report could not be sent. Try again.</p>}
+    <div className="lib-actions">
+      <Button focusKey="issue:submit" primary disabled={send.isPending} onEnter={() => send.mutate()}>Send report</Button>
+      <Button focusKey="issue:close" ghost onEnter={onClose}>Cancel</Button>
+    </div>
   </Modal>
 }

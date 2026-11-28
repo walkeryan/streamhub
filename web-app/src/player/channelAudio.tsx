@@ -5,6 +5,7 @@ import type { PlaybackOption } from '../api/types'
 import { useSession } from '../store/session'
 import { Button, Modal } from '../components/ui'
 import { languageName } from '../lib/util'
+import { FocusGroup } from '../nav/Focusable'
 import type { PlaybackReq } from './usePlayback'
 
 const MAX_NAMED = 3
@@ -43,17 +44,25 @@ export function ChannelAudioPrompt({ audio, onChoose, onCancel }: {
   audio: ReturnType<typeof useChannelAudio>; onChoose: (option: PlaybackOption, explicit: boolean) => void; onCancel: () => void;
 }) {
   return <Modal open={audio.blocked} onClose={onCancel} title="Choose channel audio" firstFocusKey="channel-audio:cancel" wide>
-    {audio.query.isPending ? <p role="status">Checking audio evidence before starting playback…</p> : audio.query.error ? <>
-      <p role="alert">Audio could not be checked. No new stream has started.</p>
-      <Button focusKey="channel-audio:retry" onEnter={() => void audio.query.refetch()}>Retry audio check</Button>
-    </> : <>
-      <p>Preferred audio: {audio.query.data?.preferred_languages.map(languageName).join(', ') || 'All languages'}. A provider name or language hint does not prove spoken audio.</p>
-      <p className="label">Choosing a source below explicitly accepts its listed audio for this playback. Cancel leaves this playback request without starting a new stream.</p>
-      {audio.query.data?.options.map((option) => <Button key={option.variant_id} focusKey={`channel-audio:${option.variant_id}`} onEnter={() => onChoose(option, option.variant_id !== audio.query.data?.automatic_variant_id)}>
-        <span>Play {option.source_name} · {audioDescription(option)}{option.language_hint ? ` · Provider hint: ${languageName(option.language_hint)}` : ''}<br /><span className="label">{option.provider_label}</span></span>
-      </Button>)}
-      {!audio.query.data?.options.length && <p>No authorized channel source is available.</p>}
+    {audio.query.isPending ? <p role="status" className="muted">Checking audio evidence before starting playback…</p>
+      : audio.query.error ? <p role="alert" className="acct-error">Audio could not be checked. No new stream has started.</p> : <>
+      <p className="acct-note">Preferred audio: {audio.query.data?.preferred_languages.map(languageName).join(', ') || 'All languages'}. A provider name or language hint does not prove spoken audio.</p>
+      <p className="acct-small">Choosing a source below explicitly accepts its listed audio for this playback. Cancel leaves this playback request without starting a new stream.</p>
+      {!!audio.query.data?.options.length && <FocusGroup focusKey="channel-audio:options" className="acct-list">
+        {audio.query.data.options.map((option) => <Button key={option.variant_id} focusKey={`channel-audio:${option.variant_id}`} className="secret-choice" onEnter={() => onChoose(option, option.variant_id !== audio.query.data?.automatic_variant_id)}>
+          <span className="flex flex-col">
+            <strong>Play {option.source_name}</strong>
+            <span className="acct-small">{audioDescription(option)}{option.language_hint ? ` · Provider hint: ${languageName(option.language_hint)}` : ''}</span>
+            <span className="acct-small">{option.provider_label}</span>
+          </span>
+        </Button>)}
+      </FocusGroup>}
+      {!audio.query.data?.options.length && <p className="muted">No authorized channel source is available.</p>}
     </>}
-    <Button focusKey="channel-audio:cancel" onEnter={onCancel}>Cancel playback</Button>
+    {/* Cancel stays under the sources and takes the focus first: Up from it reaches the last source. */}
+    <div className="acct-actions">
+      {!audio.query.isPending && audio.query.error && <Button focusKey="channel-audio:retry" primary onEnter={() => void audio.query.refetch()}>Retry audio check</Button>}
+      <Button focusKey="channel-audio:cancel" ghost onEnter={onCancel}>Cancel playback</Button>
+    </div>
   </Modal>
 }

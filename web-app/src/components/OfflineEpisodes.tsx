@@ -4,7 +4,9 @@ import { useMe } from '../api/me'
 import { inShell } from '../shell'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
-import { Button } from './ui'
+import { GlassIconButton } from '../ds'
+import { FocusGroup } from '../nav/Focusable'
+import { Button, Chip } from './ui'
 
 type Preferences = { enabled: boolean; wifi: boolean; mib: number }
 interface OfflineStore {
@@ -93,51 +95,58 @@ export function OfflineSettings() {
     setPrefs(value)
   }
   return (
-    <section className="acct-section" aria-label="Offline episodes">
-      <h3 className="acct-kicker">Offline episodes</h3>
-      <p>
-        Save the next episode from a library that allows downloads. Copies stay available on this device for up to
-        24 hours.
-      </p>
-      <Button pressed={prefs.enabled} onEnter={() => change({ enabled: !prefs.enabled })}>
-        {prefs.enabled ? 'Next episode downloads on' : 'Enable next episode downloads'}
-      </Button>
+    <section className="acct-group" aria-label="Offline episodes" data-testid="offline-setting">
+      <section className="acct-field">
+        <h3 className="acct-kicker">Offline episodes</h3>
+        <FocusGroup focusKey="pb:offline" className="acct-chips">
+          <Chip focusKey="pbo:offline:on" pressed={prefs.enabled} onEnter={() => change({ enabled: true })}>On</Chip>
+          <Chip focusKey="pbo:offline:off" pressed={!prefs.enabled} onEnter={() => change({ enabled: false })}>Off</Chip>
+        </FocusGroup>
+        <p className="acct-small">
+          Save the next episode from a library that allows downloads. Copies stay available on this device for up to
+          24 hours.
+        </p>
+      </section>
       {prefs.enabled && (
         <>
-          <Button pressed={prefs.wifi} onEnter={() => change({ wifi: !prefs.wifi })}>
-            {prefs.wifi ? 'Wi-Fi only' : 'Any network'}
-          </Button>
-          <label>
-            Device storage limit{' '}
-            <select
-              aria-label="Download storage limit"
-              value={prefs.mib}
-              onChange={(e) => change({ mib: Number(e.target.value) })}
-            >
+          <section className="acct-field">
+            <h3 className="acct-kicker">Download over</h3>
+            <FocusGroup focusKey="pb:offline-net" className="acct-chips">
+              <Chip focusKey="pbo:offline-net:wifi" pressed={prefs.wifi} onEnter={() => change({ wifi: true })}>Wi-Fi only</Chip>
+              <Chip focusKey="pbo:offline-net:any" pressed={!prefs.wifi} onEnter={() => change({ wifi: false })}>Any network</Chip>
+            </FocusGroup>
+            {prefs.wifi && !store.onWifi() && (
+              <p className="acct-small">Waiting for confirmed Wi-Fi. Choose Any network to allow downloads on this connection.</p>
+            )}
+          </section>
+          <section className="acct-field">
+            <h3 className="acct-kicker">Device storage limit</h3>
+            <FocusGroup focusKey="pb:offline-limit" className="acct-chips" role="group" label="Download storage limit">
               {[250, 512, 1024, 2048].map((mib) => (
-                <option key={mib} value={mib}>
+                <Chip key={mib} focusKey={`pbo:offline-limit:${mib}`} pressed={prefs.mib === mib} onEnter={() => change({ mib })}>
                   {mib} MiB
-                </option>
+                </Chip>
               ))}
-            </select>
-          </label>
-          {prefs.wifi && !store.onWifi() && (
-            <p>Waiting for confirmed Wi-Fi. Choose Any network to allow downloads on this connection.</p>
-          )}
+            </FocusGroup>
+          </section>
         </>
       )}
-      <Button
-        onEnter={() => {
-          window.location.assign('/offline/index.html')
-        }}
-      >
-        Open downloads
-      </Button>
+      <div className="acct-actions">
+        <Button
+          focusKey="pb:offline:open"
+          onEnter={() => {
+            window.location.assign('/offline/index.html')
+          }}
+        >
+          Open downloads
+        </Button>
+      </div>
     </section>
   )
 }
 
-export function OfflineEpisodeAction({ id }: { id: string }) {
+/** The title page's download control: one of the glass buttons beside Play, so it carries no words of its own. */
+export function OfflineEpisodeAction({ id, focusKey }: { id: string; focusKey: string }) {
   const profile = useSession((s) => s.profile?.id)
   const me = useMe()
   const [busy, setBusy] = useState(false)
@@ -157,9 +166,15 @@ export function OfflineEpisodeAction({ id }: { id: string }) {
     }
   }
   return (
-    <Button disabled={busy} onEnter={() => void save()}>
-      {busy ? 'Saving episode…' : 'Download episode'}
-    </Button>
+    <GlassIconButton
+      focusKey={focusKey}
+      icon="download"
+      label={busy ? 'Saving episode…' : 'Download episode'}
+      disabled={busy}
+      status={busy ? 'busy' : undefined}
+      onEnter={() => void save()}
+      testId="title-offline"
+    />
   )
 }
 

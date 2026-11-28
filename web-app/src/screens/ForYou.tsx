@@ -69,11 +69,11 @@ function PersonalFeed({ profile }: { profile: string }) {
     </PageHeader>
     {joint ? <>
       {together.error && <ErrorState error={together.error} onRetry={() => void together.refetch()} />}
-      {together.data && <><div className="ds-panel joint-invite"><span>Invitation code</span><strong>{together.data.code}</strong><span>{together.data.member_count} {together.data.member_count === 1 ? 'viewer' : 'viewers'} joined</span></div>
+      {together.data && <><div className="ds-panel joint-invite"><div className="lib-row-copy"><span className="label">Invitation code</span><strong>{together.data.code}</strong></div><span className="muted">{together.data.member_count} {together.data.member_count === 1 ? 'viewer' : 'viewers'} joined</span></div>
         {!together.data.tiles.length ? <Empty icon="users" title={together.data.member_count < 2 ? 'Waiting for another viewer' : 'No shared picks available'} hint={together.data.member_count < 2 ? 'Share this code with someone who wants to join.' : 'There are no playable titles that meet the group’s viewing preferences.'} />
           : <Section title="Group picks"><RecommendationGrid tiles={together.data.tiles} scope="together" /></Section>}
       </>}
-      {together.isPending && <Skeleton style={{ height: '8rem' }} />}{error && <p role="alert">{error}</p>}
+      {together.isPending && <Skeleton style={{ height: '8rem' }} />}{error && <p role="alert" className="lib-alert">{error}</p>}
     </> : query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : !query.data ? <Skeleton style={{ height: '12rem' }} /> : <>
       <p className="muted">{query.data.reason || (query.data.history_used ? 'Based on your viewing history.' : 'Watch a title or rate a recommendation to personalize these picks.')}</p>
       {!!query.data.new_episodes.length && <Section title="New episodes">{personal(query.data.new_episodes, 'episodes')}</Section>}
@@ -84,11 +84,16 @@ function PersonalFeed({ profile }: { profile: string }) {
       {!query.data.movies.length && !query.data.series.length && !query.data.new_episodes.length && !query.data.coming_up.length && <Empty icon="film" title="Start finding your favorites" hint="Browse the library and watch a title to build your recommendations."><Button focusKey="foryou:browse" primary onEnter={() => go('/browse/movies')}>Browse movies</Button></Empty>}
     </>}
     <Modal open={invite} title="Find something together" onClose={() => setInvite(false)} firstFocusKey="joint:create" variant="sheet">
-      <p>Create an invitation or enter a code from someone you want to watch with. Everyone who joins sees the group’s shared picks.</p>
-      <Button focusKey="joint:create" primary disabled={busy} onEnter={() => void participate(false)}>Create invitation</Button>
-      <FocusableInput focusKey="joint:code" label="Invitation code" placeholder="6-character code" maxLength={6} value={code} onChange={v => setCode(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))} onSubmit={() => { if (code.length === 6) void participate(true) }} />
-      {error && <p role="alert">{error}</p>}
-      <div className="lib-chips"><Button focusKey="joint:join" disabled={busy || code.length !== 6} onEnter={() => void participate(true)}>Join group</Button><Button focusKey="joint:cancel" ghost onEnter={() => setInvite(false)}>Close</Button></div>
+      <p className="acct-note">Create an invitation or enter a code from someone you want to watch with. Everyone who joins sees the group’s shared picks.</p>
+      <div className="acct-actions">
+        <div className="flex-1 min-w-0"><FocusableInput focusKey="joint:code" label="Invitation code" placeholder="6-character code" maxLength={6} value={code} onChange={v => setCode(v.toUpperCase().replace(/[^A-Z0-9]/g, ''))} onSubmit={() => { if (code.length === 6) void participate(true) }} /></div>
+        <Button focusKey="joint:join" disabled={busy || code.length !== 6} onEnter={() => void participate(true)}>Join group</Button>
+      </div>
+      {error && <p role="alert" className="acct-error">{error}</p>}
+      <div className="acct-actions">
+        <Button focusKey="joint:create" primary disabled={busy} onEnter={() => void participate(false)}>Create invitation</Button>
+        <Button focusKey="joint:cancel" ghost onEnter={() => setInvite(false)}>Close</Button>
+      </div>
     </Modal>
   </div>
 }

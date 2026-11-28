@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Modal } from '../components/ui'
+import { Button, Chip, Modal } from '../components/ui'
+import { FocusGroup } from '../nav/Focusable'
 import { useSession } from '../store/session'
 import { castRequest, type ReceiverSync } from './controller'
 import { applyReceiverCommand, receiverPlayback } from '../player/castNative'
@@ -83,18 +84,29 @@ export function ReceiverPanel({ profile }: { profile: string }) {
   }
   const pending = info?.session?.status === 'pending'
   return <>
-    <Modal open={menu && !pending} title="TV controls" onClose={closeMenu} firstFocusKey="cast:receiver:toggle">
-      <p>Allow a phone using this profile to request control of this TV. Each new connection needs your approval.</p>
-      <Button focusKey="cast:receiver:toggle" onEnter={toggle}>{enabled ? 'Turn off phone control' : 'Allow phone control'}</Button>
-      {enabled && <p role="status">{info?.controller_name ? 'Controlled by ' + info.controller_name : 'Available to phones using this profile.'}</p>}
-      {info?.session?.status === 'connected' && <Button focusKey="cast:receiver:remove" ghost disabled={deciding} onEnter={() => void decide(false)}>Remove controller</Button>}
-      {error && <p role="alert">{error}</p>}
-      <Button focusKey="cast:receiver:close" ghost onEnter={closeMenu}>Close</Button>
+    <Modal open={menu && !pending} title="TV controls" onClose={closeMenu} firstFocusKey={enabled ? 'cast:receiver:on' : 'cast:receiver:off'}>
+      <p className="acct-note">Allow a phone using this profile to request control of this TV. Each new connection needs your approval.</p>
+      <div className="acct-field">
+        <FocusGroup focusKey="cast:receiver:choice" className="acct-chips" role="group" label="Phone control">
+          <Chip focusKey="cast:receiver:on" pressed={enabled} onEnter={() => { if (!enabled) toggle() }}>Allow phone control</Chip>
+          <Chip focusKey="cast:receiver:off" pressed={!enabled} onEnter={() => { if (enabled) toggle() }}>Do not allow</Chip>
+        </FocusGroup>
+        {enabled && <p role="status" className="acct-small">{info?.controller_name ? 'Controlled by ' + info.controller_name : 'Available to phones using this profile.'}</p>}
+      </div>
+      {error && <p role="alert" className="acct-error">{error}</p>}
+      <div className="acct-actions">
+        <Button focusKey="cast:receiver:close" primary onEnter={closeMenu}>Close</Button>
+        {info?.session?.status === 'connected' && <Button focusKey="cast:receiver:remove" ghost disabled={deciding} onEnter={() => void decide(false)}>Remove controller</Button>}
+      </div>
     </Modal>
     <Modal open={!!pending} title="Allow this phone to control the TV?" onClose={() => void decide(false)} firstFocusKey="cast:decline">
-      <p>{info?.controller_name || 'A phone'} wants to choose and control playback on this TV.</p>
-      {error && <p role="alert">{error}</p>}
-      <div className="lib-chips"><Button focusKey="cast:decline" ghost disabled={deciding} onEnter={() => void decide(false)}>Decline</Button><Button focusKey="cast:accept" primary disabled={deciding} onEnter={() => void decide(true)}>Allow connection</Button></div>
+      <p className="acct-note">{info?.controller_name || 'A phone'} wants to choose and control playback on this TV.</p>
+      {error && <p role="alert" className="acct-error">{error}</p>}
+      {/* The focus opens on Decline, not on the main action: a stray press on the remote must not let a phone in. */}
+      <div className="acct-actions">
+        <Button focusKey="cast:accept" primary disabled={deciding} onEnter={() => void decide(true)}>Allow connection</Button>
+        <Button focusKey="cast:decline" ghost disabled={deciding} onEnter={() => void decide(false)}>Decline</Button>
+      </div>
     </Modal>
   </>
 }

@@ -699,7 +699,7 @@ test('an actor opens their movies and TV series and Back returns to the query', 
   await enter(page, '/search?q=Casey')
   await page.getByRole('link', { name: 'Casey Vale' }).click()
   await expect(page.getByRole('heading', { name: 'Casey Vale' })).toBeVisible()
-  const filmography = page.getByRole('heading', { name: 'Filmography' }).locator('..')
+  const filmography = page.getByRole('region', { name: 'Filmography', exact: true })
   await expect(filmography.getByRole('link', { name: /Harbor Lights/ })).toBeVisible()
   await page.getByRole('button', { name: 'TV series', exact: true }).click()
   await expect(filmography.getByRole('link', { name: /Low Tide/ })).toBeVisible()

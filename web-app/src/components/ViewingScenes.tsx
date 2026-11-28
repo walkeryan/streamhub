@@ -11,7 +11,9 @@ import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial
 import { GlassButton } from '../player/MiniBar'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
+import { Icon } from './Icon'
 import { Button, Modal } from './ui'
+import './viewingScenes.css'
 
 type Scene = components['schemas']['SavedScene']
 
@@ -83,8 +85,12 @@ export function SaveSceneButton({
         onClose={() => setDraft(null)}
         testId="scene-editor"
       >
-        {draft?.preview && <img width="240" alt="" src={'data:image/jpeg;base64,' + draft.preview} />}
-        {draft && <p>{fmtDuration(draft.position / 1000)}</p>}
+        {draft && (
+          <div className="acct-field">
+            {draft.preview && <img className="scene-still" alt="" src={'data:image/jpeg;base64,' + draft.preview} />}
+            <p className="acct-small">{fmtDuration(draft.position / 1000)}</p>
+          </div>
+        )}
         <FocusableInput
           focusKey="scene:name"
           label="Scene name"
@@ -94,12 +100,14 @@ export function SaveSceneButton({
           onChange={setName}
           onSubmit={() => void save()}
         />
-        <Button focusKey="scene:save" disabled={!name.trim() || busy} onEnter={() => void save()}>
-          Save scene
-        </Button>
-        <Button focusKey="scene:cancel" onEnter={() => setDraft(null)}>
-          Cancel
-        </Button>
+        <div className="acct-actions">
+          <Button focusKey="scene:save" primary disabled={!name.trim() || busy} onEnter={() => void save()}>
+            Save scene
+          </Button>
+          <Button focusKey="scene:cancel" onEnter={() => setDraft(null)}>
+            Cancel
+          </Button>
+        </div>
       </Modal>
     </>
   )
@@ -152,18 +160,26 @@ export function SavedScenes({ id }: { id: string }) {
   return (
     <Section className="tp-section" label="Saved scenes" testId="saved-scenes">
       <SectionHeader title="Saved scenes" />
-      {marks.data.map((mark) => (
-        <FocusGroup className="flex flex-wrap items-center gap-3" key={mark.id} focusKey={'scene:' + mark.id}>
-          {mark.preview && (
-            <img width="128" alt="" loading="lazy" src={'data:image/jpeg;base64,' + mark.preview} />
-          )}
-          <strong>{mark.name}</strong>
-          <span>{fmtDuration(mark.position_ms / 1000)}</span>
-          <Button onEnter={() => void play(mark, true)}>Preview</Button>
-          <Button onEnter={() => void play(mark, false)}>Play from scene</Button>
-          <Button onEnter={() => void remove(mark)}>Remove</Button>
-        </FocusGroup>
-      ))}
+      <div className="lib-list">
+        {marks.data.map((mark) => (
+          <FocusGroup className="ds-panel lib-row scene-row" key={mark.id} focusKey={'scene:' + mark.id}>
+            {mark.preview ? (
+              <img className="scene-thumb" alt="" loading="lazy" src={'data:image/jpeg;base64,' + mark.preview} />
+            ) : (
+              <span className="scene-thumb" aria-hidden="true"><Icon name="bookmark" /></span>
+            )}
+            <div className="lib-row-copy">
+              <span className="lib-row-title">{mark.name}</span>
+              <span className="label">{fmtDuration(mark.position_ms / 1000)}</span>
+            </div>
+            <div className="lib-row-actions">
+              <Button focusKey={'scene:' + mark.id + ':preview'} onEnter={() => void play(mark, true)}>Preview</Button>
+              <Button focusKey={'scene:' + mark.id + ':play'} onEnter={() => void play(mark, false)}>Play from scene</Button>
+              <Button focusKey={'scene:' + mark.id + ':remove'} ghost onEnter={() => void remove(mark)}>Remove</Button>
+            </div>
+          </FocusGroup>
+        ))}
+      </div>
     </Section>
   )
 }

@@ -205,7 +205,11 @@ function SportsScreen() {
 
   if (!saved.ready) return <div className="page-pad sports" data-testid="sports">
     <PageHeader title="Sports" className="sports-head" />
-    {saved.error ? <><p role="alert">{saved.error}</p><Button focusKey="sports:retry-prefs" onEnter={() => void saved.retry()}>Retry</Button></>
+    {saved.error ? <div className="ds-empty" role="alert">
+      <span className="ds-empty-icon ds-empty-icon-alert" aria-hidden="true"><Icon name="alert" /></span>
+      <p className="muted">{saved.error}</p>
+      <FocusGroup className="ds-empty-actions"><Button focusKey="sports:retry-prefs" primary icon="refresh" onEnter={() => void saved.retry()}>Retry</Button></FocusGroup>
+    </div>
       : <><p role="status" className="label">Loading saved filters…</p><div className="sports-skel"><SkeletonRow layout="landscape" count={4} /></div></>}
   </div>
   const counts = data?.sports ?? []
@@ -233,7 +237,7 @@ function SportsScreen() {
         {date > moveDay(today, 1) && <span className="label" data-testid="sports-date">{dayLabel(date, today)}</span>}
       </FocusGroup>
     </div>
-    {saved.error && <p role="alert">{saved.error}</p>}
+    {saved.error && <p className="lib-alert" role="alert">{saved.error}</p>}
     {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.isPending ? <div className="sports-skel"><SkeletonRow layout="landscape" count={4} /><SkeletonRow layout="landscape" count={4} /></div> : data && <>
       {rowsView ? <>
         {date === today && <section className="sports-section" aria-label="Live now" data-testid="sports-live">
@@ -444,7 +448,7 @@ function EventSheet({ event, today, now, recordable, recordings, onClose, onWatc
     </span>}
     <p className="sports-sheet-when">{started ? `Started ${fmtTime(event.start)}` : `${dayLabel(dayOf(event.start), today)} · ${fmtTime(event.start)}`}<RecordingBadge state={existing?.state} /></p>
     <p className="ds-meta sports-sheet-meta"><span className="truncate">{event.sport} · {channelLine(event.feeds)}</span></p>
-    {error && <p role="alert" data-testid="sports-sheet-error" style={{ color: 'var(--t-danger)' }}>{error}</p>}
+    {error && <p className="lib-alert" role="alert" data-testid="sports-sheet-error">{error}</p>}
     <FocusGroup focusKey="sports:sheet" className="flex flex-col gap-2">
       {started && <Button focusKey="sports:sheet:watch" className="fx-flat" primary icon="play" onEnter={onWatch}>{event.live_evidence && !event.replay ? 'Join live' : event.replay ? 'Watch replay' : 'Watch channel'}</Button>}
       {started && event.feeds.length === 1 && event.kind !== 'channel' && <LiveAlternatives channel={event.feeds[0]!.channel_id} start={event.feeds[0]!.programme_start ?? event.start} scope="sports:entry" onClose={onClose} />}

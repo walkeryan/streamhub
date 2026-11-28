@@ -146,7 +146,7 @@ test('mark watched and unwatched from the glass button', async ({ page }) => {
 
 test('remembering a non-default edition saves its own selected audio track', async ({ page }) => {
   await enter(page, '/title/tmdb%3Amovie%3A103?choose=1')
-  await page.getByRole('button', { name: 'Remember my next verified edition and audio choice' }).click()
+  await page.getByRole('group', { name: 'Remember my next verified edition and audio choice' }).getByRole('button', { name: 'On', exact: true }).click()
   await page.getByRole('button', { name: /^Audio for IPTV/ }).click()
   await page.getByRole('dialog').last().getByRole('button', { name: /French/ }).click()
   const saved = page.waitForRequest(req => req.method() === 'PUT' && req.url().includes('/playback/preference'))
