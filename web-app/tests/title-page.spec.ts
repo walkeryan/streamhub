@@ -56,13 +56,15 @@ test('from the show, an episode opens its page and Back returns to the show; the
   await expect(page).toHaveURL(/tmdb%3Aepisode%3A201%3A1%3A3$/)
   await expect(page.getByTestId('title-detail').locator('.tp-sub')).toHaveText('What the Net Held')
   await third.click()
-  // The arrows only move between cards: holding OK opens the card's menu, on an entry that changes nothing,
-  // and closing it puts focus back on the card.
+  // The arrows only move between cards: holding OK fans the card's actions out as round icons, the key
+  // coming up presses none of them, and closing the fan puts focus back on the card.
   const opener = third.locator('..').getByTestId('media-card-actions')
   await page.keyboard.down('Enter')
-  await expect(page.getByRole('menuitem', { name: 'Thumbs up', exact: true })).toBeVisible()
+  const fan = page.getByRole('toolbar', { name: /^More actions for / })
+  await expect(fan.getByRole('button', { name: 'Thumbs up', exact: true })).toBeVisible()
   await page.keyboard.up('Enter')
-  await expect(page.getByRole('menuitem', { name: 'Open', exact: true })).toHaveAttribute('data-focused', 'true')
+  const save = fan.getByRole('button', { name: /^(Add to|Remove from) My List$/ })
+  await expect(save).toHaveAttribute('data-focused', 'true')
   await expect(opener).toHaveAttribute('aria-expanded', 'true')
   await page.keyboard.press('Escape')
   await expect(third).toBeFocused()

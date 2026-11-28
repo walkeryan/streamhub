@@ -60,13 +60,16 @@ for (const width of [1920, 390]) {
     await expect(phase).toHaveText('Searching')
     await expect(action.locator('.ds-glass-status')).toHaveCount(0)
     await expect(requestAction.locator('.ds-glass-status')).toHaveCount(0)
-    // "Plays here" is the green tick inside the art's top right corner, never the accent of focus and progress.
-    await expect(available).not.toHaveCSS('background-color', 'rgb(237, 155, 22)')
+    // "Plays here" is the small folded corner at the art's top right, and it stays small.
+    await expect(available).toHaveCSS('background-color', 'rgb(237, 155, 22)')
     const corner = await bounds(available), art = await bounds(first.getByTestId('tile'))
-    expect(art.x + art.width - corner.x - corner.width).toBeGreaterThanOrEqual(0)
-    expect(art.x + art.width - corner.x - corner.width).toBeLessThanOrEqual(12)
-    expect(corner.y - art.y).toBeGreaterThanOrEqual(0)
-    expect(corner.y - art.y).toBeLessThanOrEqual(12)
+    expect(Math.abs(art.x + art.width - corner.x - corner.width)).toBeLessThanOrEqual(2)
+    expect(Math.abs(corner.y - art.y)).toBeLessThanOrEqual(2)
+    // 22px at most, a little more while the focused card is drawn larger.
+    expect(corner.width).toBeLessThanOrEqual(24)
+    // The corner button is a pointer's: half the size of a button a remote or a finger is asked to press.
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
+    expect((await bounds(action)).width).toBeLessThanOrEqual(rem * 1.2)
     // The button stays out of the picture until the card has the pointer or the focus.
     const idle = cards.nth(2)
     await expect(idle.getByTestId('tile')).toHaveAttribute('data-focused', 'false')
@@ -83,19 +86,42 @@ for (const width of [1920, 390]) {
         await expect(action).toHaveAttribute('data-focused', 'false')
         await expect(first.getByTestId('tile')).toHaveAttribute('data-focused', 'false')
         await focus(page, 'search::tmdb:movie:103')
-        // Holding OK opens the menu; the key coming up afterwards presses nothing in it.
+        // Holding OK fans the actions out to the right of the corner button, as round icons; the key
+        // coming up afterwards presses none of them.
         await page.keyboard.down('Enter')
-        await expect(page.getByText('Add to My List', { exact: true })).toBeVisible()
+        const fan = page.getByRole('toolbar', { name: /^More actions for / })
+        const save = fan.getByRole('button', { name: 'Add to My List', exact: true })
+        await expect(save).toBeVisible()
         await page.keyboard.up('Enter')
         await expect(page).toHaveURL(/\/search\?q=north$/)
+        await expect(save).toHaveAttribute('data-focused', 'true')
+        await expect(save).toHaveAttribute('aria-pressed', 'false')
+        await expect(fan.getByRole('button')).toHaveText(['', '', '', ''])
+        await expect(fan.getByRole('button', { name: 'Thumbs up', exact: true })).toBeVisible()
+        await expect(fan.getByRole('button', { name: 'Thumbs down', exact: true })).toBeVisible()
+        await expect(fan.getByRole('button', { name: 'Remove from library', exact: true })).toBeVisible()
+        const from = await bounds(action), icons = await Promise.all((await fan.getByRole('button').all()).map(bounds))
+        expect(icons[0]!.x).toBeGreaterThanOrEqual(from.x + from.width)
+        for (const [i, icon] of icons.entries()) {
+          expect(Math.abs(icon.y + icon.height / 2 - (from.y + from.height / 2))).toBeLessThanOrEqual(2)
+          if (i) expect(icon.x).toBeGreaterThanOrEqual(icons[i - 1]!.x + icons[i - 1]!.width)
+        }
+        if (dir) await page.screenshot({ path: `${dir}/${stage}-fan-${width}.png` })
+        // The arrows walk the fan and stop at its ends.
+        await page.keyboard.press('ArrowRight')
+        await expect(fan.getByRole('button', { name: 'Thumbs up', exact: true })).toHaveAttribute('data-focused', 'true')
+        await page.keyboard.press('ArrowLeft')
+        await page.keyboard.press('ArrowLeft')
+        await expect(save).toHaveAttribute('data-focused', 'true')
       } else {
+        // A phone keeps the sheet of named actions.
         await action.click()
+        await expect(page.getByRole('menuitem', { name: 'Add to My List', exact: true })).toHaveAttribute('data-focused', 'true')
       }
-      await expect(page.getByText('Add to My List', { exact: true })).toBeVisible()
-      await expect(page.getByRole('menuitem', { name: 'Open', exact: true })).toHaveAttribute('data-focused', 'true')
       await page.keyboard.press('Escape')
-      // Focus goes back to what opened the menu: the card after a hold, the button after a click.
-      await expect(width === 1920 ? first.getByTestId('tile') : action).toHaveAttribute('data-focused', 'true')
+      // Focus goes back to the card: the corner button is never a stop for the arrows.
+      await expect(first.getByTestId('tile')).toHaveAttribute('data-focused', 'true')
+      await expect(action).toHaveAttribute('data-focused', 'false')
     }
     await page.goto('/title/tmdb%3Amovie%3A104')
     const watch = page.getByTestId('title-watchlist')

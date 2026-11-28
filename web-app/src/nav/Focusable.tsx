@@ -20,6 +20,8 @@ export interface FocusableProps {
   label?: string
   role?: string
   disabled?: boolean
+  /** Only a pointer reaches it: the arrows never land here (a card's corner button; the remote holds OK instead). */
+  pointerOnly?: boolean
   /** scroll the element into view when it receives focus (default true) */
   scroll?: boolean | ScrollLogicalPosition
   'aria-pressed'?: boolean
@@ -44,7 +46,7 @@ export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Fo
   disabledRef.current = p.disabled
   const { ref, focused, focusSelf, focusKey } = useFocusable({
     focusKey: p.focusKey,
-    focusable: !p.disabled,
+    focusable: !p.disabled && !p.pointerOnly,
     autoRestoreFocus: false,
     forceFocus: p.forceFocus,
     onEnterPress: () => onEnterRef.current?.(),
@@ -103,7 +105,7 @@ export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Fo
         // A click (including touch or assistive activation) is deliberate, unlike
         // pointerenter caused by removing an overlay under a parked cursor.
         // Establish its opener before a dialog captures focus for restoration.
-        await setFocus(focusKey)
+        if (!p.pointerOnly) await setFocus(focusKey)
         if ((ref.current as HTMLElement | null)?.isConnected && !disabledRef.current) onEnterRef.current?.()
       }}
       onPointerMove={(e) => {
@@ -112,7 +114,7 @@ export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Fo
         pointerPosition.current = {x:e.clientX,y:e.clientY}
         // Absolute moves may report movementX/Y=0 (including the first hover).
         // Coordinate comparison still rejects repeated stationary events.
-        if ((!previous || previous.x !== e.clientX || previous.y !== e.clientY) && !p.disabled) focusSelf()
+        if ((!previous || previous.x !== e.clientX || previous.y !== e.clientY) && !p.disabled && !p.pointerOnly) focusSelf()
       }}
     >
       {typeof p.children === 'function' ? p.children({ focused }) : p.children}

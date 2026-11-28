@@ -62,7 +62,11 @@ export function ChipMenu({ focusKey, name, value, all, options, onChange, testId
  * when it would cross the window's right edge, and scrolling inside itself when it is longer than the room it has.
  * Like a dialog it traps Back and the arrows, and puts focus back on the chip when it closes.
  */
-export function Popover({ anchor, firstFocusKey, onClose, children, className }: { anchor: RefObject<FocusableHandle | null>; firstFocusKey: string; onClose: () => void; children: ReactNode; className?: string }) {
+export function Popover({ anchor, firstFocusKey, onClose, children, className, side = 'below' }: {
+  anchor: RefObject<FocusableHandle | null>; firstFocusKey: string; onClose: () => void; children: ReactNode; className?: string
+  /** `right`: a row level with the button, running away from it (to its left when the screen ends first). */
+  side?: 'below' | 'right'
+}) {
   const box = useRef<HTMLDivElement>(null)
   useBackHandler(() => { onClose() })
   useOverlayFocus(true, firstFocusKey)
@@ -71,6 +75,13 @@ export function Popover({ anchor, firstFocusKey, onClose, children, className }:
       const menu = box.current, chip = anchor.current?.el
       if (!menu || !chip) return
       const at = chip.getBoundingClientRect(), scrolled = menu.scrollTop
+      if (side === 'right') {
+        const wide = menu.offsetWidth, tall = menu.offsetHeight
+        const after = at.right + GAP
+        menu.style.left = `${after + wide <= window.innerWidth - EDGE ? after : Math.max(EDGE, at.left - GAP - wide)}px`
+        menu.style.top = `${Math.max(EDGE, Math.min(at.top + at.height / 2 - tall / 2, window.innerHeight - EDGE - tall))}px`
+        return
+      }
       menu.style.minWidth = `${at.width}px`
       menu.style.maxHeight = ''
       const width = menu.offsetWidth, height = menu.offsetHeight
@@ -89,7 +100,7 @@ export function Popover({ anchor, firstFocusKey, onClose, children, className }:
     if (box.current) grown?.observe(box.current)
     document.body.classList.add('no-scroll')
     return () => { window.removeEventListener('resize', place); grown?.disconnect(); document.body.classList.remove('no-scroll') }
-  }, [anchor])
+  }, [anchor, side])
   return createPortal(
     <div className="chip-menu-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={box} className={className ? `chip-menu ${className}` : 'chip-menu'}>{children}</div>
