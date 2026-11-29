@@ -118,6 +118,9 @@
 .ds-glass.fx[data-focused='true'] { transform: scale(1.06); outline-color: var(--t-accent); box-shadow: var(--glow-accent); }
 @media (hover: hover) { .ds-glass:not([aria-disabled='true']):hover { background: var(--glass-fill-hi); } }
 .ds-glass[aria-disabled='true'] { opacity: 0.35; cursor: default; transform: none; box-shadow: none; }
+/* xs is a pointer's target only (a card's corner): no remote or finger is asked to hit it. */
+.ds-glass-xs { width: 1.15rem; height: 1.15rem; }
+.ds-glass-xs svg { width: 0.7rem; height: 0.7rem; }
 .ds-glass-sm { width: max(var(--ctl-sm), 40px); height: max(var(--ctl-sm), 40px); }
 .ds-glass-sm svg { width: 1.1rem; height: 1.1rem; }
 .ds-glass-lg { width: max(var(--ctl-lg), 52px); height: max(var(--ctl-lg), 52px); }
@@ -191,6 +194,20 @@
 .ds-menu-item[aria-pressed='true'] svg { color: var(--t-accent); }
 .ds-menu-item[data-danger='true'], .ds-menu-item[data-danger='true'] svg { color: var(--t-danger); }
 .ds-menu-sep { border: 0; border-top: 1px solid var(--pop-line); margin: 0.3rem 0.4rem; }
+/* A card's actions (OverflowMenu layout="fan"): round icons in a row that runs out from the corner button,
+   over the picture, with no panel behind them. Each is the dark chip a tile's badges use. */
+.chip-menu.ds-fan { padding: 0; overflow: visible; max-height: none; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.ds-fan-list { display: flex; align-items: center; gap: 0.4rem; }
+.ds-fan .ds-glass { --glass-ink: #fff; background: rgba(8, 10, 16, .88); border-color: rgba(255, 255, 255, .2); box-shadow: 0 0.125rem 0.6rem rgba(0, 0, 0, .5); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.ds-fan .ds-glass[aria-pressed='true'] { color: var(--t-accent); border-color: color-mix(in srgb, var(--t-accent) 65%, transparent); }
+.ds-fan .ds-fan-danger .ds-glass { color: var(--t-danger); }
+.ds-fan-list > * { animation: ds-fan-out var(--dur-fast) var(--ease) both; }
+.ds-fan-list > :nth-child(2) { animation-delay: 25ms; }
+.ds-fan-list > :nth-child(3) { animation-delay: 50ms; }
+.ds-fan-list > :nth-child(4) { animation-delay: 75ms; }
+.ds-fan-list > :nth-child(n+5) { animation-delay: 100ms; }
+@keyframes ds-fan-out { from { opacity: 0; transform: translateX(-0.6rem) scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .ds-fan-list > * { animation: none; } }
 /* In a list the ring is drawn inside the entry (the list clips what leaves it), over an accent tint. */
 .chip-menu-item.fx[data-focused='true'], .ds-menu-item.fx[data-focused='true'] {
   transform: none; outline-offset: calc(-1 * var(--focus-border)); outline-color: var(--t-accent); box-shadow: none;
@@ -242,8 +259,15 @@
 /* Watched: a green tick in a dark disc. Plays here: the solid green tick. */
 .ds-tick { position: absolute; right: 0.4rem; top: 0.4rem; width: 1.2rem; height: 1.2rem; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .6); color: #7ee08a; }
 .ds-tick svg { width: 0.8rem; height: 0.8rem; stroke-width: 3; }
-.tile-check { position: absolute; right: 0.375rem; top: 0.375rem; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 50%; background: var(--t-success); color: #06210f; box-shadow: 0 0.0625rem 0.25rem rgba(0, 0, 0, .45); }
-.tile-check svg { stroke-width: 3; }
+/* Plays here: a small folded corner in the accent, top right of the artwork. */
+.availability-corner {
+  position: absolute; top: 0; right: 0; width: clamp(10px, 11%, 22px); aspect-ratio: 1;
+  background: #ed9b16; clip-path: polygon(0 0, 100% 0, 100% 100%); pointer-events: none;
+}
+.tile:has(.availability-corner), .ds-still-art:has(.availability-corner), .feature-card:has(.availability-corner) {
+  border-top-right-radius: 2px;
+}
+.ds-still-art:has(.availability-corner) .ds-tick { inset: auto .4rem .4rem auto; }
 
 /* Recording state (recordings/RecordingBadge.tsx), in the guide, on rows and in Recordings. */
 .rec-badge { gap: 0.25rem; flex: none; }
@@ -350,8 +374,6 @@
 /* Over a picture: the dark chip every badge on a tile uses, never the theme's glass (no blur per card). */
 .media-card-menu .ds-glass { --glass-ink: #fff; background: rgba(8, 10, 16, .78); border-color: rgba(255, 255, 255, .16); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (hover: hover) { .media-card-menu .ds-glass:not([aria-disabled='true']):hover { background: rgba(8, 10, 16, .92); } }
-/* A channel's logo owns the left of its tile. */
-.media-card:has(> .tile-channel) > .media-card-menu { left: auto; right: .35rem; }
 @media (hover: none) {
   /* Unseen, it must not take the tap meant for the card's corner. */
   .media-card-menu:not(:has([aria-expanded='true'], .fx[data-focused='true'])) { pointer-events: none; }
@@ -365,9 +387,10 @@
 @keyframes media-status-pulse { 50% { opacity: .35; } }
 /* The menu button has the top left of a card, so what a still said there moves to the right, and a badge
    gives the button room while it shows. */
-.media-card:has(.fx[data-focused='true']) .tile-badges { max-width: calc(100% - 3.5rem); }
-@media (hover: hover) { .media-card:hover .tile-badges { max-width: calc(100% - 3.5rem); } }
+.media-card:has(.fx[data-focused='true']) .tile-badges { max-width: calc(100% - 2.4rem); }
+@media (hover: hover) { .media-card:hover .tile-badges { max-width: calc(100% - 2.4rem); } }
 .media-card .ds-still-badge { left: auto; right: .4rem; max-width: calc(100% - 3.5rem); }
+.media-card .ds-still-art:has(.availability-corner) .ds-still-badge { right: 1.6rem; }
 .media-card .ds-still-art:has(.ds-tick) .ds-still-badge { right: 2rem; }
 .media-card .tile-fav { inset: auto .375rem .375rem auto; }
 .media-card .tile:has(> .tile-fav) > .cap { padding-right: 2.45rem; }

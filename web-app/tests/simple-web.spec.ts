@@ -613,15 +613,16 @@ test.describe('review of the first pass', () => {
     await enter(page)
     const tile = (title: string) => page.locator('[data-row="sources"]').getByRole('link', { name: title, exact: true })
     await expect(tile('One Source')).toBeVisible()
-    // One ordinary source: nothing to say. A choice of sources, or a copy elsewhere only: say so.
-    await expect(tile('One Source').locator('.badge')).toHaveCount(0)
-    await expect(tile('Two Sources').locator('.badge')).toHaveText('Available · IPTV')
-    await expect(tile('Elsewhere').locator('.badge')).toHaveText('Open · Netflix')
+    // A tile says one thing: the folded corner when the title plays here, whichever source has it, and
+    // words only when no source has it at all. Which source is the hero's to say.
+    for (const playable of ['One Source', 'Two Sources', 'Owned', 'Owned Too']) {
+      await expect(tile(playable).getByTestId('tile-available')).toBeVisible()
+      await expect(tile(playable).locator('.badge')).toHaveCount(0)
+    }
+    await expect(tile('Elsewhere').getByTestId('tile-available')).toHaveCount(0)
+    await expect(tile('Elsewhere').locator('.badge')).toHaveCount(0)
+    await expect(tile('Nowhere').getByTestId('tile-available')).toHaveCount(0)
     await expect(tile('Nowhere').locator('.badge')).toHaveText('Not available here')
-    // The household's own library is named as such, alone or among others.
-    await expect(tile('Owned').locator('.badge')).toHaveText('In your library')
-    await expect(tile('Owned Too').locator('.badge')).toHaveText('In your library')
-    await expect(page.locator('.tile-badges').getByText(/Available · Plex/)).toHaveCount(0)
 
     // The hero follows the focused tile and the same rule: nothing for one ordinary source, never "Available · <library>".
     const hero = page.getByTestId('hero')

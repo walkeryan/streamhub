@@ -11,7 +11,8 @@ const SLOP_PX = 10
 /**
  * A card and the menu that belongs to it. The arrows only ever move between cards: the menu opens by
  * holding OK (the card then acts when OK comes up, so the two can be told apart), by the Menu key, by
- * pressing and holding the card with a finger, or from the corner button a pointer finds on hover.
+ * pressing and holding the card with a finger, or from the small corner button a pointer finds on hover.
+ * The actions fan out from that corner as round icons: My List, thumbs up and down, and removal last.
  */
 export function CardActions({ className, cardKey, onMenu, children }: {
   className: string; cardKey: string; onMenu: () => void; children: ReactNode
@@ -91,22 +92,24 @@ export function MediaCardActions({ tile, className, cardKey, menuKey, items = []
   const [confirmRemove, setConfirmRemove] = useState(false)
   const menu = useRef<OverflowMenuHandle>(null)
   const actions = useMediaActions(tile, open)
-  // The first entry is where focus lands, so it changes nothing: it does what pressing the card does.
-  const openCard = () => document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(cardKey)}"]`)?.click()
-  const first: OverflowItem = tile.kind === 'channel'
-    ? { key: 'open', icon: 'play', label: 'Watch', onEnter: openCard }
-    : { key: 'open', icon: 'chevR', label: 'Open', onEnter: openCard }
-  const mediaItems: OverflowItem[] = actions.ready ? [
-    { key: 'save', icon: 'bookmark', label: actions.saved ? 'Remove from My List' : 'Add to My List', pressed: actions.saved, fillWhenPressed: true,
-      keepOpen: true, disabled: actions.busy, group: 1, onEnter: () => void actions.setSaved(!actions.saved) },
-    { key: 'rate-up', icon: 'thumbUp' as const, label: actions.vote === 'up' ? 'Remove thumbs up' : 'Thumbs up', pressed: actions.vote === 'up',
-      keepOpen: true, disabled: actions.busy, group: 1, onEnter: () => void actions.rate(actions.vote === 'up' ? null : 'up') },
-    { key: 'rate-down', icon: 'thumbDown' as const, label: actions.vote === 'down' ? 'Remove thumbs down' : 'Thumbs down', pressed: actions.vote === 'down',
-      keepOpen: true, disabled: actions.busy, group: 1, onEnter: () => void actions.rate(actions.vote === 'down' ? null : 'down') },
-    ...(actions.canRemove ? [{ key: 'remove-library', icon: 'trash' as const, label: 'Remove from library', danger: true, group: 2, disabled: actions.busy, onEnter: () => setConfirmRemove(true) }] : []),
-  ] : actions.error
-    ? [{ key: 'retry-actions', icon: 'refresh', label: 'Retry loading actions', keepOpen: true, group: 1, onEnter: actions.retry }]
-    : [{ key: 'loading', icon: 'refresh', label: 'Loading actions…', disabled: true, group: 1, onEnter: () => undefined }]
+  // The same three icons from the moment the fan opens, so focus has somewhere to land while the title's
+  // state loads; until it has, they press nothing. The held OK that opened the fan is swallowed until it
+  // comes up (nav/hold.ts), so landing on My List does not toggle it.
+  const ready = actions.ready
+  const act = (run: () => void) => () => { if (ready && !actions.busy) run() }
+  const mediaItems: OverflowItem[] = actions.error && !ready
+    ? [{ key: 'retry-actions', icon: 'refresh', label: 'Retry loading actions', keepOpen: true, onEnter: actions.retry }]
+    : [
+      { key: 'save', icon: 'bookmark', label: actions.saved ? 'Remove from My List' : 'Add to My List', pressed: ready && actions.saved, fillWhenPressed: true,
+        keepOpen: true, onEnter: act(() => void actions.setSaved(!actions.saved)) },
+      { key: 'rate-up', icon: 'thumbUp' as const, label: actions.vote === 'up' ? 'Remove thumbs up' : 'Thumbs up', pressed: ready && actions.vote === 'up',
+        keepOpen: true, onEnter: act(() => void actions.rate(actions.vote === 'up' ? null : 'up')) },
+      { key: 'rate-down', icon: 'thumbDown' as const, label: actions.vote === 'down' ? 'Remove thumbs down' : 'Thumbs down', pressed: ready && actions.vote === 'down',
+        keepOpen: true, onEnter: act(() => void actions.rate(actions.vote === 'down' ? null : 'down')) },
+    ]
+  // What the row adds (leave Continue Watching), then removal from the library, always last and in the danger colour.
+  const removal: OverflowItem[] = ready && actions.canRemove
+    ? [{ key: 'remove-library', icon: 'trash', label: 'Remove from library', danger: true, group: 2, onEnter: act(() => setConfirmRemove(true)) }] : []
   const remove = async () => {
     await actions.remove()
     setConfirmRemove(false)
@@ -116,8 +119,8 @@ export function MediaCardActions({ tile, className, cardKey, menuKey, items = []
     <CardActions className={`media-card ${className ?? ''}`} cardKey={cardKey} onMenu={() => menu.current?.open()}>
       {children}
       <div className="media-card-menu">
-        <OverflowMenu focusKey={`${menuKey}:button`} menuKey={menuKey} title={tile.title} label={`More actions for ${tile.title}`} tip="More" status={status} size="sm"
-          testId="media-card-actions" items={[first, ...items, ...mediaItems]} onOpenChange={setOpen} controls={menu} />
+        <OverflowMenu focusKey={`${menuKey}:button`} menuKey={menuKey} title={tile.title} label={`More actions for ${tile.title}`} tip={false} status={status} size="xs"
+          layout="fan" pointerOnly testId="media-card-actions" items={[...mediaItems, ...items, ...removal]} onOpenChange={setOpen} controls={menu} />
       </div>
     </CardActions>
     <Modal open={confirmRemove} onClose={() => setConfirmRemove(false)} title={tile.title}
