@@ -135,7 +135,7 @@ class StreamHubPlayer(
     private val httpFactory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(10_000)
-        .setReadTimeoutMs(15_000)
+        .setReadTimeoutMs(LoadingPolicy.READ_TIMEOUT_MS)
         .setUserAgent(DEFAULT_UA)
 
     private val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory, streamExtractors())
@@ -150,7 +150,12 @@ class StreamHubPlayer(
         .setMediaSourceFactory(mediaSourceFactory)
         .setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                .setBufferDurationsMs(
+                    LoadingPolicy.BUFFER_MS,
+                    LoadingPolicy.BUFFER_MS,
+                    LoadingPolicy.START_AFTER_MS,
+                    LoadingPolicy.START_AFTER_STALL_MS,
+                )
                 .build(),
         )
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), handleAudioFocus)
