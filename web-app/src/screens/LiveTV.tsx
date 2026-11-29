@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { useProfilePreference } from '../api/profilePreferences'
 import { useChannelGroups, useLanguages, useSources } from '../api/hooks'
 import type { ChannelGroup } from '../api/types'
-import { Button, Chip, ChipMenu, Empty, GlassIconButton, Modal, PageHeader, Skeleton } from '../ds'
+import { Button, Chip, ChipMenu, Empty, GlassIconButton, Icon, Modal, PageHeader, Skeleton } from '../ds'
 import { CatalogPicker } from '../components/CatalogPicker'
 import { LanguageFilter, languageScope } from '../components/LanguageFilter'
 import { FocusGroup, FocusableInput } from '../nav/Focusable'
@@ -121,7 +121,11 @@ export function LiveTV() {
 
   if (!saved.ready) return <div className="live-screen" data-testid="live">
     <PageHeader title="Live TV" className="live-bar" />
-    {saved.error ? <><p role="alert">{saved.error}</p><Button focusKey="live:retry-prefs" onEnter={() => void saved.retry()}>Retry</Button></>
+    {saved.error ? <div className="ds-empty" role="alert">
+      <span className="ds-empty-icon ds-empty-icon-alert" aria-hidden="true"><Icon name="alert" /></span>
+      <p className="muted">{saved.error}</p>
+      <FocusGroup className="ds-empty-actions"><Button focusKey="live:retry-prefs" primary icon="refresh" onEnter={() => void saved.retry()}>Retry</Button></FocusGroup>
+    </div>
       : <><p role="status" className="label">Loading saved filters…</p><div className="live-skel" aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} />)}</div></>}
   </div>
   return <div className="live-screen" data-testid="live" data-view={view}>

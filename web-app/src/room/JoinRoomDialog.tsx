@@ -27,7 +27,7 @@ export function JoinRoomDialog({ open, onClose }: { open: boolean; onClose: () =
       <FocusGroup focusKey="joinroom:form" className="flex flex-col gap-3">
         <FocusableInput focusKey="joinroom:code" label="Room code" placeholder="ABC234" autoCapitalize="characters" value={code} className="room-code-field"
           onChange={(v) => { setCode(roomCodeFrom(v)); setError(null) }} onSubmit={join} />
-        {error && <p role="alert" style={{ color: 'var(--t-danger)' }}>{error}</p>}
+        {error && <p role="alert" className="acct-error">{error}</p>}
         <div className="flex gap-3 flex-wrap">
           <Button focusKey="joinroom:go" primary icon="people" disabled={code.length !== 6} onEnter={join} testId="join-room-go">Join room</Button>
           <Button focusKey="joinroom:cancel" ghost onEnter={close}>Cancel</Button>

@@ -87,7 +87,8 @@ export function LocalBufferControls({ window: lease, media, programmeTime, playb
       target={preview} hint={null} busy={false} disabled={!bounds} onSeek={commit}
       onStep={dir => { if (bounds) setTarget(t => clamp((t ?? bounds.position) + dir * 10, bounds.start, bounds.end)) }}
       onEnter={() => { if (preview !== null) commit(preview) }} />
-    <div className="ptimes"><span>{bounds ? fmtDuration(Math.floor(duration)) + ' available' : 'Building rewind window…'}</span>
+    {/* The times line is laid out for words alone: with Go Live in it they are centred on the button's height. */}
+    <div className="ptimes items-center"><span>{bounds ? fmtDuration(Math.floor(duration)) + ' available' : 'Building rewind window…'}</span>
       {bounds && <><span>{label(elapsed)}</span><Button focusKey="buffer:live" ghost onEnter={goLive}>Go Live</Button></>}
     </div>
   </div>

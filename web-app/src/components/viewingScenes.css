@@ -1,0 +1,18 @@
+/* Saved scenes: the title page's rows and the player's "Save a scene" dialog. Rows and dialog are laid out by
+   the design system (lib-row, acct-*); these rules only size the still. */
+
+/* A row's still keeps one 16:9 box whatever shape the player captured, so the rows line up. A scene saved
+   without a frame (the picture was not readable) gets the same box with a mark in it. */
+.scene-thumb {
+  flex: none; display: grid; place-items: center; width: 8rem; aspect-ratio: 16 / 9; object-fit: cover;
+  border-radius: var(--r-md); background: var(--glass-tint); color: var(--t-text-muted);
+}
+.scene-thumb svg { width: 1.25rem; height: 1.25rem; }
+/* The dialog shows the captured frame whole, at its own shape. */
+.scene-still { width: 15rem; max-width: 100%; height: auto; border-radius: var(--r-md); }
+
+@media (max-width: 720px) {
+  .scene-thumb { width: 6rem; }
+  /* Three worded actions are wider than a phone: they take their own line under the words and wrap there. */
+  .scene-row .lib-row-actions { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; }
+}

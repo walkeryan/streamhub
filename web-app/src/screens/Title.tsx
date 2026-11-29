@@ -294,7 +294,7 @@ function TitleDetails({ id }: { id: string }) {
   const audioChips = tracks.length > 0 && (
     <section className="flex flex-col gap-2" aria-label="Audio" data-testid="title-audio-tracks">
       <h2 className="label">Audio</h2>
-      <FocusGroup focusKey="title:audio" className="flex gap-2 flex-wrap">
+      <FocusGroup focusKey="title:audio" className="lib-chips">
         {/* A file dubbed into many languages gets one control, like a long list of seasons. */}
         {tracks.length > MAX_AUDIO_CHIPS
           ? <CatalogPicker scope="title:audio-pick" label="Audio" search={false} testId="audio-picker" value={String(shownTrack ?? '')}
@@ -381,6 +381,7 @@ function TitleDetails({ id }: { id: string }) {
                 <GlassIconButton focusKey="title:watchlist" icon="bookmark" fillWhenPressed label="My List" tip={onWatchlist ? 'On My List' : 'Add to My List'} pressed={onWatchlist}
                   onEnter={() => toggleWatch.mutate({ id: t.id, on: !onWatchlist })} testId="title-watchlist" />
               )}
+              {t.kind === 'episode' && t.sources.some(s => s.source_type === 'jellyfin') && <OfflineEpisodeAction id={id} focusKey="title:offline" />}
               <OverflowMenu focusKey="title:more" menuKey="title:menu" items={menu} title={showTitle ?? t.title} testId="title-more" menuTestId="title-more-menu" />
             </FocusGroup>
 
@@ -419,7 +420,6 @@ function TitleDetails({ id }: { id: string }) {
           </Section>
         )}
 
-        {t.kind === 'episode' && t.sources.some(s => s.source_type === 'jellyfin') && <OfflineEpisodeAction id={id} />}
         {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <SavedScenes id={id} />}
         <ActivityRow entries={activity.data?.entries ?? []} />
         <CastRow cast={cast} onOpen={(name) => go(`/search?q=${encodeURIComponent(name)}`)} />
@@ -428,30 +428,44 @@ function TitleDetails({ id }: { id: string }) {
       </div>
 
       <Modal open={picker !== null} onClose={() => setPicker(null)} title={canPlay ? 'Audio & version' : 'Open in'} firstFocusKey="pick:cancel" variant="sheet">
-        <div className="flex flex-col gap-2">
-          {canPlay ? <>
-            {audioChips}
-            {tracks.length > 0 && <h2 className="label">Version</h2>}
-            {audio.isPending && <p role="status">Checking available sources…</p>}
-            {audio.error && <ErrorState error={audio.error} onRetry={() => void audio.refetch()} />}
-            {/* Two short lines per source, each cut with an ellipsis: a long label must never widen the sheet. */}
-            {audio.data?.remembered && audio.data.selection_required && <p role="status">Your remembered edition or audio changed. Choose an available version.</p>}
-            {audio.data?.options.some(o => o.audio_verified) && <Button focusKey="pick:remember" pressed={rememberEdition} onEnter={() => setRememberEdition(!rememberEdition)}>Remember my next verified edition and audio choice</Button>}
-            {audio.data?.remembered && <Button focusKey="pick:forget" disabled={savingEdition} onEnter={() => void saveEdition()}>Forget saved edition</Button>}
-            {audio.data?.options.map((option, i) => <div key={option.variant_id} className="flex flex-col gap-1">
-              {rememberEdition && (option.audio_tracks?.length ?? 0) > 1 && <CatalogPicker scope={`pick:audio:${i}`} label={`Audio for ${option.source_name} · ${option.provider_label ?? t.title}`} search={false}
-                value={String(editionTrack(option) ?? '')} options={(option.audio_tracks ?? []).filter(track => track.language && track.language !== 'und').map(track => ({ id: String(track.index), label: trackLabel(track) }))}
-                onChange={value => setEditionTracks(old => ({ ...old, [option.variant_id]: Number(value) }))} />}
-              <Button disabled={savingEdition || (rememberEdition && !option.audio_verified)} focusKey={`pick:${i}`} className="source-choice" onEnter={() => chooseVariant(option)}
-              label={`${option.source_name} · ${audioDescription(option)}${option.provider_label ? ` · ${option.provider_label}` : ''}`}>
-              <span className="truncate"><strong>{option.source_name}</strong>{option.provider_label && option.provider_label !== option.source_name ? ` · ${option.provider_label}` : ''}</span>
-              {option.edition_label && <span className="label truncate">{option.edition_label}{option.runtime_ms ? ` · ${fmtDuration(option.runtime_ms / 1000)}` : ''}{(audio.data?.options.filter(copy => copy.edition_id === option.edition_id).length ?? 0) > 1 ? ' · Same cut, alternate encode' : ''}</span>}
-              <span className="label truncate">{audioDescription(option)}{!option.audio_verified && option.language_hint ? ` · Listed as ${languageName(option.language_hint)}` : ''}</span>
-            </Button></div>)}
-            {audio.data && !audio.data.options.length && <p>No playable sources are available.</p>}
-          </> : handoff.map((s, i) => <Button key={s.source_id + s.kind} focusKey={`pick:${i}`} onEnter={() => choose(s)}>{s.name}</Button>)}
-          <Button focusKey="pick:cancel" ghost onEnter={() => setPicker(null)}>Cancel</Button>
-        </div>
+        {canPlay ? <>
+          {audioChips}
+          {audio.isPending && <p className="muted" role="status">Checking available sources…</p>}
+          {audio.error && <ErrorState error={audio.error} onRetry={() => void audio.refetch()} />}
+          {audio.data?.remembered && audio.data.selection_required && <p className="muted" role="status">Your remembered edition or audio changed. Choose an available version.</p>}
+          {audio.data?.options.some(o => o.audio_verified) && (
+            <section className="flex flex-col gap-2">
+              <h2 className="label">Remember my next verified edition and audio choice</h2>
+              <FocusGroup focusKey="pick:remember" className="lib-chips" role="group" label="Remember my next verified edition and audio choice">
+                <Chip focusKey="pick:remember:on" pressed={rememberEdition} onEnter={() => setRememberEdition(true)}>On</Chip>
+                <Chip focusKey="pick:remember:off" pressed={!rememberEdition} onEnter={() => setRememberEdition(false)}>Off</Chip>
+              </FocusGroup>
+            </section>
+          )}
+          {audio.data?.remembered && <div className="lib-actions"><Button focusKey="pick:forget" disabled={savingEdition} onEnter={() => void saveEdition()}>Forget saved edition</Button></div>}
+          {!!audio.data?.options.length && (
+            <section className="flex flex-col gap-2" aria-label="Version">
+              {tracks.length > 0 && <h2 className="label">Version</h2>}
+              {/* Two short lines per source, each cut with an ellipsis: a long label must never widen the sheet. */}
+              {audio.data.options.map((option, i) => <div key={option.variant_id} className="flex flex-col gap-1">
+                {rememberEdition && (option.audio_tracks?.length ?? 0) > 1 && <CatalogPicker scope={`pick:audio:${i}`} label={`Audio for ${option.source_name} · ${option.provider_label ?? t.title}`} search={false}
+                  value={String(editionTrack(option) ?? '')} options={(option.audio_tracks ?? []).filter(track => track.language && track.language !== 'und').map(track => ({ id: String(track.index), label: trackLabel(track) }))}
+                  onChange={value => setEditionTracks(old => ({ ...old, [option.variant_id]: Number(value) }))} />}
+                <Button disabled={savingEdition || (rememberEdition && !option.audio_verified)} focusKey={`pick:${i}`} className="source-choice" onEnter={() => chooseVariant(option)}
+                label={`${option.source_name} · ${audioDescription(option)}${option.provider_label ? ` · ${option.provider_label}` : ''}`}>
+                <span className="truncate"><strong>{option.source_name}</strong>{option.provider_label && option.provider_label !== option.source_name ? ` · ${option.provider_label}` : ''}</span>
+                {option.edition_label && <span className="label truncate">{option.edition_label}{option.runtime_ms ? ` · ${fmtDuration(option.runtime_ms / 1000)}` : ''}{(audio.data?.options.filter(copy => copy.edition_id === option.edition_id).length ?? 0) > 1 ? ' · Same cut, alternate encode' : ''}</span>}
+                <span className="label truncate">{audioDescription(option)}{!option.audio_verified && option.language_hint ? ` · Listed as ${languageName(option.language_hint)}` : ''}</span>
+              </Button></div>)}
+            </section>
+          )}
+          {audio.data && !audio.data.options.length && <p className="muted">No playable sources are available.</p>}
+        </> : (
+          <div className="flex flex-col gap-2">
+            {handoff.map((s, i) => <Button key={s.source_id + s.kind} focusKey={`pick:${i}`} onEnter={() => choose(s)}>{s.name}</Button>)}
+          </div>
+        )}
+        <div className="lib-actions"><Button focusKey="pick:cancel" ghost onEnter={() => setPicker(null)}>Cancel</Button></div>
       </Modal>
 
       <ShareSheet room={sharing ? room?.room ?? null : null} onClose={() => setSharing(false)} onStart={() => room && go(`/room/${room.room.code}?start=1`)} />

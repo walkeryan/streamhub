@@ -58,9 +58,9 @@ export function OwnerPin({ targetId, targetName, action, pendingToken, onApprove
     {!uncertain&&<span className="acct-kicker" aria-hidden="true">Owner PIN</span>}
     {!uncertain&&<FocusableInput focusKey="owner-pin:input" label="Owner PIN" type="password" inputMode="numeric" autoComplete="current-password" maxLength={12} readOnly={busy} value={pin} onChange={setPin} onSubmit={()=>void submit()} />}
     <p className="acct-small">Enter your existing 6–12 digit owner PIN privately. Never send it in chat.</p>
-    {wait>0 && <p role="status">Too many attempts. Try again in {wait} seconds.</p>}
+    {wait>0 && <p role="status" className="acct-small">Too many attempts. Try again in {wait} seconds.</p>}
     {error && <p role="alert" className="acct-error">{error}</p>}
-    {committing&&<p role="status">Finishing authorization… Please wait for the result.</p>}
+    {committing&&<p role="status" className="acct-small">Finishing authorization… Please wait for the result.</p>}
     {!uncertain&&<div><Button focusKey="owner-pin:verify" primary disabled={busy||wait>0||!/^\d{6,12}$/.test(pin)} onEnter={()=>void submit()}>{busy?'Verifying…':'Authorize with owner PIN'}</Button></div>}
   </div>
 }

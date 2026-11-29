@@ -67,11 +67,11 @@ function SwitchDialog({ onClose }: { onClose: () => void }) {
   return <Modal open onClose={cancel} title="Switch profile" firstFocusKey="switch:cancel" wide>
     <p className="acct-note">Current profile: {current.name}. Viewing history and saved filters stay with each profile.</p>
     {profiles.error ? <ErrorState error={profiles.error} onRetry={() => void profiles.refetch()} /> : <FocusGroup focusKey="switch:profiles" className="acct-chips">
-      {profiles.data?.filter((p) => p.id !== current.id).map((p) => <Button key={p.id} focusKey={`switch:${p.id}`} disabled={busy||finishing} pressed={target?.id === p.id} onEnter={() => choose(p)}>{p.name}</Button>)}
+      {profiles.data?.filter((p) => p.id !== current.id).map((p) => <Button key={p.id} className="btn-chip" focusKey={`switch:${p.id}`} disabled={busy||finishing} pressed={target?.id === p.id} onEnter={() => choose(p)}>{p.name}</Button>)}
     </FocusGroup>}
     {target && <section className="acct-group"><h3 className="ds-section-title">Switch to {target.name}</h3>
-      {needsOwnerPin ? <OwnerPin key={target.id} targetId={target.id} targetName={target.name} action="profile_switch" onCommitting={value=>{committing.current=value;setFinishing(value)}} onUncertain={()=>{if(useSession.getState().generation===origin.current.generation){useSession.getState().clear();qc.clear();navigate("/?owner_pin_uncertain=1",{replace:true});onClose()}}} onApproved={async (result, signal) => { if (!isAuthTokens(result)) throw new Error("Owner authorization returned the wrong action."); await apply(result, signal, target.id) }} /> : <p>Your verified owner session authorizes entry into this restricted profile.</p>}
-      {!needsOwnerPin && <Button focusKey="switch:confirm" primary disabled={busy} onEnter={() => void submit()}>{busy ? 'Switching…' : `Continue as ${target.name}`}</Button>}
+      {needsOwnerPin ? <OwnerPin key={target.id} targetId={target.id} targetName={target.name} action="profile_switch" onCommitting={value=>{committing.current=value;setFinishing(value)}} onUncertain={()=>{if(useSession.getState().generation===origin.current.generation){useSession.getState().clear();qc.clear();navigate("/?owner_pin_uncertain=1",{replace:true});onClose()}}} onApproved={async (result, signal) => { if (!isAuthTokens(result)) throw new Error("Owner authorization returned the wrong action."); await apply(result, signal, target.id) }} /> : <p className="acct-note">Your verified owner session authorizes entry into this restricted profile.</p>}
+      {!needsOwnerPin && <div className="acct-actions"><Button focusKey="switch:confirm" primary disabled={busy} onEnter={() => void submit()}>{busy ? 'Switching…' : `Continue as ${target.name}`}</Button></div>}
     </section>}
     {error && <p role="alert" className="acct-error">{error}</p>}
     <div><Button focusKey="switch:cancel" ghost disabled={finishing} onEnter={cancel}>Cancel</Button></div>

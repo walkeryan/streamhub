@@ -1,12 +1,11 @@
-.appearance-field, .appearance-options { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
-.appearance-field { justify-content: space-between; margin-block: 1rem; }
-.appearance-poster-preview { width: calc(var(--tile-poster-w) * var(--box-art-scale, 1)); aspect-ratio: 2/3; overflow: hidden; border-radius: .5rem; background: linear-gradient(145deg, #122739, #99845a); }
+/* The sample poster wears the theme's own surfaces until (or unless) a real one from Home loads over it. */
+.appearance-poster-preview { width: calc(var(--tile-poster-w) * var(--box-art-scale, 1)); aspect-ratio: 2/3; overflow: hidden; border-radius: var(--r-md); background: linear-gradient(145deg, var(--t-surface-alt), var(--t-surface)); }
 .appearance-poster-preview img { width: 100%; height: 100%; object-fit: cover; }
 [data-poster-size=small], .appearance-poster-preview[data-size=small] { --box-art-scale: .78; }
 [data-poster-size=large], .appearance-poster-preview[data-size=large] { --box-art-scale: 1.35; }
 .appearance-poster-preview[data-size=standard] { --box-art-scale: 1; }
 .caption-preview { max-width: 32rem; container-type: inline-size; }
-.caption-preview video { display: block; width: 100%; border-radius: .5rem; }
+.caption-preview video { display: block; width: 100%; border-radius: var(--r-md); }
 [data-caption-color=white] { --caption-color: white; }
 [data-caption-color=yellow] { --caption-color: #ffeb42; }
 [data-caption-background=solid] { --caption-bg: black; }
@@ -42,9 +41,9 @@
 @media (min-width: 721px) { :root:is([data-reading-size=large], [data-reading-size=largest]) .rail-item { font-size: calc(.85rem * min(var(--reading-scale), 1.15)); } }
 .reading-sample { font-size: var(--fs-body); }
 @media (max-width: 720px) {
-  .acct-body, .acct-group, .glass-panel, .lib-page > [role=tabpanel] { min-width: 0; max-width: 100%; }
-  .appearance-field, .acct-actions, .tp-actions, .recent-undo { flex-wrap: wrap; }
-  .appearance-options, .appearance-poster-preview, .caption-preview, .chip-scroll, .search-page-field, .lib-search { max-width: 100%; min-width: 0; }
+  .acct-body, .acct-group, .lib-page > [role=tabpanel] { min-width: 0; max-width: 100%; }
+  .acct-actions, .tp-actions, .recent-undo { flex-wrap: wrap; }
+  .appearance-poster-preview, .caption-preview, .chip-scroll, .search-page-field, .lib-search { max-width: 100%; min-width: 0; }
   .acct-group, .lib-page > [role=tabpanel] { overflow-wrap: anywhere; }
   .search-page-field .search-mobile-input input { min-width: 0; }
 }

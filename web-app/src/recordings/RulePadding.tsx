@@ -11,12 +11,14 @@ export function RulePadding({ value, update, example }: {
 }) {
   const before = value.pad_before_s ?? 120
   const after = value.pad_after_s ?? (example?.sport ? 3600 : 300)
-  return <fieldset className="rec-padding">
-    <legend>Recording window for this rule</legend>
-    <div className="lib-chips">{(['pad_before_s', 'pad_after_s'] as const).map(field => {
+  // One option group, like the Record dialog's other choices that need a word from the viewer. It is a named
+  // group, not a fieldset: a legend sits in the fieldset's border and takes no part in the group's spacing.
+  return <div className="rec-option rec-padding" role="group" aria-label="Recording window for this rule">
+    <span className="label">Recording window for this rule</span>
+    <div className="lib-toolbar">{(['pad_before_s', 'pad_after_s'] as const).map(field => {
       const early = field === 'pad_before_s'
       const name = early ? 'Minutes before' : 'Minutes after'
-      return <label key={field}><span className="label">{name}</span>
+      return <label key={field} className="flex flex-col gap-1"><span className="label">{name}</span>
         <FocusableInput focusKey={`rec:padding:${field}`} label={name} inputMode="numeric" maxLength={3}
           placeholder={early ? 'Auto · 2' : example ? `Auto · ${example.sport ? 60 : 5}` : 'Auto'}
           value={value[field] == null ? '' : String(value[field] / 60)}
@@ -26,5 +28,5 @@ export function RulePadding({ value, update, example }: {
     <p className="label" role="status">{example
       ? `Captures ${time(Date.parse(example.start) - before * 1000)} to ${time(Date.parse(example.stop) + after * 1000)}.`
       : `Starts ${before / 60} min before and ends ${value.pad_after_s == null ? '5 min after (60 min for sports)' : `${after / 60} min after`} each programme.`}</p>
-  </fieldset>
+  </div>
 }

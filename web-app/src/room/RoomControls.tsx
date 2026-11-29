@@ -4,7 +4,7 @@ import { authenticatedFetch } from '../api/client'
 import { useSearch } from '../api/hooks'
 import { Button, Modal } from '../components/ui'
 import { useDebounced } from '../lib/util'
-import { FocusableInput } from '../nav/Focusable'
+import { FocusableInput, FocusGroup } from '../nav/Focusable'
 import { seatToken } from './session'
 
 type Controls = {
@@ -41,9 +41,12 @@ export function RoomControls({ code, onClose }: { code: string; onClose: () => v
   })
   const act = (action: string, id?: string) => mutation.mutate({ action, id })
   const s = data.data
+  const results = found.data?.play_here.slice(0, 6) ?? []
+  const guests = s?.is_host ? s.members.filter((m) => !m.host) : []
+  const offered = !!s && s.offered_to === s.member_id
   return (
     <Modal open title="Room queue and host" onClose={onClose} firstFocusKey="room-tools:search">
-      <div className="room-tools">
+      <div className="acct-field">
         <FocusableInput
           focusKey="room-tools:search"
           value={text}
@@ -51,71 +54,94 @@ export function RoomControls({ code, onClose }: { code: string; onClose: () => v
           placeholder="Find a title to suggest"
           label="Find a title to suggest"
         />
-        {found.data?.play_here.slice(0, 6).map((t) => (
-          <Button
-            key={t.id}
-            focusKey={'suggest:' + t.id}
-            disabled={mutation.isPending}
-            onEnter={() => act('suggest', t.id)}
-          >
-            Suggest {t.title}
-          </Button>
-        ))}
-        {(mutation.error || data.error) && <p role="alert">{(mutation.error || data.error)?.message}</p>}
-        <h3>Up next</h3>
-        {s?.queue.length === 0 && <p>Anyone in this room can suggest a title.</p>}
-        {s?.queue.map((t) => (
-          <div key={t.id}>
-            <strong>{t.title}</strong>{' '}
-            {s.is_host && (
-              <>
-                <Button
-                  focusKey={'next:' + t.id}
-                  disabled={mutation.isPending}
-                  onEnter={() => act('advance', t.id)}
-                >
-                  Play for everyone
-                </Button>
-                <Button
-                  focusKey={'remove:' + t.id}
-                  disabled={mutation.isPending}
-                  onEnter={() => act('remove', t.id)}
-                >
-                  Remove
-                </Button>
-              </>
-            )}
-          </div>
-        ))}
-        {s?.is_host && s.members.some((m) => !m.host) && (
-          <>
-            <h3>Offer host controls</h3>
-            {s.members
-              .filter((m) => !m.host)
-              .map((m) => (
-                <Button
-                  key={m.id}
-                  focusKey={'host:' + m.id}
-                  disabled={s.offered_to === m.id || mutation.isPending}
-                  onEnter={() => act('offer', m.id)}
-                >
-                  {s.offered_to === m.id ? 'Waiting for ' + m.name : m.name}
-                </Button>
-              ))}
-          </>
+        {results.length > 0 && (
+          <FocusGroup focusKey="room-tools:results" className="acct-list">
+            {results.map((t) => (
+              <Button
+                key={t.id}
+                focusKey={'suggest:' + t.id}
+                className="secret-choice"
+                disabled={mutation.isPending}
+                onEnter={() => act('suggest', t.id)}
+              >
+                Suggest {t.title}
+              </Button>
+            ))}
+          </FocusGroup>
         )}
-        {s && s.offered_to === s.member_id && (
-          <>
-            <h3>Take over as host?</h3>
-            <Button focusKey="room-tools:accept" disabled={mutation.isPending} onEnter={() => act('accept')}>
+      </div>
+      {(mutation.error || data.error) && (
+        <p role="alert" className="acct-error">
+          {(mutation.error || data.error)?.message}
+        </p>
+      )}
+      <div className="acct-field">
+        <h3 className="label">Up next</h3>
+        {s?.queue.length === 0 && <p className="muted">Anyone in this room can suggest a title.</p>}
+        {!!s?.queue.length && (
+          <FocusGroup focusKey="room-tools:queue" className="lib-list">
+            {s.queue.map((t) => (
+              <div key={t.id} className="ds-panel lib-row">
+                <div className="lib-row-copy">
+                  <span className="lib-row-title">{t.title}</span>
+                </div>
+                {s.is_host && (
+                  <div className="lib-row-actions">
+                    <Button
+                      focusKey={'next:' + t.id}
+                      disabled={mutation.isPending}
+                      onEnter={() => act('advance', t.id)}
+                    >
+                      Play for everyone
+                    </Button>
+                    <Button
+                      focusKey={'remove:' + t.id}
+                      ghost
+                      disabled={mutation.isPending}
+                      onEnter={() => act('remove', t.id)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </FocusGroup>
+        )}
+      </div>
+      {s && guests.length > 0 && (
+        <div className="acct-field">
+          <h3 className="label">Offer host controls</h3>
+          <FocusGroup focusKey="room-tools:hosts" className="lib-chips">
+            {guests.map((m) => (
+              <Button
+                key={m.id}
+                focusKey={'host:' + m.id}
+                disabled={s.offered_to === m.id || mutation.isPending}
+                onEnter={() => act('offer', m.id)}
+              >
+                {s.offered_to === m.id ? 'Waiting for ' + m.name : m.name}
+              </Button>
+            ))}
+          </FocusGroup>
+        </div>
+      )}
+      {offered && (
+        <div className="acct-field">
+          <h3 className="label">Take over as host?</h3>
+          <div className="lib-actions">
+            <Button focusKey="room-tools:accept" primary disabled={mutation.isPending} onEnter={() => act('accept')}>
               Accept
             </Button>
-            <Button focusKey="room-tools:decline" disabled={mutation.isPending} onEnter={() => act('decline')}>
+            <Button focusKey="room-tools:decline" ghost disabled={mutation.isPending} onEnter={() => act('decline')}>
               Decline
             </Button>
-          </>
-        )}
-        <Button focusKey="room-tools:done" onEnter={onClose}>
+          </div>
+        </div>
+      )}
+      <div className="lib-actions">
+        {/* One orange button at a time: while a host offer waits for this viewer, Accept is the main action. */}
+        <Button focusKey="room-tools:done" primary={!offered} onEnter={onClose}>
           Done
         </Button>
       </div>

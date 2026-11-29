@@ -50,7 +50,7 @@ test('real version choice saves the explicitly chosen edition and resolves that 
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Audio & version')
   expect(resolves).toHaveLength(0)
-  await dialog.getByRole('button', { name: /remember my next verified edition/i }).click()
+  await dialog.getByRole('group', { name: /remember my next verified edition/i }).getByRole('button', { name: 'On', exact: true }).click()
   const resolved = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/playback/resolve')
   await dialog.getByRole('button', { name: /FR-NETFLIX-force-awakens/i }).click()
   expect((await resolved).status()).toBe(200)

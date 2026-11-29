@@ -4,7 +4,7 @@ import { api, ApiError, unwrap } from '../api/client'
 import type { paths } from '../api/types'
 import { MediaTile } from '../components/Tile'
 import { Attribution } from '../components/ui'
-import { Button, Chip, Empty, ErrorState, PageHeader, SkeletonRow } from '../ds'
+import { Button, Chip, Empty, ErrorState, PageHeader, Section, SkeletonRow } from '../ds'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
 import { useSession } from '../store/session'
@@ -47,9 +47,9 @@ function Collection({ kind }: { kind: 'actor' | 'service' }) {
       : query.data.tiles.length ? <FocusGroup focusKey="collection:titles" className="grid-tiles" data={{ stale: query.isPlaceholderData || undefined }}>
         {query.data.tiles.map(t => <MediaTile key={t.id} tile={t} scope="collection" titleAlways mark="availability" />)}
       </FocusGroup> : <Empty icon="film" title="No titles on this page" />}
-    {query.data && (page > 1 || query.data.has_more) && <FocusGroup focusKey="collection:pages" className="lib-chips">
+    {query.data && (page > 1 || query.data.has_more) && <FocusGroup focusKey="collection:pages" className="acct-pager">
       <Button focusKey="collection:prev" disabled={page === 1 || query.isPlaceholderData} onEnter={() => change(section, page - 1)}>Previous</Button>
-      <span className="label">Page {page}</span>
+      <span className="acct-small">Page {page}</span>
       <Button focusKey="collection:next" disabled={!query.data.has_more || query.isPlaceholderData} onEnter={() => change(section, page + 1)}>Next</Button>
     </FocusGroup>}
     {query.data && <Attribution text="Availability data by JustWatch" />}
@@ -89,17 +89,20 @@ function ActorFilmography() {
     </Focusable>
   return <div className="page-pad search-sections" data-testid="actor-filmography">
     <div className="actor-head">{data?.photo && <img src={data.photo} alt="" />}<PageHeader title={data?.name || params.get('name') || 'Actor'} /></div>
-    {!!data?.known_for.length && <section><h2 className="heading">Known for</h2><FocusGroup focusKey="credits:known" className="credit-grid">{data.known_for.map(item => credit(item, 'known'))}</FocusGroup></section>}
-    <section><h2 className="heading">Filmography</h2>
+    {!!data?.known_for.length && <Section title="Known for" className="search-section">
+      <FocusGroup focusKey="credits:known" className="credit-grid">{data.known_for.map(item => credit(item, 'known'))}</FocusGroup>
+    </Section>}
+    <Section title="Filmography" className="search-section">
       <FocusGroup focusKey="credits:filters" className="lib-chips">{([['all', 'All'], ['movies', 'Movies'], ['shows', 'TV series']] as const).map(([value, label]) =>
         <Chip key={value} focusKey={'credits:' + value} pressed={(section || 'all') === value} onEnter={() => change(value, 1)}>{label}</Chip>)}</FocusGroup>
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> : !data ? <SkeletonRow layout="poster" count={4} />
         : data.credits.length ? <FocusGroup className="credit-grid" focusKey="credits:list" data={{ stale: query.isPlaceholderData || undefined }}>{data.credits.map(item => credit(item, 'all'))}</FocusGroup>
         : <Empty icon="film" title="No acting credits available" />}
-      {data && (page > 1 || data.has_more) && <div className="lib-chips">
+      {data && (page > 1 || data.has_more) && <div className="acct-pager">
         <Button focusKey="credits:prev" disabled={page === 1 || query.isPlaceholderData} onEnter={() => change(section || 'all', page - 1)}>Previous</Button>
-        <span>Page {page}</span><Button focusKey="credits:next" disabled={!data.has_more || query.isPlaceholderData} onEnter={() => change(section || 'all', page + 1)}>Next</Button>
+        <span className="acct-small">Page {page}</span>
+        <Button focusKey="credits:next" disabled={!data.has_more || query.isPlaceholderData} onEnter={() => change(section || 'all', page + 1)}>Next</Button>
       </div>}
-    </section>
+    </Section>
   </div>
 }

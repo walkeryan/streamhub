@@ -29,7 +29,7 @@ test('real pending Google identity, local PIN enrollment, policy grant, restrict
   await page.goto('/settings?tab=parental')
   await page.getByTestId('content-policies').getByRole('button', { name: 'Fixture Child', exact: true }).click()
   const editor = page.getByTestId('policy-editor')
-  await editor.getByRole('button', { name: 'Restrictions off', exact: true }).click()
+  await editor.getByRole('button', { name: 'Restrictions on', exact: true }).click()
   await editor.getByRole('button', { name: 'PG', exact: true }).click()
   await editor.getByRole('button', { name: 'Save restrictions for Fixture Child', exact: true }).click()
   const saved = page.waitForResponse((r) => r.url().endsWith('/profiles/fixture-child/content-policy') && r.request().method() === 'PUT')

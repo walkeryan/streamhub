@@ -112,29 +112,27 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
     }
   }
 
-  return <section className="panel flex flex-col gap-3" data-testid="stream-recovery">
-    <h2 className="heading">Stream recovery</h2>
-    <p>Stop Streamhub-owned media sessions/connections if playback gets stuck. This interrupts other Streamhub viewers and pauses new playback until an administrator resumes it.</p>
-    <p className="muted">This cannot stop direct streams or sessions in external IPTV apps. One shared connection can serve several viewers.</p>
-    <p role="status" aria-live="polite">
+  return <section className="acct-field" data-testid="stream-recovery">
+    <h3 className="acct-kicker">Stream recovery</h3>
+    <p className="acct-note">Stop Streamhub-owned media sessions/connections if playback gets stuck. This interrupts other Streamhub viewers and pauses new playback until an administrator resumes it.</p>
+    <p className="acct-small">This cannot stop direct streams or sessions in external IPTV apps. One shared connection can serve several viewers.</p>
+    <p className="acct-small" role="status" aria-live="polite">
       {status.isError ? 'Session status unavailable.' : status.data ? `${status.data.active_sessions} Streamhub-owned media sessions/connections · ${status.data.paused ? 'New playback paused' : 'New playback allowed'}` : 'Checking sessions…'}
     </p>
-    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-    <div className="flex gap-3 flex-wrap">
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'acct-error' : 'acct-note'}>{feedback.text}</p>}
+    <div className="acct-actions">
       <Button focusKey="recovery:refresh" disabled={busy} onEnter={() => void status.refetch()}>Refresh status</Button>
       <Button focusKey="recovery:stop" danger disabled={busy} onEnter={() => void open('stop')}>Stop all streams</Button>
       {status.data?.paused && <Button focusKey="recovery:resume" disabled={busy || status.data.active_sessions > 0} onEnter={() => void open('resume')}>Resume new playback</Button>}
     </div>
     <Modal open={action !== null} onClose={close} title={action === 'resume' ? 'Resume new playback?' : 'Stop all streams?'} firstFocusKey="recovery:cancel">
-      <div className="flex flex-col gap-3">
-        <p>{action === 'resume' ? 'Allow viewers to choose Play or Try again. Previously stopped stream URLs remain invalid. Older web players may need to reload first.' : 'This interrupts other Streamhub viewers. New playback will stay paused until an administrator chooses Resume new playback.'}</p>
-        <p>Direct streams and external IPTV apps are not controlled by Streamhub.</p>
-        <p role="status" aria-live="polite">{checking ? 'Refreshing the affected session count…' : snapshot ? `${snapshot.active_sessions} Streamhub-owned media sessions/connections at the latest check. This count can change before confirmation.` : 'Current session count could not be verified.'}</p>
-        {feedback?.error && <p role="alert">{feedback.text}</p>}
-        <div className="flex gap-3 flex-wrap">
-          <Button focusKey="recovery:cancel" disabled={busy} onEnter={close}>Cancel</Button>
-          <Button focusKey="recovery:confirm" danger={action === 'stop'} disabled={busy || checking || !snapshot} onEnter={() => void confirm()}>{busy ? 'Working…' : action === 'resume' ? 'Confirm resume' : 'Confirm stop all streams'}</Button>
-        </div>
+      <p className="acct-note">{action === 'resume' ? 'Allow viewers to choose Play or Try again. Previously stopped stream URLs remain invalid. Older web players may need to reload first.' : 'This interrupts other Streamhub viewers. New playback will stay paused until an administrator chooses Resume new playback.'}</p>
+      <p className="acct-note">Direct streams and external IPTV apps are not controlled by Streamhub.</p>
+      <p className="acct-small" role="status" aria-live="polite">{checking ? 'Refreshing the affected session count…' : snapshot ? `${snapshot.active_sessions} Streamhub-owned media sessions/connections at the latest check. This count can change before confirmation.` : 'Current session count could not be verified.'}</p>
+      {feedback?.error && <p role="alert" className="acct-error">{feedback.text}</p>}
+      <div className="acct-actions">
+        <Button focusKey="recovery:cancel" disabled={busy} onEnter={close}>Cancel</Button>
+        <Button focusKey="recovery:confirm" primary={action === 'resume'} danger={action === 'stop'} disabled={busy || checking || !snapshot} onEnter={() => void confirm()}>{busy ? 'Working…' : action === 'resume' ? 'Confirm resume' : 'Confirm stop all streams'}</Button>
       </div>
     </Modal>
   </section>

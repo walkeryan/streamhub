@@ -67,7 +67,7 @@ export function RecordDialog({ target, onClose, onWatch }: { target: RecordTarge
         </FocusGroup>
       )}
       <p className="muted flex items-center gap-2 flex-wrap">{target.channel.name} · {fmtTime(p.start)} to {fmtTime(p.stop)}{p.category ? ` · ${p.category}` : ''}<RecordingBadge state={p.recording_state} /></p>
-      {error && <p role="alert" data-testid="record-error" style={{ color: 'var(--t-danger)' }}>{error}</p>}
+      {error && <p className="lib-alert" role="alert" data-testid="record-error">{error}</p>}
       <FocusGroup focusKey="rec:choices" className="flex flex-col gap-2">
         {onWatch && onAir && <Button focusKey="rec:watch" primary icon="play" onEnter={() => { onClose(); onWatch(p) }} testId="record-watch">Join live</Button>}
         {onWatch && onAir && <LiveAlternatives channel={p.channel_id} start={p.start} scope="rec:entry" onClose={onClose} />}

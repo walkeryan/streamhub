@@ -100,27 +100,29 @@ function SenderPanel() {
       {connected && pb && <>
         <div className="cast-now">{pb.poster && <img src={pb.poster} alt="" />}<div>
           <strong>{pb.title || 'Ready to play'}</strong>
-          {pb.id ? <p>{pb.live ? 'Live TV' : clock(pb.position_ms) + (pb.duration_ms ? ' / ' + clock(pb.duration_ms) : '')} · {pb.playing ? 'Playing' : 'Paused'}</p> : <p>Choose something to play on this TV.</p>}
+          {pb.id ? <p className="acct-small">{pb.live ? 'Live TV' : clock(pb.position_ms) + (pb.duration_ms ? ' / ' + clock(pb.duration_ms) : '')} · {pb.playing ? 'Playing' : 'Paused'}</p> : <p className="acct-small">Choose something to play on this TV.</p>}
         </div></div>
-        {pb.id && <FocusGroup focusKey="cast:transport" className="lib-chips" label="Playback controls">
+        {pb.id && <FocusGroup focusKey="cast:transport" className="acct-actions" label="Playback controls">
           {!!pb.duration_ms && !pb.live && <Button focusKey="cast:back" ghost disabled={waiting} onEnter={() => seek(-10_000)}>Back 10 s</Button>}
           <Button focusKey="cast:play" primary disabled={waiting} onEnter={() => void sendCastCommand({ action: pb.playing ? 'pause' : 'play' })}>{pb.playing ? 'Pause' : 'Play'}</Button>
           {!!pb.duration_ms && !pb.live && <Button focusKey="cast:forward" ghost disabled={waiting} onEnter={() => seek(10_000)}>Forward 10 s</Button>}
           <Button focusKey="cast:stop" ghost disabled={waiting} onEnter={() => void sendCastCommand({ action: 'stop' })}>Stop playback</Button>
         </FocusGroup>}
       </>}
-      {(problem || error) && <div role="alert" className="recent-undo"><span>{problem || error}</span><Button focusKey="cast:retry" ghost onEnter={() => { if (outstanding) void sendCastCommand(outstanding.payload, true); else setRefresh(x => x + 1) }}>Retry</Button></div>}
-      {!problem && !error && status && <p role="status">{status}</p>}
+      {(problem || error) && <div role="alert" className="acct-actions"><span className="acct-error">{problem || error}</span><Button focusKey="cast:retry" ghost onEnter={() => { if (outstanding) void sendCastCommand(outstanding.payload, true); else setRefresh(x => x + 1) }}>Retry</Button></div>}
+      {!problem && !error && status && <p role="status" className="muted">{status}</p>}
       {!session && <>
         <p className="muted">Choose a TV using this profile. Its viewer approves the connection.</p>
-        <FocusGroup focusKey="cast:targets" className="acct-list">
-          {targets.map(target => <Button key={target.id} focusKey={'cast:target:' + target.id} ghost icon="tv" disabled={busy} onEnter={() => void change(target)}>{target.name}</Button>)}
-        </FocusGroup>
-        {!loaded || restoring ? <p role="status">Looking for TVs…</p> : !targets.length && !error && <p role="status">No TVs available. Open TV controls on your TV and turn on phone control.</p>}
-        <Button focusKey="cast:pair" ghost onEnter={() => { close(); go('/pair') }}>Connect a new TV</Button>
+        {targets.length > 0 && <FocusGroup focusKey="cast:targets" className="acct-list">
+          {targets.map(target => <Button key={target.id} focusKey={'cast:target:' + target.id} className="secret-choice" icon="tv" disabled={busy} onEnter={() => void change(target)}>{target.name}</Button>)}
+        </FocusGroup>}
+        {!loaded || restoring ? <p role="status" className="muted">Looking for TVs…</p> : !targets.length && !error && <p role="status" className="muted">No TVs available. Open TV controls on your TV and turn on phone control.</p>}
       </>}
-      {session && <Button focusKey="cast:disconnect" ghost disabled={busy} onEnter={() => void change()}>{session.status === 'pending' ? 'Cancel request' : 'Disconnect phone'}</Button>}
-      <Button focusKey="cast:close" primary onEnter={close}>{connected ? 'Continue browsing' : 'Close'}</Button>
+      <div className="acct-actions">
+        <Button focusKey="cast:close" primary onEnter={close}>{connected ? 'Continue browsing' : 'Close'}</Button>
+        {!session && <Button focusKey="cast:pair" ghost onEnter={() => { close(); go('/pair') }}>Connect a new TV</Button>}
+        {session && <Button focusKey="cast:disconnect" ghost disabled={busy} onEnter={() => void change()}>{session.status === 'pending' ? 'Cancel request' : 'Disconnect phone'}</Button>}
+      </div>
     </Modal>
   </>
 }

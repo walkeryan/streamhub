@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Chip } from '../components/ui'
-import { FocusableInput } from '../nav/Focusable'
+import { GlassPanel, SectionHeader } from '../ds'
+import { FocusGroup, FocusableInput } from '../nav/Focusable'
 import { useIdleMinutes } from './useIdleSignOut'
 
 export function IdleSetting() {
@@ -9,13 +10,10 @@ export function IdleSetting() {
   const n = Number(custom)
   const valid = Number.isInteger(n) && n >= 1 && n <= 1440
   return (
-    <section className="set-card" aria-labelledby="idle-label">
-      <h2 id="idle-label">Idle timeout</h2>
-      <p>After inactivity, shared TVs return to Who's watching; personal devices sign out. Watching a title keeps the session open.</p>
-      <p aria-live="polite">
-        {pref.value ? 'After ' + pref.value + (pref.value === 1 ? ' minute' : ' minutes') : 'Off'}
-      </p>
-      <div className="chip-scroll">
+    <GlassPanel as="section" className="acct-group" label="Idle timeout" testId="idle-setting">
+      <SectionHeader title="Idle timeout" />
+      <p className="acct-note">After inactivity, shared TVs return to Who's watching; personal devices sign out. Watching a title keeps the session open.</p>
+      <FocusGroup focusKey="idle:presets" className="acct-chips">
         {[0, 5, 15, 30, 60].map((value) => (
           <Chip
             key={value}
@@ -26,27 +24,40 @@ export function IdleSetting() {
             {value ? value + ' min' : 'Off'}
           </Chip>
         ))}
-      </div>
-      <FocusableInput
-        label="Custom idle timeout in minutes"
-        placeholder="1–1440 minutes"
-        focusKey="idle:minutes"
-        inputMode="numeric"
-        value={custom}
-        maxLength={4}
-        onChange={setCustom}
-      />
-      <Button
-        focusKey="idle:save"
-        disabled={!pref.ready || !valid || pref.saving}
-        onEnter={() => {
-          pref.update(n)
-          setCustom('')
-        }}
-      >
-        Set custom timeout
-      </Button>
-      {pref.error && <p role="alert">{pref.error}</p>}
-    </section>
+      </FocusGroup>
+      {/* A custom length matches no chip, so this line is the only place that says what is set. */}
+      <p className="acct-small" aria-live="polite">
+        {pref.value
+          ? 'Times out after ' + pref.value + (pref.value === 1 ? ' minute' : ' minutes') + ' without activity.'
+          : 'Off: this profile never times out.'}
+      </p>
+      <section className="acct-field">
+        <h3 className="acct-kicker">Custom timeout</h3>
+        <div className="acct-actions">
+          <div style={{ width: '22rem', maxWidth: '100%' }}>
+            <FocusableInput
+              label="Custom idle timeout in minutes"
+              placeholder="1–1440 minutes"
+              focusKey="idle:minutes"
+              inputMode="numeric"
+              value={custom}
+              maxLength={4}
+              onChange={setCustom}
+            />
+          </div>
+          <Button
+            focusKey="idle:save"
+            disabled={!pref.ready || !valid || pref.saving}
+            onEnter={() => {
+              pref.update(n)
+              setCustom('')
+            }}
+          >
+            Set custom timeout
+          </Button>
+        </div>
+      </section>
+      {pref.error && <p role="alert" className="acct-error">{pref.error}</p>}
+    </GlassPanel>
   )
 }

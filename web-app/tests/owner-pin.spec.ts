@@ -146,7 +146,7 @@ test('repeated Select sends one verification and Back cannot cancel a committing
 
 test('each policy save needs a target-bound action proof; wrong-target proof causes no write',async({page})=>{
   await boot(page,'admin');await page.getByTestId('content-policies').getByRole('button',{name:'Kids',exact:true}).click()
-  await page.getByRole('button',{name:'Restrictions off',exact:true}).click();await page.getByRole('button',{name:'PG',exact:true}).click()
+  await page.getByRole('button',{name:'Restrictions on',exact:true}).click();await page.getByRole('button',{name:'PG',exact:true}).click()
   await page.getByRole('button',{name:'Save restrictions for Kids',exact:true}).click()
   expect((await calls(page)).filter(c=>c.proof)).toHaveLength(0)
   await page.evaluate(()=>{(window as unknown as {pinFixture:{wrongAction:boolean}}).pinFixture.wrongAction=true})

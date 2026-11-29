@@ -52,7 +52,7 @@ export function RequestManagerSettings({ configured }: { configured: boolean }) 
         <GlassIconButton focusKey="reqmgr:test" icon="check" label="Test connection" disabled={busy || !configured} onEnter={() => void test()} testId="request-manager-test" />
         {stored.data?.url && <GlassIconButton focusKey="reqmgr:remove" icon="trash" className="acct-danger" label="Remove" tip="Remove request manager" disabled={busy} onEnter={() => void save({ url: null })} />}
       </FocusGroup>
-      {result && <p role="status" data-testid="request-manager-result" style={{ color: result.ok ? undefined : 'var(--t-danger)' }}>{result.message}</p>}
+      {result && <p role="status" data-testid="request-manager-result" className={result.ok ? undefined : 'acct-error'}>{result.message}</p>}
     </section>
   )
 }

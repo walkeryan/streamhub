@@ -229,7 +229,10 @@ function RowsTab() {
       <SectionHeader title="Home rows"
         action={<GlassIconButton focusKey="rows:reset" disabled={!ready} icon="refresh" label="Reset to default" size="sm" onEnter={() => setPrefs({ order: [], hidden: [] })} />} />
       <p className="acct-note">Reorder or hide rows on every device that uses this profile.</p>
-      {error && <p role="alert">{error} <Button onEnter={() => void retry()}>Retry</Button></p>}
+      {error && <div className="acct-actions">
+        <p role="alert" className="acct-error">{error}</p>
+        <Button focusKey="rows:retry" onEnter={() => void retry()}>Retry</Button>
+      </div>}
       <FocusGroup focusKey="rows:list" className="acct-list">
         {ready && rows.map((r) => (
           <div key={r.id} className="acct-row acct-order" data-testid="row-pref" data-hidden={prefs.hidden.includes(r.id)}>
@@ -447,7 +450,7 @@ function AboutTab() {
       {!inShell() && <GlassPanel as="section" className="acct-group">
         <SectionHeader title="Android TV app" meta={release ? `Version ${release.version_name}` : undefined} />
         {release ? <>
-          <p>Version {release.version_name} · Android 7 or newer. The TV shows this website full screen and plays video natively; once installed it updates itself from this server.</p>
+          <p className="acct-note">Version {release.version_name} · Android 7 or newer. The TV shows this website full screen and plays video natively; once installed it updates itself from this server.</p>
           <div><AndroidDownload focusKey="about:android" release={release} /></div>
           <p className="acct-small">If Android reports a signing conflict, this APK cannot update that installation. Keep your existing app and data; do not uninstall to work around it.</p>
         </> : <p className="acct-note" data-testid="android-unpublished">{releaseQuery.isPending ? 'Checking for the TV app…' : 'No TV app is published on this server.'}</p>}
