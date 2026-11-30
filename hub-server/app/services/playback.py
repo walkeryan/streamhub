@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -60,7 +61,7 @@ from app.services.editions import edition_info, safe_position
 from app.services.episode_nav import EpisodeNavigator
 from app.services.errors import BadGateway, Conflict, Forbidden, NotFound, ServiceError
 from app.services.event_slots import display_name
-from app.services.media_info import capped_height, media_info
+from app.services.media_info import capped_height, media_info, tv_quality
 from app.services.media_probe import cached_probe
 from app.services.rewind import archive_request, archive_window
 from app.services.settings_service import SettingsService
@@ -120,6 +121,9 @@ class StreamGrant:
     vod_height: int | None = None
     color_convert: bool = False
     max_height: int | None = None
+    # A TV's converted form (``tv_quality``): the video rate it is held to, and the HEVC profile when it is HEVC.
+    max_kbps: int | None = None
+    hevc: str | None = None
     audio_track: int | None = None
     start_s: int = 0
     # What is playing, for the profile a busy source turns away (absent for adult titles).
@@ -152,6 +156,13 @@ class WebVod:
     color_convert: bool = False
     height: int | None = None
     max_height: int | None = None  # the quality cap in force; None when none was asked for or the source is no taller
+    # A TV's converted form (``tv_quality``): its rate ceiling and, when it is HEVC, the profile.
+    max_kbps: int | None = None
+    hevc: str | None = None
+    # The source's colours, for that choice: a PQ or HLG transfer, more than 8 bits, Dolby Vision without either.
+    hdr: bool = False
+    deep: bool = False
+    dolby_only: bool = False
 
 
 @dataclass(slots=True)
@@ -219,6 +230,8 @@ class StreamTokens:
                 "vh": grant.vod_height,
                 "cc": grant.color_convert,
                 "mh": grant.max_height,
+                "mb": grant.max_kbps,
+                "hv": grant.hevc,
                 "atr": grant.audio_track,
                 "ss": grant.start_s,
                 "ti": grant.title,
@@ -262,6 +275,8 @@ class StreamTokens:
             vod_height=d.get("vh"),
             color_convert=bool(d.get("cc")),
             max_height=d.get("mh"),
+            max_kbps=d.get("mb"),
+            hevc=d.get("hv"),
             audio_track=d.get("atr"),
             start_s=int(d.get("ss") or 0),
             title=d.get("ti"),
@@ -478,11 +493,14 @@ class PlaybackResolver:
         room: RoomScope | None = None,
         max_height: int | None = None,
         preview_only: bool = False,
+        max_bitrate_kbps: int | None = None,
+        video_hevc: str | None = None,
     ) -> dict[str, Any]:
         """``max_height`` caps the quality of a film this server converts for a browser (see
         ``capped_height``), or for a TV that asked for the converted form of a selected file
         (``android_tv_compatible``). It is not for a TV playing the file itself, nor for a room, whose
-        members share one stream or are steered together; a channel is delivered as it is."""
+        members share one stream or are steered together; a channel is delivered as it is.
+        ``max_bitrate_kbps`` and ``video_hevc`` belong to that TV form alone (``tv_quality``)."""
         if rewind_at is not None and (catchup_programme_id or not hub_id.startswith("ch:")):
             raise ServiceError("Rewind requires a channel and cannot be combined with programme catch-up.")
         requested_ref.set(catchup_programme_id or hub_id)
@@ -505,6 +523,10 @@ class PlaybackResolver:
         web = client != "android_tv"
         if not web or room is not None:
             max_height = None
+        if not compatible:
+            max_bitrate_kbps = video_hevc = None
+            if max_height == 2160:
+                max_height = None  # a browser is sent 1080p at most
         if hub_id.startswith("rec:"):
             return await self._resolve_recording(profile_id, hub_id, client, audio_track, start_position_ms, max_height)
         if not web and room is None:
@@ -565,6 +587,8 @@ class PlaybackResolver:
                 room=room,
                 max_height=max_height,
                 preview_only=preview_only,
+                max_bitrate_kbps=max_bitrate_kbps,
+                video_hevc=video_hevc,
             )
         if h.scheme == "tmdb" and h.a in ("movie", "tv") and h.b.isdigit():
             return await self._resolve_tmdb(
@@ -582,6 +606,8 @@ class PlaybackResolver:
                 room=room,
                 max_height=max_height,
                 preview_only=preview_only,
+                max_bitrate_kbps=max_bitrate_kbps,
+                video_hevc=video_hevc,
             )
         raise NotFound("unknown id")
 
@@ -1165,6 +1191,8 @@ class PlaybackResolver:
         room: RoomScope | None = None,
         max_height: int | None = None,
         preview_only: bool = False,
+        max_bitrate_kbps: int | None = None,
+        video_hevc: str | None = None,
     ) -> dict[str, Any]:
         await self._require_content(profile_id, ids.lib_id(row.source_id, row.ext_id))
         await self._require_slot()
@@ -1205,13 +1233,24 @@ class PlaybackResolver:
         if client == "android_tv_compatible":
             if not can_retry:
                 raise Conflict("Compatible playback is unavailable for this file.", code="compatible_unavailable")
-            # A direct decoder already rejected this file, or the viewer asked for a lower quality.
-            # Even an H.264 input may have an unsupported profile or level, so emit a fresh H.264
-            # stream with AAC audio: at the viewer's cap when there is one, else at 1080p at most.
+            # A direct decoder already rejected this file, or the viewer asked for another quality.
+            # Even an H.264 input may have an unsupported profile or level, so emit a fresh stream
+            # with AAC audio: the quality the viewer chose when there is one, else H.264 at 1080p
+            # at most (``tv_quality`` says which codec, size and rate).
             vod = await self._web_vod(
                 profile_id, row, src, target, audio_track, start_position_ms, max_height=max_height or 1080
             )
             vod.video = "transcode"
+            vod.max_height, vod.max_kbps, vod.hevc = tv_quality(
+                asked=max_height,
+                kbps=max_bitrate_kbps,
+                decodes=video_hevc,
+                hw=str(self._settings.get("transcode_hw") or "none"),
+                height=vod.height,
+                hdr=vod.hdr,
+                deep=vod.deep,
+                dolby_only=vod.dolby_only,
+            )
             if audio_track is not None:
                 vod.audio_track = audio_track
             client = "android_tv"
@@ -1252,6 +1291,11 @@ class PlaybackResolver:
         )
 
         desc["tv_compatible_available"] = can_retry and client == "android_tv" and vod is None
+        # Whether the converted form can be HEVC (a picture above 1080p, HDR kept): said with the
+        # file and with the converted form alike, so the TV's list of qualities stays the same.
+        desc["tv_hevc_available"] = (
+            can_retry and client == "android_tv" and str(self._settings.get("transcode_hw") or "none") == "nvenc"
+        )
         desc.update(await self._runtime_audio(profile_id, row.extra or {}))
         if room is None:
             # A watch room plays on together: no skipping or moving on by one member.
@@ -1434,7 +1478,12 @@ class PlaybackResolver:
             or video.get("transfer") in ("smpte2084", "arib-std-b67")
             or (video.get("codec") == "hevc" and "10" in str(video.get("pix_fmt")))
         )
+        hdr = video.get("transfer") in ("smpte2084", "arib-std-b67")
         return WebVod(
+            hdr=hdr,
+            # "yuv420p10le", "p010le" and the like: more than 8 bits a sample.
+            deep=hdr or bool(re.search(r"p0?1[02](le|be)?$", str(video.get("pix_fmt") or ""))),
+            dolby_only=bool(video.get("dolby_vision")) and not hdr,
             color_convert=color_convert,
             video="transcode" if cap or color_convert else web_vod_plan(probe, selected),
             codec=video.get("codec"),
@@ -1609,6 +1658,8 @@ class PlaybackResolver:
         room: RoomScope | None = None,
         max_height: int | None = None,
         preview_only: bool = False,
+        max_bitrate_kbps: int | None = None,
+        video_hevc: str | None = None,
     ) -> dict[str, Any]:
         sources, meta, badges, matches = await self._tmdb_matches(media_type, tmdb_id)
         if matches and (not source_id or any(m.source_id == source_id for m in matches)):
@@ -1636,6 +1687,8 @@ class PlaybackResolver:
                 room=room,
                 max_height=max_height,
                 preview_only=preview_only,
+                max_bitrate_kbps=max_bitrate_kbps,
+                video_hevc=video_hevc,
             )
         if not variant_id and not source_id and await self._progress.source_preference(profile_id, hub_id):
             raise Conflict(
@@ -1803,6 +1856,8 @@ class PlaybackResolver:
                     vod_height=plan.height if plan else None,
                     color_convert=plan.color_convert if plan else False,
                     max_height=plan.max_height if plan else canvas_height,
+                    max_kbps=plan.max_kbps if plan else None,
+                    hevc=plan.hevc if plan else None,
                     audio_track=plan.audio_track if plan else None,
                     start_s=plan.start_s if plan else 0,
                     title=shown,
@@ -1841,6 +1896,7 @@ class PlaybackResolver:
                 hw=str(self._settings.get("transcode_hw") or "none"),
                 live_transcode=transcode and plan is None,
                 max_height=plan.max_height if plan else canvas_height,
+                max_bitrate_kbps=plan.max_kbps if plan else None,
             ),
             "title": title,
             "subtitle": subtitle,
