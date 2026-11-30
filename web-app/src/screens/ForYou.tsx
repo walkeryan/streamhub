@@ -11,7 +11,7 @@ import { MediaTile } from '../components/Tile'
 import { Button, Empty, ErrorState, Modal, Skeleton } from '../components/ui'
 import { Focusable, FocusableInput, FocusGroup } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
-import { GlassIconButton, PageHeader, Section, type OverflowItem } from '../ds'
+import { GlassIconButton, HRow, PageHeader, Section, type OverflowItem } from '../ds'
 import { isOpenRequest, tmdbRef } from '../lib/requests'
 
 type Feed = { new_episodes: Tile[]; coming_up: { show: Tile; season: number | null; episode: number | null; title: string; air_date: string }[]; movies: Tile[]; series: Tile[]; reason: string; history_used: boolean; feedback: Record<string, 'up' | 'down'> }
@@ -61,11 +61,12 @@ function PersonalFeed({ profile }: { profile: string }) {
     finally { setBusy(false) }
   }
   const feedback = query.data?.feedback ?? {}
-  const personal = (tiles: Tile[], scope: string) => <RecommendationGrid tiles={tiles.filter(t => feedback[t.id] !== 'down')} scope={scope} />
+  // Each kind is one row to walk sideways: the page is two or three rows, not walls of posters.
+  const personal = (tiles: Tile[], scope: string) => <RecommendationGrid tiles={tiles.filter(t => feedback[t.id] !== 'down')} scope={scope} row />
   return <div className="page-pad lib-page" data-testid="for-you">
     <PageHeader title={joint ? 'Together' : 'For You'} className="lib-head">
       <GlassIconButton focusKey="foryou:joint" icon="people" size="sm" disabled={busy} label={joint ? 'Leave group' : 'Find something together'}
-        tipAt="above" tip={joint ? 'Leave group' : 'Find something together'} onEnter={() => { if (joint) void leave(); else { setError(''); setInvite(true) } }} />
+        tip={joint ? 'Leave group' : 'Find something together'} onEnter={() => { if (joint) void leave(); else { setError(''); setInvite(true) } }} />
     </PageHeader>
     {joint ? <>
       {together.error && <ErrorState error={together.error} onRetry={() => void together.refetch()} />}
@@ -97,8 +98,8 @@ function PersonalFeed({ profile }: { profile: string }) {
     </Modal>
   </div>
 }
-type GridProps = { tiles: Tile[]; scope: string }
-function RecommendationGrid({ tiles, scope }: GridProps) {
+type GridProps = { tiles: Tile[]; scope: string; row?: boolean }
+function RecommendationGrid({ tiles, scope, row }: GridProps) {
   const create = useCreateRequest()
   const canRequest = useCan('requests')
   const toast = useUi(s => s.toast)
@@ -116,7 +117,7 @@ function RecommendationGrid({ tiles, scope }: GridProps) {
       if (alive.current) { setRequested(prev => ({ ...prev, [tile.id]: result.state === 'pending_approval' ? 'Waiting for approval' : 'Requested' })); toast('Requested ' + tile.title, 'success') }
     } catch (e) { toast((e as Error).message, 'error') }
   }
-  return <FocusGroup focusKey={'recos:' + scope} className="grid-tiles recommendation-grid">
+  const cards = <>
     {tiles.map(tile => {
       const key = scope + ':' + tile.id
       const playable = tile.sources?.some(s => s.playable_in_app)
@@ -129,7 +130,8 @@ function RecommendationGrid({ tiles, scope }: GridProps) {
       else if (!playable && tile.requestable && tmdbRef(tile.id) && canRequest && !isOpenRequest(tile.request_state)) actions.push({
         key: 'request', icon: 'request', label: 'Request', disabled: create.isPending, group: 0, onEnter: () => void ask(tile),
       })
-      return <MediaTile key={key} tile={tile} scope={scope} titleAlways mark="availability" actions={actions} />
+      return <MediaTile key={key} tile={tile} scope={scope} layout={row ? 'poster' : undefined} titleAlways mark="availability" actions={actions} />
     })}
-  </FocusGroup>
+  </>
+  return row ? <HRow focusKey={'recos:' + scope}>{cards}</HRow> : <FocusGroup focusKey={'recos:' + scope} className="grid-tiles recommendation-grid">{cards}</FocusGroup>
 }
