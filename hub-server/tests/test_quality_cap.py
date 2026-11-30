@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.infra.models import Title
+from app.infra.models import Source, Title
 from app.services.media_info import QUALITY_KBPS, capped_height, output_size
 from app.services.playback import RoomScope
 from tests.conftest import FIXTURES, Api, add_m3u
-from tests.test_web_vod import FakeProbe, Process, add_film, after, attempts, grant_of, local, probe
+from tests.test_web_vod import MANAGER, FakeProbe, Process, add_film, after, attempts, grant_of, local, probe
 
 UHD = {"codec": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le"}
 MP4 = "mov,mp4,m4a,3gp,3g2,mj2"
@@ -176,7 +176,7 @@ async def test_only_the_three_heights_are_accepted(api: Api) -> None:
 async def test_the_tv_a_channel_and_a_room_ignore_the_cap(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     await add_film(api)
     api.c.playback.probe = FakeProbe(film())
-    # android_tv plays the file itself.
+    # android_tv plays the file itself (its converted form is another matter: see the next test).
     tv = await api.post("/playback/resolve", json={"id": "lib:iptv:7", "client": "android_tv", "max_height": 480})
     assert tv.status_code == 200, tv.text
     assert tv.json()["mode"] == "direct" and "max_height" not in tv.json()["media_info"]
@@ -200,6 +200,69 @@ async def test_the_tv_a_channel_and_a_room_ignore_the_cap(api: Api, monkeypatch:
     await api.c.playback.resolve(api.profile_id, "lib:iptv:7", client="web", max_height=480, room=scope)
     await api.c.playback.resolve(api.profile_id, "lib:iptv:7", client="web", max_height=480)
     assert seen == [None, 480]
+
+
+async def test_the_tv_compatible_form_of_a_file_takes_the_cap(api: Api) -> None:
+    """The TV's quality choice: ``prefer_hls`` with the selected file is the converted stream, at the cap asked for."""
+    await api.accept_disclaimer()
+    key = "lib:library:7"
+    async with api.c.db.session() as session:
+        config = api.c.crypto.encrypt_json({"server_url": MANAGER, "token": "fixture"})
+        session.add(Source(id="library", type="plex", name="Library", config_enc=config))
+        extra = {"part_key": "/library/parts/7/file.mkv", "container": "mkv"}
+        session.add(Title(source_id="library", ext_id="7", kind="movie", title="The Mill", extra=extra))
+        await session.commit()
+    api.c.playback.probe = FakeProbe(film())
+    file = {"id": key, "client": "android_tv", "variant_id": key, "source_id": "library"}
+    # The file itself: the cap is accepted and unused, as it always was for this client.
+    direct = (await api.post("/playback/resolve", json={**file, "max_height": 720})).json()
+    assert direct["mode"] in ("direct", "proxy") and direct["tv_compatible_available"]
+    assert "max_height" not in (direct["media_info"] or {})
+    # Its converted form at the viewer's cap, from where the viewer is.
+    asked = {**file, "prefer_hls": True, "replaces": key, "max_height": 720, "start_position_ms": 1_234_567}
+    d = (await api.post("/playback/resolve", json=asked)).json()
+    grant = grant_of(api, d)
+    assert d["mode"] == "hls" and d["start_position_ms"] == 1_230_000 and d["resume_position_ms"] == 1_234_567
+    assert (grant.client, grant.vod_video, grant.vod_height, grant.max_height) == ("android_tv", "transcode", 2160, 720)
+    info = d["media_info"]
+    assert (info["delivery"], info["max_height"]) == ("transcode", 720)
+    assert (info["output_width"], info["output_height"]) == (1280, 720)
+    lowest = (await api.post("/playback/resolve", json={**asked, "max_height": 480})).json()
+    assert grant_of(api, lowest).max_height == 480 and lowest["media_info"]["output_height"] == 480
+    # Without a cap the converted form is held to 1080p, as before.
+    plain = (await api.post("/playback/resolve", json={**file, "prefer_hls": True, "replaces": key})).json()
+    assert grant_of(api, plain).max_height == 1080
+    # A file no taller than the cap is converted at its own size: nothing is scaled up.
+    api.c.playback._probe_retry.clear()
+    async with api.c.db.session() as session:
+        row = (await session.execute(select(Title).where(Title.source_id == "library"))).scalar_one()
+        row.extra = {"part_key": "/library/parts/7/file.mkv", "container": "mkv"}
+        await session.commit()
+    api.c.playback.probe = FakeProbe(probe())  # 1920x1080
+    same = (await api.post("/playback/resolve", json={**asked, "max_height": 1080})).json()
+    assert grant_of(api, same).vod_video == "transcode" and grant_of(api, same).max_height is None
+    assert "max_height" not in same["media_info"]
+
+
+async def test_a_tv_switching_renderers_releases_its_previous_stream(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Into the converted form and back to the file itself: the stream left behind is stopped first."""
+    await add_film(api)
+    released: list[tuple[str, bool]] = []
+
+    async def release(profile_id: str, session_id: str | None, ref: str, *, include_vod: bool = False) -> int:
+        released.append((ref, include_vod))
+        return 1
+
+    monkeypatch.setattr(api.c.proxy, "release_replaced", release)
+    tv = {"id": "lib:iptv:7", "client": "android_tv"}
+    # Back to the file itself, naming the title: the capped stream's encode does not linger.
+    back = await api.post("/playback/resolve", json={**tv, "replaces": "lib:iptv:7"})
+    assert back.status_code == 200 and back.json()["mode"] == "direct"
+    assert released == [("lib:iptv:7", True)]
+    # An ordinary resolve, or one that names another title, releases nothing here.
+    await api.post("/playback/resolve", json=tv)
+    await api.post("/playback/resolve", json={**tv, "replaces": "lib:iptv:8"})
+    assert released == [("lib:iptv:7", True)]
 
 
 # ---------------------------------------------------------------- sessions

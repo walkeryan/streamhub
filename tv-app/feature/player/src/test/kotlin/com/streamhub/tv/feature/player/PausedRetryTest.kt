@@ -104,11 +104,15 @@ class PausedRetryTest {
             StreamHubJson.encodeToString(PlaybackRequest.serializer(), request.copy(recoveryGeneration = "epoch-2")))
     }
 
-    @Test fun aPlaybackRequestNeverCarriesAQualityCap() {
-        // max_height is the web player's; it is ignored for android_tv and is not part of what this app sends.
+    @Test fun aPlaybackRequestCarriesAQualityCapOnlyWhenOneIsChosen() {
+        // The file itself is asked for without max_height: the server would ignore it for android_tv anyway.
         val sent = StreamHubJson.encodeToString(PlaybackRequest.serializer(), PlaybackRequest("lib:s:1", sourceId = "s", catchupProgrammeId = "p", variantId = "v", allowUnverifiedAudio = true, rewindAt = "2026-11-13T20:00:00Z"))
         assertFalse(sent.contains("max_height"))
         assertTrue(sent.contains("\"client\":\"android_tv\""))
         assertFalse("no generation unless it is the re-resolve after a stop", sent.contains("recovery_generation"))
+        // A cap is the converted form of the selected file: prefer_hls, the variant and the height together.
+        val capped = PlaybackRequest("lib:s:1", variantId = "v1", preferHls = true, startPositionMs = 1_234_567, maxHeight = 720, replaces = "lib:s:1")
+        assertEquals("""{"id":"lib:s:1","client":"android_tv","variant_id":"v1","allow_unverified_audio":false,"prefer_hls":true,"start_position_ms":1234567,"max_height":720,"replaces":"lib:s:1"}""",
+            StreamHubJson.encodeToString(PlaybackRequest.serializer(), capped))
     }
 }

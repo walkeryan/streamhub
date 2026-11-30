@@ -104,8 +104,11 @@ private val MarginBottom = 33.dp
 private val Button = 44.dp
 private val BigButton = 58.dp
 
-/** Where focus lands when the controls come up: the play button, or the timeline after a seek from the remote. */
-enum class ControlsFocus { PlayPause, Timeline }
+/**
+ * Where focus lands when the controls come up: the play button, the timeline after a seek from the
+ * remote, or the "About this title" button when its card has just been closed.
+ */
+enum class ControlsFocus { PlayPause, Timeline, About }
 
 /** Everything the control overlay shows. */
 data class ControlsModel(
@@ -150,18 +153,30 @@ class ControlsActions(
     val onMinimise: (() -> Unit)?,
     val onSettings: () -> Unit,
     val onChannelRewind: (() -> Unit)? = null,
+    /** "About this title": the small card over the picture; null hides the button. */
+    val onAbout: (() -> Unit)? = null,
 )
 
 /** Focus targets outside the overlay that D-pad Up from the timeline reaches (the skip button, the Up next card). */
 class ControlsLinks(val above: FocusRequester? = null)
 
+/**
+ * [shown] changes each time the controls come up: focus is placed again then, also when they come
+ * back while still fading out (the "About this title" card closed straight after it opened).
+ */
 @Composable
-fun VodControls(model: ControlsModel, actions: ControlsActions, initialFocus: ControlsFocus, links: ControlsLinks, timelineFocus: FocusRequester, modifier: Modifier = Modifier) {
+fun VodControls(model: ControlsModel, actions: ControlsActions, initialFocus: ControlsFocus, links: ControlsLinks, timelineFocus: FocusRequester, modifier: Modifier = Modifier, shown: Int = 0) {
     val playFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    val aboutFocus = remember { FocusRequester() }
+    LaunchedEffect(shown) {
         withFrameNanos { }
-        runCatching { (if (initialFocus == ControlsFocus.Timeline && model.seekable) timelineFocus else playFocus).requestFocus() }
+        val target = when {
+            initialFocus == ControlsFocus.Timeline && model.seekable -> timelineFocus
+            initialFocus == ControlsFocus.About && actions.onAbout != null -> aboutFocus
+            else -> playFocus
+        }
+        runCatching { target.requestFocus() }
     }
     Box(modifier.fillMaxSize().focusGroup()) {
         // The two scrims of the mockup: the picture stays visible between them.
@@ -192,13 +207,13 @@ fun VodControls(model: ControlsModel, actions: ControlsActions, initialFocus: Co
                 Spacer(Modifier.weight(1f))
                 if (model.durationMs > 0) Text("−" + clock(model.durationMs - model.positionMs), color = PlayerPalette.Times, fontSize = 14.sp)
             }
-            ControlRow(model, actions, playFocus, timelineFocus, Modifier.padding(top = 10.dp))
+            ControlRow(model, actions, playFocus, timelineFocus, aboutFocus, Modifier.padding(top = 10.dp))
         }
     }
 }
 
 @Composable
-private fun ControlRow(model: ControlsModel, actions: ControlsActions, playFocus: FocusRequester, timelineFocus: FocusRequester, modifier: Modifier) {
+private fun ControlRow(model: ControlsModel, actions: ControlsActions, playFocus: FocusRequester, timelineFocus: FocusRequester, aboutFocus: FocusRequester, modifier: Modifier) {
     val upToTimeline = Modifier.focusProperties { up = timelineFocus }
     Box(modifier.fillMaxWidth().height(BigButton)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
@@ -220,6 +235,7 @@ private fun ControlRow(model: ControlsModel, actions: ControlsActions, playFocus
         Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
             actions.onChannelRewind?.let { GlassButton(GlassIcons.History, "Rewind this channel", it, upToTimeline) }
             actions.onWatchTogether?.let { GlassButton(GlassIcons.People, "Watch together", it, upToTimeline) }
+            actions.onAbout?.let { GlassButton(GlassIcons.Info, "About this title", it, upToTimeline.focusRequester(aboutFocus)) }
             actions.onMinimise?.let { GlassButton(GlassIcons.Minimise, "Mini player", it, upToTimeline) }
             GlassButton(GlassIcons.Settings, "Settings", actions.onSettings, upToTimeline)
         }

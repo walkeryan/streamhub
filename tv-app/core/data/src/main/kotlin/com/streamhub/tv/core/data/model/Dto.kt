@@ -275,6 +275,8 @@ data class TitleDetail(
     /** Requestable series only: season numbers a request may pick from (empty = whole series only). */
     @SerialName("request_seasons") val requestSeasons: List<Int> = emptyList(),
     @SerialName("request_progress") val requestProgress: TileRequestProgress? = null,
+    /** The age rating as the catalogue words it ("PG-13", "TV-MA"); null when it has none. */
+    @SerialName("content_rating") val contentRating: String? = null,
 ) {
     fun asTile() = Tile(id, kind, title, subtitle, year, poster, backdrop, logo, rating, progressPct, isFavorite, sources, nowPlaying, requestState, requestable, requestProgress)
 }
@@ -494,9 +496,17 @@ data class PlaybackRequest(
     @SerialName("start_position_ms") val startPositionMs: Long? = null,
     @SerialName("audio_track") val audioTrack: Int? = null,
     /**
-     * Set only when the player moves on from a stalled channel to another feed of the same game: the
+     * The viewer's quality cap (480, 720 or 1080). The server applies it to this TV only together
+     * with [preferHls] and [variantId]: the converted form of the selected file, scaled down to this
+     * height. Left out for the file itself and when no cap is wanted.
+     */
+    @SerialName("max_height") val maxHeight: Int? = null,
+    /**
+     * Set when the player moves on from a stalled channel to another feed of the same game: the
      * channel it leaves, whose stream the server then stops at once instead of holding the source's
-     * connection through its linger. Left out otherwise.
+     * connection through its linger. Also this title's own id when the player changes how the same
+     * file reaches it (converted or capped, and back): the stream it leaves is stopped first. Left
+     * out otherwise.
      */
     val replaces: String? = null,
     @kotlinx.serialization.Transient val bufferAt: String? = null,

@@ -480,7 +480,8 @@ class PlaybackResolver:
         preview_only: bool = False,
     ) -> dict[str, Any]:
         """``max_height`` caps the quality of a film this server converts for a browser (see
-        ``capped_height``). It is not for the TV, which plays the file itself, nor for a room, whose
+        ``capped_height``), or for a TV that asked for the converted form of a selected file
+        (``android_tv_compatible``). It is not for a TV playing the file itself, nor for a room, whose
         members share one stream or are steered together; a channel is delivered as it is."""
         if rewind_at is not None and (catchup_programme_id or not hub_id.startswith("ch:")):
             raise ServiceError("Rewind requires a channel and cannot be combined with programme catch-up.")
@@ -502,7 +503,7 @@ class PlaybackResolver:
             raise ServiceError("Compatible TV playback requires a selected file.")
         client = client if client in ("web", "web_hls", "web_canvas", "android_tv", "android_tv_compatible") else "web"
         web = client != "android_tv"
-        if compatible or not web or room is not None:
+        if not web or room is not None:
             max_height = None
         if hub_id.startswith("rec:"):
             return await self._resolve_recording(profile_id, hub_id, client, audio_track, start_position_ms, max_height)
@@ -1204,9 +1205,12 @@ class PlaybackResolver:
         if client == "android_tv_compatible":
             if not can_retry:
                 raise Conflict("Compatible playback is unavailable for this file.", code="compatible_unavailable")
-            # A direct decoder already rejected this file. Even an H.264 input may have an
-            # unsupported profile or level, so emit a fresh H.264 stream with AAC audio.
-            vod = await self._web_vod(profile_id, row, src, target, audio_track, start_position_ms, max_height=1080)
+            # A direct decoder already rejected this file, or the viewer asked for a lower quality.
+            # Even an H.264 input may have an unsupported profile or level, so emit a fresh H.264
+            # stream with AAC audio: at the viewer's cap when there is one, else at 1080p at most.
+            vod = await self._web_vod(
+                profile_id, row, src, target, audio_track, start_position_ms, max_height=max_height or 1080
+            )
             vod.video = "transcode"
             if audio_track is not None:
                 vod.audio_track = audio_track

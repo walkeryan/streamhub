@@ -143,6 +143,9 @@ private class OkPress {
  *         OK plays/pauses; Back asks "Leave the room?" before leaving
  *  Skip:  while the controls are hidden OK activates the visible Skip intro / Skip credits (or the Up next
  *         card's Play next); Back dismisses the Up next card ("Keep watching")
+ *  About: "About this title" (settings drawer, and the control row's info button) shows a small card
+ *         over the picture; OK or Back closes it and returns to the row or button it was opened from,
+ *         every other key does what it does with nothing open, and it goes by itself after 12 s
  *  Mini:  the minimise button shrinks the player into picture-in-picture when [onMinimise] is given;
  *         Back does too while a title plays, but only with the profile's "Back shrinks to mini player"
  *         (`back_minimises`, off by default: Back closes the player). [inPip] shows the picture alone
@@ -175,7 +178,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     LaunchedEffect(ps.audioBlocked) {if(ps.audioBlocked) vm.openMenu()}
     // Focus comes home when an overlay closes, and when a skip button or the card that held it goes away.
     LaunchedEffect(s.overlay, s.skipIntroTo != null, s.skipCredits, s.upNextCard != null, s.stillWatching, s.picker) {
-        if ((s.overlay == Overlay.None || s.overlay == Overlay.Osd) && !s.stillWatching && s.picker == null) runCatching { rootFocus.requestFocus() }
+        // The About card holds no focus either: the keys that close it are read here, on the root.
+        if ((s.overlay == Overlay.None || s.overlay == Overlay.Osd || s.overlay == Overlay.About) && !s.stillWatching && s.picker == null) runCatching { rootFocus.requestFocus() }
     }
 
     fun perform(command: PlayerCommand) {
@@ -196,6 +200,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             PlayerCommand.LastChannel -> vm.lastChannel()
             PlayerCommand.NextItem -> vm.playNextEpisode()
             PlayerCommand.PreviousItem -> vm.playPreviousEpisode()
+            PlayerCommand.CloseAbout -> vm.closeAbout()
         }
     }
 
@@ -208,6 +213,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 val code = e.key.nativeKeyCode
                 val menuOpen = s.overlay == Overlay.MiniList || s.overlay == Overlay.Menu || s.overlay == Overlay.Rewind || s.overlay == Overlay.Buffer
                 val controls = s.overlay == Overlay.Controls
+                val about = s.overlay == Overlay.About
                 val live = s.live && !s.bufferTimeshift
                 if (!menuOpen && !s.stillWatching && s.picker == null && e.nativeKeyEvent.unicodeChar == '?'.code) {
                     if (e.type == KeyEventType.KeyDown) shortcutsOpen = true
@@ -216,7 +222,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 // Every press counts as activity for the control row's 5 s idle timer, and shows somebody is
                 // watching (Still watching? counts autoplays with no press between).
                 if (e.type == KeyEventType.KeyDown) { vm.touchControls(); vm.userInteracted() }
-                fun resolve(longPress: Boolean = false) = PlayerKeyMap.resolve(code, live, menuOpen, controls, longPress, inRoom, s.bufferWindow != null || vm.localRewindRange() != null)
+                fun resolve(longPress: Boolean = false) = PlayerKeyMap.resolve(code, live, menuOpen, controls, longPress, inRoom, s.bufferWindow != null || vm.localRewindRange() != null, aboutOpen = about)
                 if (resolve() == PlayerCommand.Back) {
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                     val action = PlayerKeyMap.back(BackContext(
@@ -229,8 +235,10 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                         canMinimise = onMinimise != null,
                         titlePlaying = !s.live && s.descriptor != null && vm.player.wantsToPlay,
                         backMinimises = s.backMinimises,
+                        aboutCard = about,
                     ))
                     when (action) {
+                        BackAction.CloseAbout -> vm.closeAbout()
                         BackAction.DismissUpNext -> { vm.dismissUpNext(); if (controls) vm.hideOverlay() }
                         BackAction.HideOverlay -> vm.hideOverlay()
                         BackAction.AskLeaveRoom -> vm.askLeaveRoom()
@@ -273,6 +281,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                                 handled -> Unit
                                 // remotes that send no auto-repeat while held
                                 wasLong -> perform(resolve(longPress = true))
+                                // The About card is on top of whatever else OK would take: it closes first.
+                                about -> perform(resolve())
                                 vm.commitNumber() -> Unit
                                 // Netflix-style: OK takes the skip button (or the card) that is showing.
                                 !s.live && vm.activateVisibleSkip() -> Unit
@@ -299,7 +309,12 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         val failure = s.failure ?: ps.error?.takeIf { ps.reconnectAttempt == 0 && !s.retrying && !ps.audioBlocked }
             ?.let { UserError("Playback stopped", it, canRetry = true) }
         val status = when {
-            s.retrying -> if (s.roomCatchUp) "Catching up with the room…" else "Trying again…"
+            s.retrying -> when {
+                s.roomCatchUp -> "Catching up with the room…"
+                s.qualitySwitching -> "Changing quality…"
+                s.seekRestart -> "Loading…"
+                else -> "Trying again…"
+            }
             failure != null -> null
             ps.error != null -> ps.error
             s.message != null -> s.message
@@ -345,7 +360,11 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus)
+            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown)
+        }
+        // "About this title": bottom-left over the picture, clear of the skip buttons and the Up next card on the right.
+        AnimatedVisibility(s.overlay == Overlay.About, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomStart)) {
+            AboutCards.of(s)?.let { AboutCard(it, Modifier.padding(start = Tokens.Canvas.SafeMarginX, bottom = Tokens.Canvas.SafeMarginY)) }
         }
         SkipAndUpNext(vm, s, controlsUp, skipFocus, cardFocus, timelineFocus, Modifier.align(Alignment.BottomEnd))
         if (s.numberEntry.isNotEmpty()) {
@@ -505,6 +524,7 @@ private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: (
     // A room is other people: it is left on purpose, never shrunk away.
     onMinimise = onMinimise?.takeIf { s.roomCode == null },
     onSettings = vm::openMenu,
+    onAbout = { vm.openAbout(AboutOpener.Controls) },
 )
 
 /**
@@ -670,7 +690,7 @@ internal fun StreamInfoCard(lines: List<StreamInfoLine>, noDetails: Boolean, onD
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { close.requestFocus() } }
 }
 
-/** Menu: audio track · subtitles · aspect ratio · sleep timer · stream info. Every track is listed; undecodable ones are disabled. */
+/** Menu: audio track · subtitles · quality · aspect ratio · sleep timer · about this title · stream info. Every track is listed; undecodable ones are disabled. */
 @Composable
 private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean) {
     val t = LocalThemeTokens.current
@@ -694,11 +714,16 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
     val infoOpener = remember { FocusRequester() }
     var invite by remember { mutableStateOf(false) }
     val inviteOpener = remember { FocusRequester() }
+    val aboutOpener = remember { FocusRequester() }
     val dismissTrack:()->Unit={confirmation=null;menuScope.launch {withFrameNanos{};runCatching {(confirmOpener ?: first).requestFocus()}}}
     LaunchedEffect(ps.audioTracks) {
         if(confirmation!=null && confirmation !in ps.audioTracks) {confirmation=null;trackMessage="Audio tracks changed. Choose again.";withFrameNanos{};runCatching{first.requestFocus()}}
     }
-    LaunchedEffect(Unit) { delay(50); runCatching { first.requestFocus() } }
+    // Each time the drawer comes up, also when it comes back while still sliding out (the About card closed
+    // straight after it opened): focus on its first row, or on "About this title" when its card has just closed.
+    LaunchedEffect(s.overlay == Overlay.Menu) {
+        if (s.overlay == Overlay.Menu) { delay(50); runCatching { (if (s.menuFocus == MenuFocus.About) aboutOpener else first).requestFocus() } }
+    }
     val room = s.room
     val inRoom = s.roomCode != null
     // No archive or Go Live in a room: it stays on the room clock.
@@ -722,6 +747,8 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             audioTracks = ps.audioTracks,
             textTracks = ps.textTracks,
             subtitlesOff = ps.subtitlesOff,
+            quality = QualityPolicy.rows(s.quality, s.sourceHeight, s.qualityCaps, s.qualityCap, s.qualityConvertedOnly),
+            qualityNote = QualityPolicy.CONVERTED_NOTE,
             autoplay = s.autoplayNext.takeIf { s.upNext.kind != UpNextFlow.Kind.None },
             // Only where Back could minimise at all: a title outside a room, on a TV with picture-in-picture.
             backMinimises = s.backMinimises.takeIf { canMinimise && !inRoom && !s.live },
@@ -730,6 +757,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             sleepMinutes = s.sleepMinutes,
             watchTogether = vm.roomStart(s) != null,
             canRetry = ps.error != null,
+            aboutLabel = s.descriptor?.let { if (it.live || it.id.startsWith("ch:")) "About this channel" else "About this title" },
         ),
         SettingsActions(
             onToggleRoomLock = vm::toggleRoomLock,
@@ -745,11 +773,13 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             },
             onSubtitlesOff = { vm.player.disableSubtitles() },
             onSubtitle = { tr -> vm.player.selectTrack(tr, C.TRACK_TYPE_TEXT) },
+            onQuality = { row -> vm.chooseQuality(row.choice, row.label) },
             onToggleAutoplay = { vm.setAutoplayNext(!s.autoplayNext) },
             onToggleBackMinimises = { vm.setBackMinimises(!s.backMinimises) },
             onAspect = vm::cycleAspect,
             onSleep = vm::setSleep,
             onWatchTogether = vm::startWatchTogether,
+            onAbout = { vm.openAbout(AboutOpener.Menu) },
             onStreamInfo = { streamInfo = true },
             onSaveScene = { sceneAt = s.titlePositionMs(ps.positionMs) },
             onReport = {
@@ -764,6 +794,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
         first = first,
         streamInfoOpener = infoOpener,
         inviteOpener = inviteOpener,
+        aboutOpener = aboutOpener,
     )
     sceneAt?.let { at ->
         var name by remember { mutableStateOf("") }

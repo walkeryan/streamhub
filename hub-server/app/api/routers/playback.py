@@ -48,10 +48,11 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
             )
     tv_compatible = body.client == "android_tv" and body.prefer_hls and bool(body.variant_id)
     if body.replaces == body.id and (
-        tv_compatible or (body.client == "web" and "prefer_canvas" in body.model_fields_set)
+        body.client == "android_tv" or (body.client == "web" and "prefer_canvas" in body.model_fields_set)
     ):
         # The same viewer is switching renderers. Release its old source connection before
-        # the new producer starts, including a VOD encode when returning to direct play.
+        # the new producer starts, including a VOD encode when returning to direct play (a TV
+        # going back from a converted or capped stream to the file itself names the title too).
         await c.proxy.release_replaced(p.profile_id, p.session_id, body.id, include_vod=True)
     elif (
         body.replaces
