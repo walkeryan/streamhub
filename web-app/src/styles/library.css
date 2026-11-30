@@ -71,7 +71,10 @@
 /* The Filter panel: groups a gap apart, each under a quiet label. */
 .lib-filter-group { display: flex; flex-direction: column; gap: var(--gap-sm); }
 .lib-filter-head { font-size: var(--fs-small); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t-text-muted); }
-.lib-filter-status { padding-top: var(--gap-xs); }
+.lib-filter-actions { padding-top: var(--gap-sm); }
+/* The mark that draws the next stretch of a picker's list. It sits a few rows above the list's end (moved,
+   not laid out there), so the rows are in place before a remote walking down reaches the last one. */
+.pick-more { position: relative; top: -14rem; height: 1px; margin-top: -1px; pointer-events: none; }
 
 /* The grid loads as it scrolls; beside it, a glass rail of jumps for the current sort (A-Z, years, …). */
 .browse-grid-wrap { display: flex; align-items: flex-start; gap: var(--gap-sm); }
@@ -96,11 +99,6 @@
   .browse-jumps { top: 0.5rem; max-height: calc(100dvh - var(--bottom-bar-h) - 1.5rem); padding-inline: 0.25rem; margin-top: 0.5rem; }
   .browse-jump { display: grid; place-items: center; min-width: 2.25rem; min-height: 1.75rem; padding-inline: 0.2rem; font-size: 0.6875rem; line-height: 1.2; }
 }
-
-/* ---------- Discover ---------- */
-.discover-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-md) var(--gap-lg); }
-/* The year field sits in a line of pickers: it takes their height and shape (the field's own). */
-.discover-year { width: min(10rem, 100%); }
 
 /* ---------- Search ---------- */
 /* One page of up to three sections. Broadcasts and channels are short glass rows in as many columns as
@@ -166,6 +164,9 @@
 .rec-off { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-md); max-width: 46rem; }
 .rec-off > .ds-section-head { margin-bottom: 0; }
 /* A choice with a line of explanation under its name (also the sign-in kinds, and the Record dialog's). */
+/* The record sheet is a list of things to do: every entry starts at the left edge, one under the other. */
+.rec-choices { display: flex; flex-direction: column; gap: var(--gap-sm); }
+.rec-choices > .btn { justify-content: flex-start; text-align: left; }
 .rec-choice { justify-content: flex-start; height: auto; padding-block: 0.5rem; text-align: left; white-space: normal; }
 /* A choice in the Record dialog that needs a word from the viewer. */
 .rec-option { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-radius: var(--radius-md); background: color-mix(in srgb, var(--t-text) 5%, transparent); }

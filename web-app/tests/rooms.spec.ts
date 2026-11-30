@@ -150,17 +150,22 @@ test('the host makes a room private, and it leaves everyone\'s Home until made p
   const host = await person(browser, 'p2', 'Guest')
   const guest = await person(browser, 'p3', 'Kids')
   await link(host, guest)
-  await startRoom(host)
+  const code = await startRoom(host)
+  // The test carries the host's change to the guest's fake server (see link) a moment after the host's page
+  // shows it. The guest reloads only once it has arrived: a reload in between would lose the change.
+  const carried = (open: boolean) => expect.poll(() => guest.evaluate((c) => (JSON.parse(localStorage.getItem('mock.rooms') ?? '{}') as Record<string, { public?: boolean }>)[c]?.public, code)).toBe(open)
   const sheet = host.getByTestId('room-share')
   await sheet.getByTestId('room-public').click()
   await expect(sheet.getByTestId('room-public')).toHaveAttribute('aria-pressed', 'false')
   await expect(sheet.getByTestId('room-public')).toHaveText('Private')
   await expect(sheet.getByTestId('room-share-hint')).toHaveText('Only people you send the link or code to can join.')
+  await carried(false)
   await guest.reload()
   await expect(guest.getByTestId('home')).toBeVisible()
   await expect(guest.getByTestId('watching-now')).toHaveCount(0)
   await sheet.getByTestId('room-public').click()
   await expect(sheet.getByTestId('room-public')).toHaveAttribute('aria-pressed', 'true')
+  await carried(true)
   await guest.reload()
   await expect(guest.getByTestId('public-room')).toContainText('Guest is watching Ember Road')
 })
@@ -375,7 +380,7 @@ test('a player that lost its place asks for its descriptor with the member token
   expect(await seatsOf(page, code)).toEqual([seat.member_id])
 })
 
-test('a channel is watched together from the player menu: play and pause, no seeking, no zapping', async ({ page }) => {
+test('a channel is watched together from the player menu: it plays on for everyone, no pausing, no seeking, no zapping', async ({ page }) => {
   await signIn(page)
   await page.goto(`/play/${encodeURIComponent('ch:s_xt:1002')}`)
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
@@ -402,11 +407,14 @@ test('a channel is watched together from the player menu: play and pause, no see
   await expect(page.getByTestId('setting-quality')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('player-menu')).toHaveCount(0)
-  // The control bar has focus on Pause: the room pauses, and with it this player.
+  // The control bar has focus on Pause. A channel plays on for everyone in the room: Pause says so and
+  // pauses nobody, this player included (a paused member would stay behind the others for good).
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveAttribute('data-focused', 'true')
   await page.keyboard.press('Enter')
-  await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'paused')
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute('data-focused', 'true')
+  await expect(page.getByText('A live channel keeps playing for everyone in the room.')).toBeVisible()
+  await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
+  expect(await page.getByTestId('video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveAttribute('data-focused', 'true')
   // The room made from inside a room is the room itself: Invite shows the same code.
   await page.getByTestId('room-invite').click()
   await expect(page.getByTestId('room-code')).toHaveText(code)
@@ -513,14 +521,18 @@ test('the host ends the room for everyone, after being asked', async ({ browser 
   await guest.keyboard.press('Escape')
   await expect(guest.getByTestId('room-leave-confirm')).toBeVisible()
   await expect(guest.getByTestId('room-end')).toHaveCount(0)
+  // The question takes the focus a moment after it opens, on the safe answer: OK there stays.
+  await expect(guest.getByRole('button', { name: 'Stay' })).toHaveAttribute('data-focused', 'true')
   await guest.keyboard.press('Enter')
   await expect(guest.getByTestId('room-leave-confirm')).toHaveCount(0)
 
-  // By remote: Back, across to End room for everyone, and the question starts on the safe answer.
+  // By remote: Back, on to End room for everyone, and the question starts on the safe answer. The three
+  // answers wrap in the dialog, so the last one is across from the others or under them.
   await host.keyboard.press('Escape')
   await expect(host.getByRole('button', { name: 'Stay' })).toHaveAttribute('data-focused', 'true')
-  await host.keyboard.press('ArrowRight')
-  await host.keyboard.press('ArrowRight')
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowDown']) {
+    if ((await host.getByTestId('room-end').getAttribute('data-focused')) !== 'true') await host.keyboard.press(key)
+  }
   await expect(host.getByTestId('room-end')).toHaveAttribute('data-focused', 'true')
   await host.keyboard.press('Enter')
   await expect(host.getByTestId('room-end-confirm')).toContainText('Playback stops for all 2 of you.')

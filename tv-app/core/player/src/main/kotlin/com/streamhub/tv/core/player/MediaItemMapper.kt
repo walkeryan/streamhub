@@ -77,5 +77,6 @@ object MediaItemMapper {
     /** Where in the title the stream's media time zero is: `start_position_ms` for a room's shared stream, 0 otherwise. */
     fun timeZeroMs(d: PlaybackDescriptor): Long = if (pinsPosition(d)) (d.startPositionMs ?: 0).coerceAtLeast(0) else 0
 
-    const val LIVE_TARGET_OFFSET_MS = 8_000L
+    /** See [LoadingPolicy.LIVE_BEHIND_MS] for why it is this far. */
+    const val LIVE_TARGET_OFFSET_MS = LoadingPolicy.LIVE_BEHIND_MS
 }

@@ -12,7 +12,7 @@ import { MediaTile } from './Tile'
 const AHEAD = '1200px 0px'
 
 /** Calls `onHit` whenever the returned element comes within `AHEAD` of the viewport. */
-function useSentinel(onHit: () => void, active: boolean) {
+export function useSentinel(onHit: () => void, active: boolean) {
   const ref = useRef<HTMLDivElement | null>(null)
   const hit = useRef(onHit)
   hit.current = onHit

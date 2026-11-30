@@ -84,6 +84,9 @@ export function viewingHandlers(profile: (r: Request) => string) {
       }))
       return HttpResponse.json({ name: 'Casey Vale', photo: null, known_for: credits.slice(0, 1), credits: credits.filter(c => kind === 'all' || !kind || c.kind === kind), page: 1, has_more: false })
     }),
+    // Saved scenes: this fake hub keeps none, so every title answers with an empty list (as the hub does for a
+    // title with no scenes) and its page draws no "Saved scenes" section.
+    http.get(base + '/viewing/bookmarks', () => HttpResponse.json([])),
     http.get(base + '/cast/targets', ({ request }) => HttpResponse.json({ targets: targets(request).filter(t => t.id !== device() && !t.link).map(({id,name}) => ({id,name})) })),
     http.get(base + '/cast/session', ({ request }) => HttpResponse.json({ session: targets(request).find(t => t.sender === device())?.link ?? null })),
     http.post(base + '/cast/connect', async ({ request }) => {

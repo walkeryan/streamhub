@@ -29,6 +29,9 @@ RETENTION_SECONDS = 3660
 MAX_SEGMENTS = 1862
 # Bound playlist memory even on a very low-bitrate channel. Disk space usually binds first.
 WATCHED_SEGMENTS = 43200
+# A segment may start this much before the one before it ends and still be the next one: the
+# producer's printed clock is rounded. Anything more is the feed's clock going back.
+CLOCK_ROUNDING = timedelta(milliseconds=50)
 
 
 @dataclass(frozen=True)
@@ -193,18 +196,36 @@ class DvrManager:
                 duration = float(line.split(":", 1)[1].split(",")[0])
             elif line and not line.startswith("#"):
                 match = re.fullmatch(r"seg_(\d+)\.ts", line)
-                if match is None or start is None or not 0 < duration <= 60:
+                if match is None:
                     raise ServiceError("DVR producer supplied an unsupported segment timeline.")
+                # The feed's clock is not ours to trust, and a channel that glitches (a spliced advert, a
+                # dropped packet) is still a channel people are watching. A segment the producer could not
+                # time is left out of the history; it never ends the session, which would stop the channel
+                # for everyone on it only for their players to start it again.
+                if start is None or not 0 < duration <= 60:
+                    if start is not None and duration > 0:
+                        start += timedelta(seconds=duration)
+                    duration = 0
+                    continue
                 end = start + timedelta(seconds=duration)
                 path = self.directory / line
                 if path.is_symlink():
                     raise ServiceError("DVR segment cannot be a symbolic link.")
-                if path.is_file():
-                    size = path.stat().st_size
+                try:
+                    size = path.stat().st_size if path.is_file() else None
+                except FileNotFoundError:  # the producer rolled it away between the two looks
+                    size = None
+                if size is not None:
                     if size > 64 * 1024**2:
                         raise ServiceError("DVR segment exceeds its bounds.")
                     if segments and start < segments[-1].end:
-                        raise ServiceError("DVR timeline reset requires a new session.")
+                        overlap = segments[-1].end - start
+                        if overlap <= CLOCK_ROUNDING:
+                            # The producer prints its clock in milliseconds and lengths in microseconds.
+                            start, end = segments[-1].end, end + overlap
+                        else:
+                            # The clock went back: what was kept before it cannot be placed any more.
+                            segments = []
                     segments.append(DvrSegment(int(match.group(1)), line, start, end, size))
                 start, duration = end, 0
         past = [segment for segment in segments if segment.end <= now]

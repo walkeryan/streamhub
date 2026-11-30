@@ -100,9 +100,20 @@ test('Back from the TV remote closes an open dialog first, goes back next, and s
 
   await openMore(page, 'Settings')
   await expect(page).toHaveURL(/\/settings/)
-  // Focus may still be in the top bar; Back walks out of it, then back to Home.
-  for (let i = 0; i < 4 && !/\/$/.test(new URL(page.url()).pathname); i++) expect(await page.evaluate(() => window.streamhubShell!.back())).toBe(true)
-  await expect(page.getByTestId('home')).toBeVisible()
+  // The address changes before the page is drawn (Home stays on screen until then): wait for Settings itself.
+  await expect(page.getByTestId('tab-profiles')).toBeVisible()
+  await expect(page.getByTestId('home')).toHaveCount(0)
+  // Focus may still be in the top bar: Back walks out of it, then back to Home. Back says yes at once and the
+  // page follows a moment later, so Back is asked again only while the page is still on Settings: asked once
+  // more on Home it would say no.
+  const answers: boolean[] = []
+  await expect.poll(async () => {
+    if (await page.evaluate(() => location.pathname !== '/')) answers.push(await page.evaluate(() => window.streamhubShell!.back()))
+    return page.getByTestId('home').isVisible()
+  }, { intervals: [300] }).toBe(true)
+  expect(answers.length).toBeLessThanOrEqual(2)
+  expect(answers).not.toContain(false)
+  await expect(page).toHaveURL(/\/$/)
   await page.keyboard.press('ArrowDown')
   // Nothing left to close or go back to: the TV leaves the app.
   let answer = true
@@ -169,4 +180,17 @@ test.describe('on a TV WebView that reports 960×540 CSS pixels', () => {
     await expect(page.getByTestId('home')).toBeVisible()
     expect(await page.evaluate(() => window.innerWidth)).toBe(960)
   })
+})
+
+test('a remote always has a cursor: focus that goes missing is put back on the control that had it', async ({ page }) => {
+  await enter(page)
+  await page.goto(`/title/${encodeURIComponent(FILM)}`)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'true')
+  // Whatever takes focus away (a list rebuilt under it, the TV's player closing), the page has none.
+  await page.evaluate(async () => { const path = '/src/nav/spatial.ts'; const { setFocus } = await import(/* @vite-ignore */ path); await setFocus('nowhere') })
+  await expect(page.locator('.fx[data-focused="true"]')).toHaveCount(0)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.fx[data-focused="true"]')).toHaveCount(1)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'false')
 })

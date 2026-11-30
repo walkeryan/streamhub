@@ -168,24 +168,30 @@ export function LiveTV() {
     </div>
     {lineupOpen && <ChannelLineup onClose={() => { setLineupOpen(false); setOptionsOpen(true) }} />}
     <Modal open={optionsOpen} onClose={() => setOptionsOpen(false)} title="Options" firstFocusKey="guide:scheduled" variant="sheet" testId="live-options-sheet">
-      <section className="live-option"><h3 className="label">The guide lists</h3>
-        <FocusGroup focusKey="live:schedules" className="flex gap-2 flex-wrap" role="group" label="Guide channels">
+      <section className="lib-filter-group"><h3 className="lib-filter-head">The guide lists</h3>
+        <FocusGroup focusKey="live:schedules" className="lib-chips" role="group" label="Guide channels">
           <Chip focusKey="guide:scheduled" pressed={scheduledOnly} onEnter={() => setScheduledOnly(true)}>With schedules</Chip>
           <Chip focusKey="guide:all-channels" pressed={!scheduledOnly} onEnter={() => setScheduledOnly(false)}>All channels</Chip>
         </FocusGroup>
       </section>
       {/* a row with a single choice is not shown */}
-      {languageOffered && <section className="live-option"><h3 className="label">Language</h3><LanguageFilter scope="live" value={lang} onChange={setLang} /></section>}
-      {regionOffered && <section className="live-option"><h3 className="label">Region</h3>
-        <FocusGroup focusKey="live:regions" className="flex gap-2 flex-wrap" role="group" label="Region">
+      {languageOffered && <section className="lib-filter-group"><h3 className="lib-filter-head">Language</h3><LanguageFilter scope="live" value={lang} onChange={setLang} /></section>}
+      {regionOffered && <section className="lib-filter-group"><h3 className="lib-filter-head">Region</h3>
+        <FocusGroup focusKey="live:regions" className="lib-chips" role="group" label="Region">
           <Chip focusKey="live:country:US" pressed={country === 'US'} onEnter={() => setCountry('US')}>United States</Chip>
           <Chip focusKey="live:country:all" pressed={country === 'all'} onEnter={() => setCountry('all')}>All regions</Chip>
           <Chip focusKey="live:country:und" pressed={country === 'und'} onEnter={() => setCountry('und')}>Unknown region</Chip>
         </FocusGroup>
       </section>}
-      {sourceOptions.length > 2 && <FocusGroup focusKey="live:sources" className="flex"><CatalogPicker scope="live:source" label="Source" value={source} options={sourceOptions} onChange={setSource} /></FocusGroup>}
-      <FocusGroup focusKey="live:options-actions" className="flex gap-2 flex-wrap">
-        <Button focusKey="live:lineup" onEnter={() => { setOptionsOpen(false); setLineupOpen(true) }}>My channel lineup</Button>
+      {sourceOptions.length > 2 && <section className="lib-filter-group"><h3 className="lib-filter-head">Source</h3>
+        <FocusGroup focusKey="live:sources" className="lib-chips"><CatalogPicker scope="live:source" label="Source" value={source} options={sourceOptions} onChange={setSource} /></FocusGroup>
+      </section>}
+      <section className="lib-filter-group"><h3 className="lib-filter-head">Channels</h3>
+        <FocusGroup focusKey="live:lineup-group" className="lib-chips">
+          <Button focusKey="live:lineup" className="btn-chip" icon="list" onEnter={() => { setOptionsOpen(false); setLineupOpen(true) }}>My channel lineup</Button>
+        </FocusGroup>
+      </section>
+      <FocusGroup focusKey="live:options-actions" className="lib-actions lib-filter-actions">
         <Button focusKey="live:options:done" primary onEnter={() => setOptionsOpen(false)}>Done</Button>
       </FocusGroup>
     </Modal>

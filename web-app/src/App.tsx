@@ -155,7 +155,8 @@ export function App() {
   else {
     body = (
       <Suspense fallback={null}>
-        <Routes key={profile.id}>
+        {/* Both start afresh for another profile. They are siblings, so each key names its own part. */}
+        <Routes key={`routes:${profile.id}`}>
           {/* The player itself lives above the routes (PlayerHost), so it can keep playing minimised.
               Inside the Android TV app the TV's own player plays (shell.ts). */}
           <Route path="/play/:id" element={inShell() ? <ShellPlay /> : null} />
@@ -183,7 +184,7 @@ export function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
-        <PlayerHost key={profile.id} />
+        <PlayerHost key={`player:${profile.id}`} />
         {who.open && switchable.data && <WhoIsWatching users={switchable.data} />}
       </Suspense>
     )

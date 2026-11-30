@@ -176,10 +176,16 @@ test('with "Back shrinks to mini player" on, Back keeps a playing episode going 
   await expect(page.getByTestId('back-minimises-on')).toHaveAttribute('aria-pressed', 'true')
   await page.goto(playUrl(EP(1, 2)))
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
+  // The first Back may only hide the controls; the next one leaves the player's address at once and the bar
+  // is drawn a moment later. Back is pressed only while the player is still full screen: one more, on the page
+  // under the bar, would go back from that page.
   await expect.poll(async () => {
-    await page.keyboard.press('Escape')
+    if (await page.evaluate(() => location.pathname.startsWith('/play/'))) await page.keyboard.press('Escape')
     return page.getByTestId('player').getAttribute('data-mini')
   }, { intervals: [300] }).toBe('true')
+  // It is the same player, still playing, on the page of its show.
+  await expect(page).toHaveURL(/\/title\/tmdb%3Atv%3A204$/)
+  expect(await page.getByTestId('video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
   await page.getByTestId('mini-close').click()
   await expect(page.getByTestId('player')).toHaveCount(0)
 })

@@ -29,6 +29,11 @@ test.beforeEach(async ({ page }) => {
           return Response.json({ code, message: 'Buffer unavailable.' }, { status: 409 })
         }
         if (url.pathname.endsWith('/lease')) return Response.json({ lease_id: 'fixture-lease', session_id: 'fixture-session', window: value })
+        if (url.pathname.endsWith('/heartbeat') && mode === 'lost' && !sessionStorage.getItem('lost.once')) {
+          // The server ended the buffered session under the viewer: its lease is unknown from here on.
+          sessionStorage.setItem('lost.once', '1')
+          return Response.json({ code: 'forbidden', message: 'Invalid DVR viewer lease.' }, { status: 403 })
+        }
         if (url.pathname.endsWith('/heartbeat')) return Response.json(value)
         if (url.pathname.endsWith('/seek')) return Response.json({ url: `${location.origin}/api/v1/stream/fixture-token/index.m3u8?lease_id=fixture-lease`, window: value })
         return new Response(null, { status: 204 })
@@ -86,6 +91,18 @@ for (const mode of ['capacity', 'occupied']) {
     await expect(page.getByText('Server rewind is unavailable.', {exact:false})).toBeAttached()
   })
 }
+
+test('a buffered session the server ended is tuned again at the live moment, not put to the viewer as an error', async ({ page }) => {
+  await page.evaluate(() => sessionStorage.setItem('fixture.rewindMode', 'lost'))
+  await page.evaluate(() => { history.pushState({}, '', '/play/ch%3Aiptv%3A1'); window.dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(page.getByTestId('local-buffer-controls')).toContainText('1:00 available')
+  const leases = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: { path: string }) => x.path.endsWith('/lease')).length)
+  // The first heartbeat (five seconds in) is refused; the player takes a new lease by itself.
+  await expect.poll(leases, { timeout: 20_000 }).toBe(2)
+  await expect(page.getByText('Invalid DVR viewer lease.')).toHaveCount(0)
+  await expect(page.getByText('Playback stopped')).toHaveCount(0)
+  await expect(page.getByTestId('local-buffer-controls')).toContainText('1:00 available')
+})
 
 test('lease client rejects stale seeks and releases exactly once', async ({ page }) => {
   const result = await page.evaluate(async () => {

@@ -18,4 +18,16 @@ internal object LoadingPolicy {
 
     /** A dead connection can cost this long to notice. Kept well inside [BUFFER_MS], so it never shows. */
     const val READ_TIMEOUT_MS = 15_000
+
+    /** The longest piece a live channel is usually cut into: the server cuts at the feed's own keyframes. */
+    const val LIVE_PIECE_MS = 4_000L
+
+    /**
+     * How far behind the live moment a channel plays. A piece of a live channel can only be fetched once
+     * it is complete (up to [LIVE_PIECE_MS] old by then), is noticed on the next look at the list (about
+     * one more piece) and still has to arrive. Playing 8 s behind left nothing in hand on a channel cut
+     * into 4 s pieces: the picture stopped every time a piece was a moment late. Four pieces behind keeps
+     * two in hand through that, at the cost of seeing a goal a few seconds later.
+     */
+    const val LIVE_BEHIND_MS = 4 * LIVE_PIECE_MS
 }

@@ -888,7 +888,8 @@ class StreamProxy:
                     if buffered:
                         try:
                             self.buffer_state(key).refresh(key)
-                        except (ServiceError, OSError, ValueError):
+                        except (ServiceError, OSError, ValueError) as exc:
+                            self._buffer_failed("sweep", exc)
                             await self._stop_hls(key, expected=sess)
                             continue
                     abandoned = buffered and self.buffer_state(key).ever_leased and not held
@@ -1801,6 +1802,14 @@ class StreamProxy:
     def buffer_state(self, key: str) -> DvrManager:
         return self._channel_buffers.get(key, self.dvr)
 
+    @staticmethod
+    def _buffer_failed(where: str, exc: Exception) -> None:
+        # Stopping a buffered channel stops it for everyone watching: say why, so it can be found afterwards.
+        log.warning(
+            "buffered live session stopped",
+            extra={"where": where, "err": type(exc).__name__, "reason": str(exc)[:200]},
+        )
+
     def _buffer_stopped(self, key: str) -> None:
         state = self.buffer_state(key)
         state.stopped(key)
@@ -1895,7 +1904,8 @@ class StreamProxy:
             try:
                 state = self.buffer_state(key)
                 return state.window(key, state.tuned_at.get(lease) if lease else None)
-            except (ServiceError, OSError, ValueError):
+            except (ServiceError, OSError, ValueError) as exc:
+                self._buffer_failed("window", exc)
                 await self._stop_hls(key)
                 raise
 
@@ -1906,8 +1916,10 @@ class StreamProxy:
                 return state.manifest(key, at, state.tuned_at.get(lease) if lease else None)
             except ServiceError as exc:
                 if exc.code != "buffer_expired":
+                    self._buffer_failed("manifest", exc)
                     await self._stop_hls(key)
                 raise
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                self._buffer_failed("manifest", exc)
                 await self._stop_hls(key)
                 raise

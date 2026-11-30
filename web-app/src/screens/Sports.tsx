@@ -449,7 +449,7 @@ function EventSheet({ event, today, now, recordable, recordings, onClose, onWatc
     <p className="sports-sheet-when">{started ? `Started ${fmtTime(event.start)}` : `${dayLabel(dayOf(event.start), today)} · ${fmtTime(event.start)}`}<RecordingBadge state={existing?.state} /></p>
     <p className="ds-meta sports-sheet-meta"><span className="truncate">{event.sport} · {channelLine(event.feeds)}</span></p>
     {error && <p className="lib-alert" role="alert" data-testid="sports-sheet-error">{error}</p>}
-    <FocusGroup focusKey="sports:sheet" className="flex flex-col gap-2">
+    <FocusGroup focusKey="sports:sheet" className="rec-choices">
       {started && <Button focusKey="sports:sheet:watch" className="fx-flat" primary icon="play" onEnter={onWatch}>{event.live_evidence && !event.replay ? 'Join live' : event.replay ? 'Watch replay' : 'Watch channel'}</Button>}
       {started && event.feeds.length === 1 && event.kind !== 'channel' && <LiveAlternatives channel={event.feeds[0]!.channel_id} start={event.feeds[0]!.programme_start ?? event.start} scope="sports:entry" onClose={onClose} />}
       {recordable && feed && (active
@@ -459,6 +459,8 @@ function EventSheet({ event, today, now, recordable, recordings, onClose, onWatc
       {recordable && sides.map((team, i) => <Button key={team} focusKey={`sports:sheet:team:${i}`} className="fx-flat" disabled={busy} label={`Record every game for ${team}`} onEnter={() => everyGame(team)} testId="sports-record-team">
         <span className="truncate">Record every {team} game</span>
       </Button>)}
+    </FocusGroup>
+    <FocusGroup focusKey="sports:sheet:foot" className="lib-actions">
       <Button focusKey="sports:sheet:close" className="fx-flat" ghost onEnter={onClose}>Close</Button>
     </FocusGroup>
   </Modal>

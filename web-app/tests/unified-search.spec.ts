@@ -336,11 +336,11 @@ test('"/" puts the caret in the box from anywhere but another field or an open d
   await page.keyboard.type('a/b')
   await expect(searchBox(page)).toHaveValue('a/b')
   // In another field it types; the box is not involved.
-  await page.goto('/discover/movies')
-  const year = page.getByLabel('Release year', { exact: true })
-  await year.click()
+  await page.goto('/pair')
+  const code = page.getByLabel('TV code', { exact: true })
+  await code.click()
   await page.keyboard.press('/')
-  await expect(year).toBeFocused()
+  await expect(code).toBeFocused()
   // Nor under an open dialog.
   await page.goto('/')
   await expect(page.getByTestId('hero-play')).toHaveAttribute('data-focused', 'true')
