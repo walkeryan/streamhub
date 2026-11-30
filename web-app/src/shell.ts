@@ -5,6 +5,7 @@ import { useSession } from './store/session'
 import { useUi } from './store/ui'
 import { useDock } from './player/dock'
 import { useVoice } from './lib/voiceSearch'
+import { guardFocus, reassertFocus } from './nav/focusGuard'
 import { bridgeOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseShellMessage, shellViewport, titlePlay, type CssRect, type MiniPlayerCommandName, type ShellPlay, type StreamHubTVBridge } from './shellProtocol'
 
 /*
@@ -87,9 +88,10 @@ export function installShell(): void {
         bridge.deliverToken(String(id), JSON.stringify(access && profile ? { access, profile } : null))
       }, () => bridge.deliverToken(String(id), 'null'))
     },
-    // The TV's player closed: progress on tiles and rows is read again; screen and focus are untouched.
+    // The TV's player closed: progress on tiles and rows is read again; the screen stays, and the control
+    // under focus takes the keys again.
     // A mini player bar it had is gone with it.
-    playbackEnded: () => { useDock.getState().setShell(null); void queryClient.invalidateQueries() },
+    playbackEnded: () => { useDock.getState().setShell(null); void queryClient.invalidateQueries(); reassertFocus() },
     message: (json) => {
       const m = parseShellMessage(json)
       if (!m) return false
@@ -101,6 +103,9 @@ export function installShell(): void {
       return true
     },
   }
+
+  // A remote always has a cursor (nav/focusGuard.ts).
+  guardFocus()
 
   // The TV signs in through its own pairing screen: a page with no session hands back to it.
   const signedOut = () => window.setTimeout(() => {

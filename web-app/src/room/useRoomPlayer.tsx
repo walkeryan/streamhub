@@ -274,12 +274,13 @@ export function useRoomPlayer(room: RoomSession | undefined, videoRef: RefObject
       {snapshot.status === 'reconnecting' && <span className="room-member" role="status">Reconnecting…</span>}
     </div>
   )
-  // A phone's control bar has room for icons only; the names stay as labels.
-  const named = (text: string) => (phone ? { iconOnly: true, label: text, title: text } : { children: text })
+  // The bar's left third has room for icons only, on any screen: with words, the host's four buttons ran under
+  // Play and the skip buttons in the middle. The names stay as labels.
+  const named = (text: string) => ({ iconOnly: true, label: text, title: text })
   const bar: ReactNode = <>
     {isHost && <Button focusKey="pb:lock" ghost icon="lock" pressed={snapshot.controlsLocked} onEnter={() => { if (!room.socket.lock(!snapshot.controlsLocked)) notice('Reconnecting to the room…') }} testId="room-lock" {...named('Only I can control')} />}
-    <Button focusKey="pb:queue" ghost icon="people" onEnter={() => setTools(true)} {...named('Room queue and host')} />
-    <Button focusKey="pb:invite" ghost icon="people" onEnter={() => setSharing(true)} testId="room-invite" {...named('Invite')} />
+    <Button focusKey="pb:queue" ghost icon="list" onEnter={() => setTools(true)} {...named('Room queue and host')} />
+    <Button focusKey="pb:invite" ghost icon="link" onEnter={() => setSharing(true)} testId="room-invite" {...named('Invite')} />
     <Button focusKey="pb:leave" ghost icon="exit" onEnter={() => setLeaving(true)} testId="room-leave" {...named('Leave room')} />
   </>
   const ended = closed ? CLOSED[closed] ?? { text: 'The room has closed.' } : null

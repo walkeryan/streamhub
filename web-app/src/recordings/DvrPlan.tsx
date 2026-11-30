@@ -70,7 +70,7 @@ export function DvrSchedule({ target, focusKey, testId, label, primary, disabled
         disabled={busy} onEnter={() => save(a, 0)}>Record {stamp(a.start)} on {a.channel_name}</Button>)}
     </div>}
     <Button focusKey={focusKey} primary={primary} icon="record" disabled={busy} onEnter={() => void keep()} testId={testId}>{conflict ? 'Keep this airing' : label}</Button>
-    {plan && <Button focusKey={`${focusKey}:details`} ghost pressed={choices} onEnter={() => setChoices(!choices)}>Recording details</Button>}
+    {plan && <Button focusKey={`${focusKey}:details`} icon={choices ? 'up' : 'down'} pressed={choices} onEnter={() => setChoices(!choices)}>Recording details</Button>}
     {choices && plan && <Space plan={plan}>{!conflict && <Priority scope={focusKey} value={priority} set={setPriority} />}</Space>}
   </>
 }

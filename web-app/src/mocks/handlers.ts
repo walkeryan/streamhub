@@ -466,7 +466,10 @@ export const handlers = [
     const saved = JSON.parse(sessionStorage.getItem('mock.live.entries') ?? '{}') as Record<string, components['schemas']['LiveProgrammeEntry']>
     return HttpResponse.json(saved[`${query.get('channel_id')}|${query.get('start')}`] ?? {})
   }),
-  http.get(`${B}/channels/lineup/hidden`, ({ request }) => HttpResponse.json(channels.filter(c => lineup(currentProfileId(request)).hidden.includes(c.id)).map(withNowNext))),
+  http.get(`${B}/channels/lineup/hidden`, ({ request }) => {
+    const hidden = new Set(lineup(currentProfileId(request)).hidden)
+    return HttpResponse.json(channels.filter(c => hidden.has(c.id)).map(withNowNext))
+  }),
   http.post(`${B}/channels/lineup`, async ({ request }) => {
     const pid = currentProfileId(request), value = lineup(pid)
     const { channel_id: id, action } = await request.json() as { channel_id: string; action: string }
@@ -493,7 +496,10 @@ export const handlers = [
     const langs = lang === 'all' ? [] : lang ? lang.split(',') : profiles.find((p) => p.id === pid)?.languages ?? []
     const selected = group ? groupPaths(group) : null
     const personal = lineup(pid)
-    const list = personal.order.flatMap(id => channels.find(c => c.id === id) ?? []).filter(c => !personal.hidden.includes(c.id))
+    // Looked up by id, built per request (a test may swap the fixture channels): a scan of the channels for
+    // each id of the lineup is quadratic, and a catalog of 50,000 then takes longer than the page waits.
+    const byId = new Map(channels.map((c) => [c.id, c])), hidden = new Set(personal.hidden)
+    const list = personal.order.flatMap(id => byId.get(id) ?? []).filter(c => !hidden.has(c.id))
       .filter((c) => countryMatches(c.country, country) && !groupHidden(c.group) && (!selected || selected.has(c.group)) && (!langs.length || langs.includes(c.language)) && (!favs || fav.has(c.id)) && (!q || c.name.toLowerCase().includes(q) || String(c.number) === q))
 
     const offset = Number(u.searchParams.get('offset') ?? 0), limit = Number(u.searchParams.get('limit') ?? list.length)

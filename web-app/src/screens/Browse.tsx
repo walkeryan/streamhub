@@ -159,28 +159,34 @@ export function Browse() {
     <Modal open={sheet !== null} onClose={() => setSheet(null)} title="Filter" firstFocusKey={sheet ?? 'browse:done'} variant="panel" testId="browse-filters">
       <section className="lib-filter-group"><h3 className="lib-filter-head">Sort by</h3>
         <FocusGroup focusKey="browse:sorts" className="lib-chips" role="group" label="Sort titles">{SORTS.map((s) => <Chip key={s.id} focusKey={`browse:sort:${s.id}`} pressed={sort === s.id} onEnter={() => setSort(s.id)}>{s.label}</Chip>)}</FocusGroup>
+      </section>
+      <section className="lib-filter-group"><h3 className="lib-filter-head">Order</h3>
         <FocusGroup focusKey="browse:orders" className="lib-chips" role="group" label="Sort direction">{(['asc', 'desc'] as const).map((o) => <Chip key={o} focusKey={`browse:order:${o}`} pressed={order === o} testId={`browse-order-${o}`} onEnter={() => setOrder(o)}>{DIRECTION[sort][o]}</Chip>)}</FocusGroup>
       </section>
-      <section className="lib-filter-group"><h3 className="lib-filter-head">Narrow down</h3>
-        <FocusGroup focusKey="browse:pickers" className="lib-chips">
+      <section className="lib-filter-group"><h3 className="lib-filter-head">Show only</h3>
+        <FocusGroup focusKey="browse:pickers" className="lib-chips" role="group" label="Show only">
           <CatalogPicker scope="browse:category" label="Category" value={category} selectedLabel={category || undefined} options={[{ id: '', label: 'All categories' }, ...(categories.data ?? []).map((c) => ({ id: c.name, label: c.name, count: c.count }))]} onChange={setCategory} />
           <CatalogPicker scope="browse:genre" label="Genre" value={genre} selectedLabel={genre ? capital(genre) : undefined} options={[{ id: '', label: 'All genres' }, ...(genres.data ?? []).map((g) => ({ id: g.name, label: capital(g.name), count: g.count }))]} onChange={setGenre} />
           {/* one source is not a choice */}
           {libs.length > 1 && <CatalogPicker scope="browse:source" label="Source" value={source} options={[{ id: '', label: 'All sources' }, ...libs.map((s) => ({ id: s.id, label: s.name }))]} onChange={setSource} />}
         </FocusGroup>
-        {genres.error && <p className="label" role="alert">Genres could not be loaded. Try refreshing the page.</p>}
+        {genres.error && <p className="lib-alert" role="alert">Genres could not be loaded. Try refreshing the page.</p>}
       </section>
       {languageOffered && <section className="lib-filter-group"><h3 className="lib-filter-head">Language</h3>
         <LanguageFilter scope="browse" value={lang} onChange={setLang} languages={languages.data} />
       </section>}
       {/* only ever rendered for a holder of watch.adult */}
       {adult.offered && <section className="lib-filter-group" data-testid="adult-titles"><h3 className="lib-filter-head">Adult titles</h3>
-        {adult.unlocked
-          ? <><p className="label">Shown on this device until you lock them, four hours at most.</p><div><Button focusKey="browse:adult-relock" icon="lock" onEnter={adult.lock}>Lock adult titles</Button></div></>
-          : <><p className="label">Hidden. Your PIN shows them on this device for four hours.</p><div><Button focusKey="browse:adult-unlock" icon="lock" onEnter={() => { setSheet(null); adult.ask() }} testId="adult-unlock">Unlock adult titles</Button></div></>}
+        <p className="label">{adult.unlocked ? 'Shown on this device until you lock them, four hours at most.' : 'Hidden. Your PIN shows them on this device for four hours.'}</p>
+        <FocusGroup focusKey="browse:adult-actions" className="lib-chips">
+          {adult.unlocked
+            ? <Button focusKey="browse:adult-relock" className="btn-chip" icon="lock" onEnter={adult.lock}>Lock adult titles</Button>
+            : <Button focusKey="browse:adult-unlock" className="btn-chip" icon="lock" onEnter={() => { setSheet(null); adult.ask() }} testId="adult-unlock">Unlock adult titles</Button>}
+        </FocusGroup>
       </section>}
-      <p className="label lib-filter-status" role="status">{saved.error ?? (saved.saving ? 'Saving filters…' : 'Filters are saved for this profile.')}</p>
-      <FocusGroup focusKey="browse:sheet-actions" className="lib-actions">
+      {/* Saving is silent; only a wait or a failure is said. */}
+      {(saved.error || saved.saving) && <p className={saved.error ? 'lib-alert' : 'label'} role="status">{saved.error ?? 'Saving filters…'}</p>}
+      <FocusGroup focusKey="browse:sheet-actions" className="lib-actions lib-filter-actions">
         <Button focusKey="browse:done" primary onEnter={() => setSheet(null)}>Done</Button>
         {filtered && <Button focusKey="browse:sheet-clear" ghost onEnter={() => { setSheet(null); reset() }}>Clear filters</Button>}
       </FocusGroup>

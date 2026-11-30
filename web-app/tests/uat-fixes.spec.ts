@@ -25,12 +25,19 @@ test('UAT P1-2: live player control bar is reachable and usable with the D-pad',
   await openLiveChannel(page)
   const ui = page.getByTestId('player-ui')
   const path = () => new URL(page.url()).pathname
+  const name = async () => (await page.getByTestId('player-title').textContent()) ?? ''
+  // The address changes before the next channel is on screen. Wait for the channel itself, not the previous
+  // render's playing state: a key pressed while it is still being tuned goes to the player being replaced.
+  const tuned = async (from: string) => {
+    await expect(page.getByTestId('player-title')).not.toHaveText(from)
+    await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
+  }
   // controls start hidden on live; Down zaps while they are hidden
   await expect(ui).toHaveAttribute('data-show', 'false')
-  const first = path()
+  const first = path(), firstName = await name()
   await page.keyboard.press('ArrowDown')
   await expect.poll(path).not.toBe(first)
-  await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
+  await tuned(firstName)
   await expect(ui).toHaveAttribute('data-show', 'false')
 
   // Right reveals the controls, Down moves focus into the bar (Play/Pause first)
@@ -53,9 +60,10 @@ test('UAT P1-2: live player control bar is reachable and usable with the D-pad',
   // Up returns to the video; Up then zaps again
   await page.keyboard.press('ArrowUp')
   await expect.poll(() => focusedKeyIn(page, 'player-bar')).toBe(false)
+  const secondName = await name()
   await page.keyboard.press('ArrowUp')
   await expect.poll(path).not.toBe(before)
-  await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
+  await tuned(secondName)
 
   // OK with controls visible enters the bar; Back leaves the bar and hides the controls in one press
   await page.keyboard.press('ArrowRight')
