@@ -119,6 +119,30 @@ async def test_all_languages_keeps_unknown_option():
     assert not (await r._audio_options("p", [unknown]))[0]["audio_verified"]
 
 
+async def test_own_library_file_with_untagged_audio_is_not_passed_over():
+    """The household's own file plays first when its audio has no language tag; a provider's does not."""
+    r = resolver()
+    r._sources.rows_by_id.return_value = {
+        "home": SimpleNamespace(enabled=True, name="Home library", type="plex", priority=10),
+        "iptv": SimpleNamespace(enabled=True, name="Provider", type="xtream", priority=20),
+    }
+    untagged = {"probe": {"audio": [{"codec": "aac"}], "probed_at": "2999-01-01T00:00:00+00:00"}}
+    own = Title(source_id="home", ext_id="1", kind="movie", title="The Force Awakens", tmdb_id=140607, extra=untagged)
+    provider = row("en", tracks("eng"))
+    options = await r._audio_options("p", [provider, own])
+    assert [o["variant_id"] for o in options] == ["lib:home:1", "lib:iptv:en"]
+    assert not options[0]["audio_verified"] and options[0]["preferred_audio_available"]
+    assert await r._select_audio("p", [provider, own], None, False, hub_id="tmdb:movie:140607") == (own, None)
+    # The same untagged file in a provider's catalog is still passed over for a verified one.
+    r._sources.rows_by_id.return_value["home"].type = "xtream"
+    assert not (await r._audio_options("p", [provider, own]))[0]["preferred_audio_available"]
+    assert await r._select_audio("p", [provider, own], None, False, hub_id="tmdb:movie:140607") == (provider, None)
+    # An own file tagged only in another language still gives way.
+    r._sources.rows_by_id.return_value["home"].type = "plex"
+    own.extra = tracks("fra")
+    assert await r._select_audio("p", [provider, own], None, False, hub_id="tmdb:movie:140607") == (provider, None)
+
+
 async def test_options_and_resolve_enforce_same_identity_and_preference(api):
     from app.infra.models import Profile, Source
 
