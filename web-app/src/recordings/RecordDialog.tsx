@@ -62,20 +62,20 @@ export function RecordDialog({ target, onClose, onWatch }: { target: RecordTarge
   return (
     <Modal open onClose={onClose} title={p.title} firstFocusKey={onWatch && onAir ? 'rec:watch' : active ? 'rec:cancel' : 'rec:one'} variant="sheet" testId="record-dialog">
       {target.programmes.length > 1 && (
-        <FocusGroup focusKey="rec:which" className="flex gap-2 flex-wrap" role="group" label="Programme">
+        <FocusGroup focusKey="rec:which" className="lib-chips" role="group" label="Programme">
           {target.programmes.map((x, i) => <Chip key={x.id} focusKey={`rec:which:${i}`} pressed={x.id === p.id} onEnter={() => { setIndex(i); setError(null) }}>{i === 0 ? 'Now' : 'Next'} · {x.title}</Chip>)}
         </FocusGroup>
       )}
       <p className="muted flex items-center gap-2 flex-wrap">{target.channel.name} · {fmtTime(p.start)} to {fmtTime(p.stop)}{p.category ? ` · ${p.category}` : ''}<RecordingBadge state={p.recording_state} /></p>
       {error && <p className="lib-alert" role="alert" data-testid="record-error">{error}</p>}
-      <FocusGroup focusKey="rec:choices" className="flex flex-col gap-2">
+      <FocusGroup focusKey="rec:choices" className="rec-choices">
         {onWatch && onAir && <Button focusKey="rec:watch" primary icon="play" onEnter={() => { onClose(); onWatch(p) }} testId="record-watch">Join live</Button>}
         {onWatch && onAir && <LiveAlternatives channel={p.channel_id} start={p.start} scope="rec:entry" onClose={onClose} />}
         {active
           ? <Button focusKey="rec:cancel" danger icon="x" disabled={busy || !existing} onEnter={stop} testId="record-cancel">{p.recording_state === 'recording' ? 'Stop recording' : 'Do not record this programme'}</Button>
           : <DvrSchedule key={p.id} target={{ programme_id: p.id, channel_id: p.channel_id, start: p.start }} focusKey="rec:one" primary={!(onWatch && onAir)} disabled={busy} testId="record-one" label="Record this programme"
               onSuccess={r => done(r.state === 'recording' ? `Recording ${r.title} now.` : `${r.title} will be recorded at ${fmtTime(r.starts_at)}.`)} onError={failed} />}
-        <Button focusKey="rec:window" ghost pressed={paddingOpen} onEnter={() => setPaddingOpen(!paddingOpen)}>Rule recording window</Button>
+        <Button focusKey="rec:window" icon={paddingOpen ? 'up' : 'down'} pressed={paddingOpen} onEnter={() => setPaddingOpen(!paddingOpen)}>Rule recording window</Button>
         {paddingOpen && <RulePadding value={padding} update={setPadding} example={{ start: p.start, stop: p.stop, sport }} />}
         <Button focusKey="rec:series" className="rec-choice" disabled={busy} onEnter={() => rule('series', seriesTitle(p.title), { channel_id: p.channel_id, new_only: true }, 'Every new episode of {match} will be recorded.')} testId="record-series">
           <span className="flex flex-col items-start min-w-0"><span>Record every new episode</span><span className="label">{seriesTitle(p.title)} on {target.channel.name}, repeats skipped</span></span>
@@ -95,7 +95,7 @@ export function RecordDialog({ target, onClose, onWatch }: { target: RecordTarge
             )}
           </div>
         )}
-        <Button focusKey="rec:advanced" ghost icon={advanced ? 'up' : 'down'} pressed={advanced} onEnter={() => setAdvanced((v) => !v)} testId="record-advanced">Keyword (advanced)</Button>
+        <Button focusKey="rec:advanced" icon={advanced ? 'up' : 'down'} pressed={advanced} onEnter={() => setAdvanced((v) => !v)} testId="record-advanced">Keyword (advanced)</Button>
         {advanced && (
           <div className="rec-option" data-testid="record-keyword">
             <span className="label">Record every programme, on any channel, whose title contains</span>
@@ -105,6 +105,8 @@ export function RecordDialog({ target, onClose, onWatch }: { target: RecordTarge
             </div>
           </div>
         )}
+      </FocusGroup>
+      <FocusGroup focusKey="rec:foot" className="lib-actions">
         <Button focusKey="rec:close" ghost onEnter={onClose}>Close</Button>
       </FocusGroup>
     </Modal>

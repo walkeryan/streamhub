@@ -2,6 +2,7 @@ import { useLanguages } from '../api/hooks'
 import { useSession } from '../store/session'
 import { LANG_NAMES } from '../lib/util'
 import { Chip } from './ui'
+import { FocusGroup } from '../nav/Focusable'
 import { CatalogPicker } from './CatalogPicker'
 import type { LanguageCount } from '../api/types'
 
@@ -23,11 +24,12 @@ export function LanguageFilter({ scope, value, onChange, languages }: {
   const all = useLanguages()
   const preferred = useSession((s) => s.profile?.languages)
   const list = languages ?? all.data ?? []
-  const options = list.map((l) => ({ id: l.code, label: LANG_NAMES[l.code] ?? l.name, count: l.count }))
-  return <div className="flex gap-2 flex-wrap" role="group" aria-label="Language">
+  // English has its own chip; the list holds the rest.
+  const options = list.filter((l) => l.code !== 'eng').map((l) => ({ id: l.code, label: LANG_NAMES[l.code] ?? l.name, count: l.count }))
+  return <FocusGroup focusKey={`${scope}:langs`} className="lib-chips" role="group" label="Language">
     {(preferred?.length ?? 0) > 0 && <Chip focusKey={`${scope}:lang:mine`} pressed={value === 'mine'} onEnter={() => onChange('mine')}>My languages</Chip>}
     <Chip focusKey={`${scope}:lang:eng`} pressed={value === 'eng'} onEnter={() => onChange('eng')}>English</Chip>
     <Chip focusKey={`${scope}:lang:all`} pressed={value === 'all'} onEnter={() => onChange('all')}>All languages</Chip>
-    <CatalogPicker scope={`${scope}:language`} label="Other languages" value={value} options={options} onChange={onChange} />
-  </div>
+    {options.length > 0 && <CatalogPicker scope={`${scope}:language`} label="Other" value={value} options={options} active={options.some((o) => o.id === value)} onChange={onChange} />}
+  </FocusGroup>
 }

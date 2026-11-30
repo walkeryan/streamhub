@@ -184,8 +184,8 @@
   min-height: 2.5rem; padding: 0 0.75rem; border-radius: var(--r-sm); font-weight: 500; white-space: nowrap;
 }
 .chip-menu-item svg { visibility: hidden; color: var(--t-accent); }
-.chip-menu-item[aria-checked='true'] { font-weight: 650; }
-.chip-menu-item[aria-checked='true'] svg { visibility: visible; }
+.chip-menu-item:is([aria-checked='true'], [aria-pressed='true']) { font-weight: 650; }
+.chip-menu-item:is([aria-checked='true'], [aria-pressed='true']) svg { visibility: visible; }
 /* The ⋯ menu: an icon and the action, grouped by rules. */
 .ds-menu { width: 15rem; }
 .ds-menu-item { display: flex; align-items: center; gap: 0.7rem; min-height: 2.4rem; padding: 0 0.7rem; border-radius: var(--r-sm); font-size: var(--fs-meta); font-weight: 500; color: var(--t-text); white-space: nowrap; }
@@ -360,6 +360,8 @@
 .tile-fav { position: absolute; top: 0.375rem; left: 0.375rem; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, .55); color: var(--t-accent); }
 .tile-fav svg { width: 0.9rem; height: 0.9rem; }
 .tile-progress { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.45rem; }
+/* A caption that is always shown stands clear of the progress line under it. */
+.tile:has(> .tile-progress) > .cap { padding-bottom: 1.1rem; }
 .tile.fx[data-focused='true'] { outline-offset: 0.15rem; }
 /* Every piece of box art is one real link plus one sibling menu button: valid native-link
    semantics, and no button nested inside the link. The button stays out of the picture until the card
