@@ -170,3 +170,16 @@ test.describe('on a TV WebView that reports 960×540 CSS pixels', () => {
     expect(await page.evaluate(() => window.innerWidth)).toBe(960)
   })
 })
+
+test('a remote always has a cursor: focus that goes missing is put back on the control that had it', async ({ page }) => {
+  await enter(page)
+  await page.goto(`/title/${encodeURIComponent(FILM)}`)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'true')
+  // Whatever takes focus away (a list rebuilt under it, the TV's player closing), the page has none.
+  await page.evaluate(async () => { const path = '/src/nav/spatial.ts'; const { setFocus } = await import(/* @vite-ignore */ path); await setFocus('nowhere') })
+  await expect(page.locator('.fx[data-focused="true"]')).toHaveCount(0)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.locator('.fx[data-focused="true"]')).toHaveCount(1)
+  await expect(page.getByTestId('title-play')).toHaveAttribute('data-focused', 'false')
+})
