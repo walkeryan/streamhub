@@ -99,6 +99,8 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
   // Watching back in the local buffer rather than at the live edge.
   const [bufferPlaybackAt, setBufferPlaybackAt] = useState<string | null>(null)
   const [timeshifted, setTimeshifted] = useState(false)
+  // Behind live in the server's buffer: the position being watched exists only in that session.
+  const behindLive = useRef(false)
   const plays = useRef(0)
   const [attempt, setAttempt] = useState(0)
   const [tracksVersion, setTracksVersion] = useState(0)
@@ -203,14 +205,18 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
     // A restart-at-offset stream comes back where it stopped, not where progress was last saved.
     if (descRef.current?.start_position_ms != null && hasPlayed.current) restart.current = { ...restart.current, startMs: titlePositionMs() }
     if (buffer.current) {
-      terminal.current = true
       handle.current?.destroy()
       pendingRelease.current = buffer.current.release()
       buffer.current = null
       setBufferWindow(null)
-      setState('error')
-      setError('Buffered playback stopped. Choose Try again to start a new playback session.')
-      return
+      // Behind live, the place being watched went with the session: the viewer is told. At the live moment
+      // nothing is lost by tuning the channel again, which is what follows.
+      if (behindLive.current) {
+        terminal.current = true
+        setState('error')
+        setError('Buffered playback stopped. Choose Try again to start a new playback session.')
+        return
+      }
     }
     if (retryTimer.current !== null) return
     if (retry.current >= MAX_RETRIES) {
@@ -263,7 +269,7 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
     setBusy(null)
     setRefused(false)
     setRequiresEdition(null)
-    setTimeshifted(false); setBufferPlaybackAt(null)
+    setTimeshifted(false); behindLive.current = false; setBufferPlaybackAt(null)
     ;(async () => {
       try {
         await pendingRelease.current
@@ -362,6 +368,21 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
               if (!cancelled) setBufferWindow(value)
             }, (failure) => {
               if (cancelled) return
+              // The server ended the buffered session (its producer stopped, the lease was lost). At the live
+              // moment the channel is simply tuned again, within the usual retry budget; only a viewer who was
+              // behind live is stopped, because that place is gone.
+              if (!behindLive.current && retry.current < MAX_RETRIES) {
+                clearWaiting()
+                owned?.destroy()
+                if (buffer.current === lease) buffer.current = null
+                setBufferWindow(null)
+                if (retryTimer.current === null) {
+                  const wait = Math.min(15_000, 500 * 2 ** retry.current++)
+                  setState('reconnecting')
+                  retryTimer.current = window.setTimeout(() => { retryTimer.current = null; setAttempt((a) => a + 1) }, wait)
+                }
+                return
+              }
               terminal.current = true
               clearRetry(); clearWaiting()
               owned?.destroy()
@@ -373,7 +394,7 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
               try {
                 const result = await lease.seek(at)
                 if (cancelled) return
-                setBufferWindow(result.window); setBufferIssue(null); setTimeshifted(at !== null); setBufferPlaybackAt(at)
+                setBufferWindow(result.window); setBufferIssue(null); setTimeshifted(at !== null); behindLive.current = at !== null; setBufferPlaybackAt(at)
                 if (at === null) { wantsPlayback.current = true; pausedByViewer.current = false }
                 await attach({ ...d, url: result.url })
               } catch (failure) {
@@ -383,7 +404,7 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
             if (req.bufferAt) {
               const result = await lease.seek(req.bufferAt)
               if (cancelled) return
-              setTimeshifted(true); setBufferPlaybackAt(req.bufferAt); setBufferWindow(result.window)
+              setTimeshifted(true); behindLive.current = true; setBufferPlaybackAt(req.bufferAt); setBufferWindow(result.window)
               await attach({ ...d, url: result.url })
               return
             }
