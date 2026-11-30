@@ -180,12 +180,12 @@ data class PlayerScreenState(
     // ---- Quality (QualityPolicy): films and episodes outside a room ----
     /** This TV's remembered Quality choice; Auto until one is made. */
     val quality: QualityChoice = QualityChoice.Auto,
-    /** The caps this title offers, tallest first; empty hides the Quality section. */
-    val qualityCaps: List<Int> = emptyList(),
-    /** The height of the file being played, once the server or the decoder has said. */
-    val sourceHeight: Int? = null,
-    /** The cap the stream on screen is held to; null for the uncapped one. */
-    val qualityCap: Int? = null,
+    /** The rows this title offers, best first; empty hides the Quality section. */
+    val qualityCaps: List<QualityChoice.Cap> = emptyList(),
+    /** The file being played (its size, rate and range), as far as the server or the decoder has said. */
+    val qualitySource: QualitySource = QualitySource(),
+    /** The row the stream on screen is held to; null for the uncapped one. */
+    val qualityCap: QualityChoice.Cap? = null,
     /** This TV cannot decode the file: its uncapped stream is the server's converted one. */
     val qualityConvertedOnly: Boolean = false,
     /** [retrying] because another quality is being fetched. */
@@ -217,10 +217,12 @@ data class PlayerScreenState(
  *  - Sleep timer → pause and exit.
  *  - Films and buffered history get a focusable control row (scrubber + buttons) instead of the live banner.
  *  - "Try again" resolves the accepted request again; it never replays the descriptor on screen.
- *  - Quality (QualityPolicy): a film or an episode outside a room can be capped to 1080p, 720p or 480p.
- *    A cap is the server's converted form of the selected file (`prefer_hls` + `variant_id` +
- *    `max_height`), resolved again from where the viewer is; Original goes back to the file itself.
- *    Auto, the default, plays the original and lowers it a cap when the picture keeps stalling.
+ *  - Quality (QualityPolicy): a film or an episode outside a room can be held to a size and a bit
+ *    rate, from 4K down to 480p. A row is the server's converted form of the selected file
+ *    (`prefer_hls` + `variant_id` + `max_height` + `max_bitrate_kbps`), resolved again from where
+ *    the viewer is; Original goes back to the file itself. The 4K rows are HEVC, offered when the
+ *    server encodes it and this TV decodes it at that size (HevcDecode).
+ *    Auto, the default, plays the original and lowers it when the picture keeps stalling.
  *    The choice is this TV's (LocalPrefs) and is applied to every later title that offers it.
  *  - "About this title" is a passive card (Overlay.About): the title's details are fetched once per
  *    title when it is first opened; a failed fetch leaves what the descriptor already says.
@@ -324,8 +326,10 @@ class PlayerViewModel @Inject constructor(
     private var qualityTitle: String? = null
     /** Auto's count of stalls and its last step for [qualityTitle]. */
     private var autoQuality = AutoQuality()
-    /** The file's height once learned; kept, because a capped stream's own height is the cap's. */
-    private var knownHeight: Int? = null
+    /** The file's size once learned; kept, because a converted stream's own size is the row's. */
+    private var knownSource: QualitySource? = null
+    /** The server said it encodes HEVC for this title: kept, because it says so of the file, not of its converted form. */
+    private var hevcOffered = false
     /** The request for the file itself, kept while its converted form plays: Original goes back to it. */
     private var fileRequest: PlaybackRequest? = null
     /** The title this TV's decoder refused: it only plays converted, so "Original" is not on offer for it. */
@@ -390,7 +394,8 @@ class PlayerViewModel @Inject constructor(
                     // remembered cap when it offers that one. From here on its uncapped stream is the converted one.
                     convertedOnly = titleKey(descriptor)
                     capAppliedFor = convertedOnly
-                    val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(descriptor.mediaInfo?.video?.height ?: knownHeight, convertedOnly = true))
+                    val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(sourceOf(descriptor), convertedOnly = true))
+                    // No HEVC is named: what this TV's decoder refused may well have been HEVC.
                     currentRequest = QualityRequests.converted(request, descriptor, cap)
                     retry()
                 }
@@ -1596,8 +1601,24 @@ class PlayerViewModel @Inject constructor(
     /** [d]'s key; what Quality remembers per title (Auto's stalls, the file's height, the file's request) starts afresh when it is another title. */
     private fun qualityTitleOf(d: PlaybackDescriptor): String {
         val key = titleKey(d)
-        if (qualityTitle != key) { qualityTitle = key; autoQuality = AutoQuality(); knownHeight = null; fileRequest = null }
+        if (qualityTitle != key) { qualityTitle = key; autoQuality = AutoQuality(); knownSource = null; hevcOffered = false; fileRequest = null }
         return key
+    }
+
+    /**
+     * The file [d] is: the server's probe, else what was learned of this title before, else the
+     * height this TV's decoder showed while the file itself played ([decodedHeight]).
+     */
+    private fun sourceOf(d: PlaybackDescriptor, decodedHeight: Int? = null): QualitySource {
+        val info = d.mediaInfo
+        val probed = info?.video?.height?.takeIf { it > 0 }?.let { QualitySource(info.video?.width, it, info.bitrateKbps, info.video?.dynamicRange) }
+        return probed ?: knownSource ?: QualitySource(height = decodedHeight?.takeIf { it > 0 })
+    }
+
+    /** Whether [d]'s title can be had in 4K: the server encodes HEVC and this TV decodes it at that size ([QualityPolicy.fourK]). */
+    private fun fourK(d: PlaybackDescriptor, source: QualitySource): Boolean {
+        if (d.tvHevcAvailable) hevcOffered = true
+        return QualityPolicy.fourK(hevcOffered, HevcDecode.device, source.dynamicRange)
     }
 
     /** This TV's stored Quality choice; a read that fails leaves the default, Auto. */
@@ -1616,16 +1637,15 @@ class PlayerViewModel @Inject constructor(
         val key = qualityTitleOf(d)
         val request = currentRequest
         val converted = d.mode == PlaybackMode.HLS && !d.live && request?.preferHls == true
-        // The file's height: the server's probe, else what this title's decoder showed while the file itself played.
-        val height = d.mediaInfo?.video?.height?.takeIf { it > 0 } ?: knownHeight ?: decodedHeight?.takeIf { it > 0 && !converted }
-        knownHeight = height
+        val source = sourceOf(d, decodedHeight.takeIf { !converted })
+        if (source.height != null) knownSource = source
         val offered = seat == null && !d.live && d.mode != PlaybackMode.HANDOFF && (d.tvCompatibleAvailable || converted)
         val onlyConverted = convertedOnly == key
         // In force only when the server says so: a file whose height it could not learn is converted uncapped.
-        val cap = request?.maxHeight?.takeIf { converted && d.mediaInfo?.maxHeight == it }
-        _state.update {
-            it.copy(qualityCaps = if (offered) QualityPolicy.caps(height, onlyConverted) else emptyList(), sourceHeight = height, qualityCap = cap, qualityConvertedOnly = onlyConverted)
-        }
+        val asked = request?.takeIf { converted }?.let { r -> r.maxHeight?.let { h -> r.maxBitrateKbps?.let { QualityChoice.Cap(h, it) } } }
+        val cap = if (converted) QualityPolicy.inForce(d.mediaInfo?.maxHeight, d.mediaInfo?.maxBitrateKbps, asked) else null
+        val caps = if (offered) QualityPolicy.caps(source, onlyConverted, fourK(d, source)) else emptyList()
+        _state.update { it.copy(qualityCaps = caps, qualitySource = source, qualityCap = cap, qualityConvertedOnly = onlyConverted) }
     }
 
     /**
@@ -1654,15 +1674,17 @@ class PlayerViewModel @Inject constructor(
 
     /**
      * [d] as the remembered Quality wants it, before it is started: its capped form when the choice
-     * is a cap this title offers and the server already knows the file's height; else [d] itself
+     * is a row (this title's nearest to it) and the server already knows the file's height; else [d] itself
      * (a height nobody knows yet is learned from the first frame, see [pictureShown]). A capped
      * form that cannot be had plays the original.
      */
     private suspend fun rememberedForm(d: PlaybackDescriptor): PlaybackDescriptor {
         if (seat != null || d.live || !d.tvCompatibleAvailable) return d
-        val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(d.mediaInfo?.video?.height)) ?: return d
+        qualityTitleOf(d)
+        val source = sourceOf(d)
+        val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(source, fourK = fourK(d, source))) ?: return d
         val request = currentRequest ?: PlaybackRequest(d.id)
-        val capped = QualityRequests.converted(request, d, cap)
+        val capped = QualityRequests.converted(request, d, cap, hevc = HevcDecode.device)
         capAppliedFor = qualityTitleOf(d)
         val fresh = try { coordinator.resolveAgain(capped.copy(startPositionMs = d.resumePositionMs)) }
             catch (e: CancellationException) { throw e }
@@ -1722,14 +1744,16 @@ class PlayerViewModel @Inject constructor(
      * unless this TV cannot decode it. When the other form cannot be had, what was playing is
      * resolved again and the viewer is told; only if that fails too is it a failure to answer.
      */
-    private fun switchQuality(cap: Int?, notice: String?) {
+    private fun switchQuality(cap: QualityChoice.Cap?, notice: String?) {
         if (seat != null) return
         val stale = _state.value.descriptor ?: return
         if (stale.live) return
         val request = currentRequest ?: PlaybackRequest(stale.id)
         // Only the file itself has tracks to count: a converted stream already carries the one that was chosen.
         val heard = heardAudioTrack().takeIf { !request.preferHls }
-        val target = if (cap != null || convertedOnly == titleKey(stale)) QualityRequests.converted(request, stale, cap, heard)
+        // HEVC is named only while this TV can decode the file itself: what its decoder refused comes as H.264.
+        val hevc = HevcDecode.device.takeIf { convertedOnly != titleKey(stale) }
+        val target = if (cap != null || convertedOnly == titleKey(stale)) QualityRequests.converted(request, stale, cap, heard, hevc)
             else QualityRequests.file(request, fileRequest, stale)
         val resumeAt = playbackPosition(stale)
         attachJob?.cancel(); rewindJob?.cancel(); scrubJob?.cancel()
@@ -1756,7 +1780,7 @@ class PlayerViewModel @Inject constructor(
                 val failed = refused
                 when {
                     failed != null -> flash("Couldn't change the quality. ${ApiErrors.describe(failed).title}.", QUALITY_NOTICE_MS)
-                    cap != null && _state.value.qualityCap != cap -> flash("This title can't be lowered to ${cap}p.", QUALITY_NOTICE_MS)
+                    cap != null && _state.value.qualityCap != cap -> flash("This title can't be played at ${QualityPolicy.label(cap)}.", QUALITY_NOTICE_MS)
                     notice != null -> flash(notice, QUALITY_NOTICE_MS)
                 }
             } catch (e: CancellationException) {
@@ -1777,7 +1801,7 @@ class PlayerViewModel @Inject constructor(
         if (!player.wantsToPlay || currentStopped || s.retrying || s.advancing || s.failure != null || player.state.value.error != null) return
         val now = SystemClock.elapsedRealtime()
         autoQuality = QualityPolicy.stalled(autoQuality, now)
-        val cap = QualityPolicy.stepDown(autoQuality, now, s.qualityCaps, s.qualityCap, subtitlesOn = !player.state.value.subtitlesOff) ?: return
+        val cap = QualityPolicy.stepDown(autoQuality, now, s.qualityCaps, s.qualityCap, s.qualitySource, subtitlesOn = !player.state.value.subtitlesOff, convertedOnly = s.qualityConvertedOnly) ?: return
         autoQuality = QualityPolicy.stepped(now)
         switchQuality(cap, QualityPolicy.loweredNotice(cap))
     }

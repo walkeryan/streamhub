@@ -49,9 +49,11 @@ class QualityAndAboutUiTest {
     // A TV is never in touch mode: without this the D-pad's first press only leaves touch mode.
     @Before fun remote() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
 
+    /** A 4K film on a TV that can have it in 4K: the whole ladder, twelve rows with Auto and the original. */
+    private val film4k = QualitySource(3840, 2160, 60_000, "hdr10")
     private val film = SettingsModel(
         audioTracks = listOf(TrackOption("English 5.1", "en", 0, 0, selected = true)),
-        quality = QualityPolicy.rows(QualityChoice.Auto, 2160, listOf(1080, 720, 480), inForce = null),
+        quality = QualityPolicy.rows(QualityChoice.Auto, film4k, QualityPolicy.caps(film4k, fourK = true), inForce = null),
         qualityNote = QualityPolicy.CONVERTED_NOTE,
         aspectLabel = "Fit", aboutLabel = "About this title",
     )
@@ -74,16 +76,19 @@ class QualityAndAboutUiTest {
         rule.onNodeWithText("English 5.1").assertIsFocused()
         // Audio track, Subtitles off, then the Quality rows in their order.
         press(Key.DirectionDown); rule.onNodeWithText("Off").assertIsFocused()
-        for (label in listOf("Auto", "Original (2160p)", "1080p", "720p")) { press(Key.DirectionDown); rule.onNodeWithText(label).assertIsFocused() }
+        // Twelve rows are more than the drawer shows at once: each one scrolls into view as the remote reaches it.
+        val rows = listOf("Auto", "Original (4K)", "4K · 40 Mbps", "4K · 25 Mbps", "4K · 15 Mbps", "1080p · 20 Mbps", "1080p · 12 Mbps", "1080p · 8 Mbps", "1080p · 5 Mbps", "720p · 4 Mbps")
+        for (label in rows) { press(Key.DirectionDown); rule.onNodeWithText(label).assertIsFocused().assertIsDisplayed() }
         press(Key.DirectionCenter)
-        assertEquals(listOf(QualityChoice.Cap(720)), chosen.map { it.choice })
-        assertEquals("720p", chosen.single().label)
+        assertEquals(listOf(QualityChoice.Cap(720, 4_000)), chosen.map { it.choice })
+        assertEquals("720p · 4 Mbps", chosen.single().label)
         // The focus stays on the row that was chosen, and Up walks back through the section.
-        rule.onNodeWithText("720p").assertIsFocused()
-        press(Key.DirectionDown); rule.onNodeWithText("480p").assertIsFocused()
-        press(Key.DirectionUp, 4); rule.onNodeWithText("Auto").assertIsFocused()
-        // What a lower quality costs is said under the rows (scrolled to with them).
+        rule.onNodeWithText("720p · 4 Mbps").assertIsFocused()
+        press(Key.DirectionDown); rule.onNodeWithText("720p · 2.8 Mbps").assertIsFocused().assertIsDisplayed()
+        press(Key.DirectionDown); rule.onNodeWithText("480p · 1.4 Mbps").assertIsFocused().assertIsDisplayed()
+        // What a converted quality costs is said under the rows (scrolled to with them).
         rule.onNodeWithText(QualityPolicy.CONVERTED_NOTE).assertExists()
+        press(Key.DirectionUp, 11); rule.onNodeWithText("Auto").assertIsFocused().assertIsDisplayed()
     }
 
     @Test fun aTitleWithoutLowerQualitiesHasNoQualitySection() {

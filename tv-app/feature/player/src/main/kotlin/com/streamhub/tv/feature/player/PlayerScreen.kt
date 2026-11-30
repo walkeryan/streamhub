@@ -747,7 +747,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             audioTracks = ps.audioTracks,
             textTracks = ps.textTracks,
             subtitlesOff = ps.subtitlesOff,
-            quality = QualityPolicy.rows(s.quality, s.sourceHeight, s.qualityCaps, s.qualityCap, s.qualityConvertedOnly),
+            quality = QualityPolicy.rows(s.quality, s.qualitySource, s.qualityCaps, s.qualityCap, s.qualityConvertedOnly),
             qualityNote = QualityPolicy.CONVERTED_NOTE,
             autoplay = s.autoplayNext.takeIf { s.upNext.kind != UpNextFlow.Kind.None },
             // Only where Back could minimise at all: a title outside a room, on a TV with picture-in-picture.

@@ -79,7 +79,7 @@ class LocalPrefs @Inject constructor(@ApplicationContext private val context: Co
     }
 
     /**
-     * The player's Quality choice as the player stores it ("auto", "original" or a height); null
+     * The player's Quality choice as the player stores it ("auto", "original" or a size and rate); null
      * before one was made. One choice for the TV, not per profile: it is about this TV's connection.
      */
     val playerQuality: Flow<String?> = context.localPrefs.data.map { it[PLAYER_QUALITY] }

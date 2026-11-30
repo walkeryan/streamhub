@@ -206,7 +206,7 @@ internal fun SettingsDrawer(
             m.textTracks.forEach { tr ->
                 GlassRow(tr.label + if (tr.supported) "" else UNSUPPORTED_TRACK, { a.onSubtitle(tr) }, row, checkable = true, checked = !m.subtitlesOff && tr.selected, enabled = tr.supported)
             }
-            // Films and episodes only: Auto, the uncapped stream, then the caps below the file's height, a tick on the one in force.
+            // Films and episodes only: Auto, the uncapped stream, then the sizes and rates below the file's, a tick on the one in force.
             if (m.quality.isNotEmpty()) {
                 Section("Quality")
                 m.quality.forEach { q -> GlassRow(q.label, { a.onQuality(q) }, row, detail = q.detail, checkable = true, checked = q.checked) }

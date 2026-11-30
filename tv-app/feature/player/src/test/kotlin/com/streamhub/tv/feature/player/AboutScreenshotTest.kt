@@ -80,6 +80,9 @@ class AboutScreenshotTest {
         ),
     )
 
+    /** A 4K film at 60 Mbit/s on a TV that can have it in 4K: the whole ladder. */
+    private val film = QualitySource(3840, 2160, 60_000, "hdr10")
+
     private fun drawer(name: String, atAbout: Boolean) = rule.shoot(name, Behind.ClearPicture) {
         val first = remember { FocusRequester() }
         val about = remember { FocusRequester() }
@@ -88,7 +91,7 @@ class AboutScreenshotTest {
             SettingsDrawer(
                 SettingsModel(
                     audioTracks = listOf(TrackOption("English 5.1", "en", 0, 0, selected = true)), subtitlesOff = true,
-                    quality = QualityPolicy.rows(QualityChoice.Auto, 2160, listOf(1080, 720, 480), inForce = 1080), qualityNote = QualityPolicy.CONVERTED_NOTE,
+                    quality = QualityPolicy.rows(QualityChoice.Auto, film, QualityPolicy.caps(film, fourK = true), inForce = QualityChoice.Cap(1080, 20_000)), qualityNote = QualityPolicy.CONVERTED_NOTE,
                     autoplay = true, aspectLabel = "Fit", sleepOptions = PlayerViewModel.SLEEP_OPTIONS, aboutLabel = "About this title",
                 ),
                 SettingsActions(), first, remember { FocusRequester() }, remember { FocusRequester() }, Modifier.align(Alignment.CenterEnd), aboutOpener = about,
@@ -96,7 +99,7 @@ class AboutScreenshotTest {
         }
     }
 
-    /** Auto has lowered a 2160p film to 1080p: its tick, and what it lowered to at the row's end. */
+    /** Auto has lowered a 4K film to 1080p at 20 Mbit/s: its tick, and what it lowered to at the row's end. */
     @Test fun drawerQuality() = drawer("player-settings-quality", atAbout = false)
 
     /** The drawer as it comes back after the card: focus on "About this title". */

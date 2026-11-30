@@ -496,11 +496,21 @@ data class PlaybackRequest(
     @SerialName("start_position_ms") val startPositionMs: Long? = null,
     @SerialName("audio_track") val audioTrack: Int? = null,
     /**
-     * The viewer's quality cap (480, 720 or 1080). The server applies it to this TV only together
-     * with [preferHls] and [variantId]: the converted form of the selected file, scaled down to this
-     * height. Left out for the file itself and when no cap is wanted.
+     * The viewer's quality cap: a picture of at most this class (480, 720, 1080 or 2160). The server
+     * applies it to this TV only together with [preferHls] and [variantId]: the converted form of
+     * the selected file, scaled down to this class when it is larger. Left out for the file itself
+     * and when no cap is wanted.
      */
     @SerialName("max_height") val maxHeight: Int? = null,
+    /** Beside [maxHeight]: the rate the converted video is held to, in kbit/s. */
+    @SerialName("max_bitrate_kbps") val maxBitrateKbps: Int? = null,
+    /**
+     * What this TV decodes of HEVC at 3840 by 2160: "main" (8-bit) or "main10" (10-bit too). With it
+     * the server may send the converted form as HEVC: the 4K rows, and an HDR picture kept HDR.
+     * Named only with a quality the viewer (or Auto) asked for while this TV can decode the file
+     * itself; without it the converted form is H.264, 1080p at most.
+     */
+    @SerialName("video_hevc") val videoHevc: String? = null,
     /**
      * Set when the player moves on from a stalled channel to another feed of the same game: the
      * channel it leaves, whose stream the server then stops at once instead of holding the source's
@@ -559,6 +569,8 @@ data class PlaybackDescriptor(
     @SerialName("archive_start") val archiveStart: String? = null,
     @SerialName("archive_end") val archiveEnd: String? = null,
     @SerialName("tv_compatible_available") val tvCompatibleAvailable: Boolean = false,
+    /** The server can encode HEVC: with a TV that decodes it at that size, the 4K qualities can be had. */
+    @SerialName("tv_hevc_available") val tvHevcAvailable: Boolean = false,
     @SerialName("buffer_available") val bufferAvailable: Boolean = false,
     @SerialName("preferred_audio_languages") val preferredAudioLanguages: List<String> = emptyList(),
     @SerialName("audio_language_required") val audioLanguageRequired: Boolean = false,
@@ -615,7 +627,9 @@ data class MediaInfo(
     val encoder: String? = null,
     @SerialName("output_width") val outputWidth: Int? = null,
     @SerialName("output_height") val outputHeight: Int? = null,
+    /** A stream converted for a chosen quality: the class it is held to, and beside it the video's rate in kbit/s. */
     @SerialName("max_height") val maxHeight: Int? = null,
+    @SerialName("max_bitrate_kbps") val maxBitrateKbps: Int? = null,
 )
 
 @Serializable
