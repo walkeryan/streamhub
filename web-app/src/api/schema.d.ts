@@ -8850,10 +8850,12 @@ export interface components {
             /** @description Height of the picture as delivered. */
             output_height?: number | null;
             /**
-             * @description The quality cap in force for this stream (PlaybackRequest.max_height); left out when none was asked for or the file is no taller than it.
+             * @description The quality cap in force for this stream (PlaybackRequest.max_height); left out when none was asked for or the file is no taller than it. For a TV's converted form it is the quality the viewer chose, also when the file is no taller (a ceiling on the rate alone).
              * @enum {integer|null}
              */
-            max_height?: 480 | 720 | 1080 | null;
+            max_height?: 480 | 720 | 1080 | 2160 | null;
+            /** @description The video bit rate, in kbit/s, a TV's converted form is held to (PlaybackRequest.max_bitrate_kbps, else the rate of its max_height); left out for every other stream. */
+            max_bitrate_kbps?: number | null;
         };
         SavedScene: {
             id: string;
@@ -8949,10 +8951,17 @@ export interface components {
             /** @description Title position in milliseconds for a restart-at-offset stream on the web or TV. */
             start_position_ms?: number | null;
             /**
-             * @description Web only: a quality cap for a film or a recording this server converts for the browser. When the file's video is taller, the stream is transcoded with the picture scaled down to this height (the shape kept) and the video held to about 5000, 2800 or 1400 kbit/s for 1080, 720 and 480, beside 160 kbit/s AAC stereo; it is then a restart-at-offset stream, so a change of quality mid-film resolves again with start_position_ms. When the file is no taller, or its height is unknown, the field changes nothing. Ignored for android_tv, for channels and in a room. The cap in force is reported as media_info.max_height.
+             * @description A quality cap for a film or a recording this server converts for the browser. When the file's video is taller, the stream is transcoded with the picture scaled down to this height (the shape kept) and the video held to about 5000, 2800 or 1400 kbit/s for 1080, 720 and 480, beside 160 kbit/s AAC stereo; it is then a restart-at-offset stream, so a change of quality mid-film resolves again with start_position_ms. When the file is no taller, or its height is unknown, the field changes nothing. For android_tv it applies only together with prefer_hls and variant_id (the TV-compatible form of a selected file, which is otherwise held to 1080); a TV playing the file itself ignores it. 2160 is for that TV form alone and is 3840 wide at most (about 25000 kbit/s unless max_bitrate_kbps says otherwise); a browser that sends it gets the stream it would get without. Ignored for channels and in a room. The cap in force is reported as media_info.max_height.
              * @enum {integer|null}
              */
             max_height?: 480 | 720 | 1080 | null;
+            /** @description For android_tv with prefer_hls and variant_id only: the video bit rate, in kbit/s, the converted form is held to, in place of the rate of its max_height. With it the file is converted at the quality asked for even when it is no taller than max_height (the picture then keeps its size). Ignored for every other request. Reported as media_info.max_bitrate_kbps. */
+            max_bitrate_kbps?: number | null;
+            /**
+             * @description For android_tv with prefer_hls and variant_id only: what the TV's HEVC decoder takes at 3840x2160 (main: 8-bit; main10: 10-bit too). When the server can encode HEVC (tv_hevc_available) the converted form is then HEVC where H.264 would not do: a picture above 1080p, and a source of more than 8 bits, which keeps its own colours (HDR stays HDR) instead of being tone-mapped. Left out, or without such an encoder, the converted form is H.264 at 1080p at most. A TV whose decoder rejected the file leaves it out.
+             * @enum {string|null}
+             */
+            video_hevc?: "main" | "main10" | null;
             catchup_programme_id?: string | null;
             /**
              * Format: date-time
@@ -8961,7 +8970,7 @@ export interface components {
             rewind_at?: string | null;
             /** @description Web playback intent generation, captured once per deliberate Play or Retry and retained across automatic reconnects. Required for web clients. */
             recovery_generation?: string | null;
-            /** @description The live channel (ch:…) this device is switching away from to another feed of the same game. Its stream on this server is stopped before the new one is resolved, instead of keeping the source's connection through its linger, when nobody else uses it (another viewer or device, a recording, a watch room, a multiview pair, a buffered session). For a browser explicitly switching canvas playback, the same id releases that device’s previous stream, including VOD. Otherwise both ids must be different live channels. */
+            /** @description The live channel (ch:…) this device is switching away from to another feed of the same game. Its stream on this server is stopped before the new one is resolved, instead of keeping the source's connection through its linger, when nobody else uses it (another viewer or device, a recording, a watch room, a multiview pair, a buffered session). For a browser explicitly switching canvas playback, or a TV switching between the file itself and its TV-compatible form, the same id releases that device’s previous stream, including VOD. Otherwise both ids must be different live channels. */
             replaces?: string | null;
         };
         AlternateFeed: {
@@ -9084,6 +9093,8 @@ export interface components {
              * @default false
              */
             tv_compatible_available: boolean;
+            /** @description The server can convert this file to HEVC for a TV that asks (PlaybackRequest.video_hevc): the 2160 quality, and HDR kept at every quality. Said with the file itself and with its converted form. */
+            tv_hevc_available?: boolean;
             /** @default false */
             buffer_available: boolean;
             /** Format: date-time */

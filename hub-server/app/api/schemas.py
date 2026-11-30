@@ -600,7 +600,11 @@ class PlaybackRequest(_M):
     rewind_at: AwareDatetime | None = None
     audio_track: int | None = Field(default=None, ge=0, le=255)
     start_position_ms: int | None = Field(default=None, ge=0)
-    max_height: Literal[480, 720, 1080] | None = None
+    max_height: Literal[480, 720, 1080, 2160] | None = None
+    # A TV's quality choice for the converted form of a file: the video rate it is held to, and what
+    # the TV's HEVC decoder takes at 2160p ("main": 8-bit, "main10": 10-bit too).
+    max_bitrate_kbps: int | None = Field(default=None, ge=300, le=80000)
+    video_hevc: Literal["main", "main10"] | None = None
     # The live channel this device is switching away from (another feed of the same game): its stream
     # here is stopped at once when nobody else uses it, instead of keeping the source's connection.
     replaces: str | None = Field(default=None, max_length=512)
@@ -729,7 +733,8 @@ class MediaInfo(_Known):
     encoder: Literal["hardware", "software"] | None = None
     output_width: int | None = None
     output_height: int | None = None
-    max_height: Literal[480, 720, 1080] | None = None
+    max_height: Literal[480, 720, 1080, 2160] | None = None
+    max_bitrate_kbps: int | None = None
 
 
 class PlaybackMarker(_M):
@@ -785,6 +790,7 @@ class PlaybackDescriptor(_M):
     headers: dict[str, str] = Field(default_factory=dict)
     live: bool = False
     tv_compatible_available: bool = False
+    tv_hevc_available: bool = False
     buffer_available: bool = False
     archive_start: datetime | None = None
     archive_end: datetime | None = None

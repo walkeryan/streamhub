@@ -79,7 +79,7 @@ class PlayerScreenshotTest {
         subtitleLabel = "Off",
     )
 
-    private val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = {}, onMinimise = {}, onSettings = {})
+    private val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = {}, onMinimise = {}, onSettings = {}, onAbout = {})
 
     private fun shoot(name: String, content: @Composable () -> Unit) {
         assumeTrue("screenshots only when -Pstreamhub.screenshots is given", out.isNotBlank())

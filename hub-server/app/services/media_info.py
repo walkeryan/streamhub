@@ -14,9 +14,14 @@ from typing import Any
 HARDWARE_ENCODERS = {"nvenc", "vaapi", "qsv"}
 # A transcode for a browser is at most this wide (``vod_ffmpeg_attempts``).
 MAX_WIDTH = 1920
+# The 2160 quality is for a TV alone (``tv_quality``), and is this wide at most.
+UHD_WIDTH = 3840
 # The qualities a viewer can cap a film at (``max_height``), and the video bit rate in kbit/s each is
-# held to. The audio beside it is always 160 kbit/s AAC, so a client can say what an hour will cost.
-QUALITY_KBPS = {1080: 5000, 720: 2800, 480: 1400}
+# held to unless the request names its own (``max_bitrate_kbps``, a TV's choice). The audio beside it
+# is always 160 kbit/s AAC, so a client can say what an hour will cost.
+QUALITY_KBPS = {2160: 25000, 1080: 5000, 720: 2800, 480: 1400}
+# An uncapped transcode is held to this much video.
+UNCAPPED_KBPS = 8000
 # ffprobe's ``color_transfer`` values that mean high dynamic range.
 HDR_TRANSFERS = {"smpte2084": "hdr10", "arib-std-b67": "hlg"}
 
@@ -55,8 +60,9 @@ def output_size(width: int | None, height: int | None, max_height: int | None = 
     """The picture size a transcode delivers, keeping the shape: ``None`` when the source's is unknown."""
     if not width or not height:
         return None
-    if width > MAX_WIDTH:
-        width, height = MAX_WIDTH, _even(height * MAX_WIDTH / width)
+    limit = UHD_WIDTH if max_height == 2160 else MAX_WIDTH
+    if width > limit:
+        width, height = limit, _even(height * limit / width)
     if max_height and height > max_height:
         width, height = _even(width * max_height / height), max_height
     return width, height
@@ -84,13 +90,14 @@ def media_info(
     hw: str,
     live_transcode: bool = False,
     max_height: int | None = None,
+    max_bitrate_kbps: int | None = None,
 ) -> dict[str, Any] | None:
     """The ``media_info`` of a playback descriptor; ``None`` for a title another app plays.
 
     ``video_plan`` is the web VOD plan (``copy`` or ``transcode``, ``None`` without one),
-    ``live_transcode`` a channel whose source asks for transcoding and ``max_height`` the quality
-    cap in force (``capped_height``). Whatever is unknown is ``None`` and is left out of the answer
-    by the schema.
+    ``live_transcode`` a channel whose source asks for transcoding, ``max_height`` the quality
+    cap in force (``capped_height``, or the quality a TV chose) and ``max_bitrate_kbps`` the video
+    rate a TV held it to. Whatever is unknown is ``None`` and is left out of the answer by the schema.
     """
     if mode == "handoff":
         return None
@@ -141,4 +148,45 @@ def media_info(
         "output_width": size[0] if size else None,
         "output_height": size[1] if size else None,
         "max_height": max_height if video_plan in ("transcode", "canvas") else None,
+        "max_bitrate_kbps": max_bitrate_kbps if video_plan == "transcode" else None,
     }
+
+
+def tv_quality(
+    *,
+    asked: int | None,
+    kbps: int | None,
+    decodes: str | None,
+    hw: str,
+    height: int | None,
+    hdr: bool,
+    deep: bool,
+    dolby_only: bool,
+) -> tuple[int | None, int | None, str | None]:
+    """The converted form of a file for a TV: ``(max_height, max_kbps, hevc)``.
+
+    ``asked`` and ``kbps`` are the quality the viewer chose (``None``: the decoder rejected the file,
+    or no ceiling was named) and ``decodes`` what the TV says of its HEVC decoder at 2160p: ``main``
+    (8-bit), ``main10`` (10-bit too) or nothing. ``hdr`` is a source with a PQ or HLG transfer,
+    ``deep`` one of more than 8 bits, ``dolby_only`` a Dolby Vision file without such a transfer,
+    whose picture means nothing to an ordinary decoder.
+
+    H.264 is what every TV decodes, so it is the answer wherever it does the job: 8-bit sources at
+    1080p and below. HEVC (``hevc`` names its profile) is for what H.264 cannot carry on a TV: a
+    picture above 1080p, and a source of more than 8 bits, which is then sent with its own colours
+    (HDR stays HDR) instead of being tone-mapped on this server. It needs an NVENC encoder here and
+    a TV that said it decodes the profile; without either the stream is H.264 at 1080p at most.
+    """
+    top = asked or 1080
+    profile = "main10" if deep or hdr else "main"
+    able = hw == "nvenc" and not dolby_only and (decodes == "main10" or (decodes == "main" and profile == "main"))
+    hevc = profile if able and (top == 2160 or profile == "main10") else None
+    if hevc is None:
+        top = min(top, 1080)
+    if asked is None:
+        # The decoder's fallback: the cap is in force only on a taller file, at the rate of an uncapped transcode.
+        return capped_height(height, top), None, hevc
+    if kbps is None and hevc is None and capped_height(height, top) is None:
+        # No ceiling named and nothing to scale down: as the fallback sends it.
+        return None, None, None
+    return top, kbps or QUALITY_KBPS[top], hevc

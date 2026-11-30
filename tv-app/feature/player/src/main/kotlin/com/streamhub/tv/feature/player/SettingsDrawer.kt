@@ -69,6 +69,9 @@ internal data class SettingsModel(
     val audioTracks: List<TrackOption> = emptyList(),
     val textTracks: List<TrackOption> = emptyList(),
     val subtitlesOff: Boolean = true,
+    /** The Quality rows (see [QualityPolicy.rows]); empty hides the section: a channel, a room, a title with no lower quality. */
+    val quality: List<QualityRow> = emptyList(),
+    val qualityNote: String? = null,
     /** The profile's "Autoplay next episode"; null hides it (nothing comes next). */
     val autoplay: Boolean? = null,
     /** The profile's "Back shrinks to mini player"; null hides it (this player cannot minimise). */
@@ -80,6 +83,8 @@ internal data class SettingsModel(
     val canRetry: Boolean = false,
     val recording: Boolean = false,
     val canSaveScene: Boolean = false,
+    /** The row that opens the card of what is on ("About this title", "About this channel"); null hides it (nothing is loaded). */
+    val aboutLabel: String? = null,
 )
 
 internal class SettingsActions(
@@ -93,11 +98,13 @@ internal class SettingsActions(
     val onAudio: (TrackOption, FocusRequester) -> Unit = { _, _ -> },
     val onSubtitlesOff: () -> Unit = {},
     val onSubtitle: (TrackOption) -> Unit = {},
+    val onQuality: (QualityRow) -> Unit = {},
     val onToggleAutoplay: () -> Unit = {},
     val onToggleBackMinimises: () -> Unit = {},
     val onAspect: () -> Unit = {},
     val onSleep: (Int?) -> Unit = {},
     val onWatchTogether: () -> Unit = {},
+    val onAbout: () -> Unit = {},
     val onStreamInfo: () -> Unit = {},
     val onReport: () -> Unit = {},
     val onSaveScene: () -> Unit = {},
@@ -110,7 +117,8 @@ internal class SettingsActions(
  * mockup's menu rows (icon, label, value; the accent ring on focus; a tick on the choice in force)
  * under small section captions. [first] takes the drawer's first focus: the room's first action in a
  * room, the archive on a channel, else the first audio track this TV can play (else Subtitles off).
- * [streamInfoOpener] and [inviteOpener] are where focus returns when their dialogs close.
+ * [streamInfoOpener] and [inviteOpener] are where focus returns when their dialogs close;
+ * [aboutOpener] is the "About this title" row, which takes focus when the drawer comes back after its card.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -121,6 +129,7 @@ internal fun SettingsDrawer(
     streamInfoOpener: FocusRequester,
     inviteOpener: FocusRequester,
     modifier: Modifier = Modifier,
+    aboutOpener: FocusRequester = remember { FocusRequester() },
 ) {
     var shortcutsOpen by remember { mutableStateOf(false) }
     val shortcutsOpener = remember { FocusRequester() }
@@ -197,6 +206,12 @@ internal fun SettingsDrawer(
             m.textTracks.forEach { tr ->
                 GlassRow(tr.label + if (tr.supported) "" else UNSUPPORTED_TRACK, { a.onSubtitle(tr) }, row, checkable = true, checked = !m.subtitlesOff && tr.selected, enabled = tr.supported)
             }
+            // Films and episodes only: Auto, the uncapped stream, then the sizes and rates below the file's, a tick on the one in force.
+            if (m.quality.isNotEmpty()) {
+                Section("Quality")
+                m.quality.forEach { q -> GlassRow(q.label, { a.onQuality(q) }, row, detail = q.detail, checkable = true, checked = q.checked) }
+                m.qualityNote?.let { Note(it) }
+            }
             // The profile's "Autoplay next episode" and "Back shrinks to mini player" (the web settings have the same switches).
             if (m.autoplay != null || m.backMinimises != null) Section("Playback")
             m.autoplay?.let { on ->
@@ -221,6 +236,8 @@ internal fun SettingsDrawer(
             // What is playing and how it gets here: the server's facts and the player's own numbers.
             if (m.canSaveScene) GlassRow("Save a scene", a.onSaveScene, row, icon = GlassIcons.Info)
             if (m.recording) GlassRow("Report a recording issue", a.onReport, row, icon = GlassIcons.Info)
+            // What is on, as a small card over the picture: box art, year, cast, a few lines of the story.
+            m.aboutLabel?.let { GlassRow(it, a.onAbout, row.focusRequester(aboutOpener), icon = GlassIcons.Info) }
             GlassRow("Stream info", a.onStreamInfo, row.focusRequester(streamInfoOpener), icon = GlassIcons.Info)
             GlassRow("Controls and shortcuts", { shortcutsOpen = true }, row.focusRequester(shortcutsOpener), icon = GlassIcons.Info)
             if (m.canRetry) GlassRow("Retry stream", a.onRetry, row, icon = GlassIcons.Retry)

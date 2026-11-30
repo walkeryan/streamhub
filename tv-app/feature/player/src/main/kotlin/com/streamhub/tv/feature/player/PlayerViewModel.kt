@@ -3,6 +3,10 @@ package com.streamhub.tv.feature.player
 import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.MediaItem
+import com.streamhub.tv.core.data.model.TitleDetail
+import com.streamhub.tv.core.data.repo.LocalPrefs
 import com.streamhub.tv.core.data.repo.MeRepository
 import com.streamhub.tv.core.data.repo.ProfileFilterStore
 import com.streamhub.tv.core.data.repo.RoomRepository
@@ -56,6 +60,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
 import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.repo.AudioPlaybackAttempt
@@ -92,8 +98,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** [Controls] is the focusable film control row; [Osd] is the passive live banner. */
-enum class Overlay { None, Osd, Controls, MiniList, Menu, Rewind, Buffer }
+/**
+ * [Controls] is the focusable film control row; [Osd] is the passive live banner; [About] is the
+ * "About this title" card, which holds no focus and gives way to whatever opens next.
+ */
+enum class Overlay { None, Osd, Controls, MiniList, Menu, Rewind, Buffer, About }
 
 /** The audio or subtitle list opened from the control row. */
 enum class TrackPicker { Audio, Subtitles }
@@ -165,7 +174,30 @@ data class PlayerScreenState(
     val advancing: Boolean = false,
     /** Where focus lands when the control row comes up. */
     val controlsFocus: ControlsFocus = ControlsFocus.PlayPause,
+    /** Counts the times the control row came up, so focus is placed again each time. */
+    val controlsShown: Int = 0,
     val picker: TrackPicker? = null,
+    // ---- Quality (QualityPolicy): films and episodes outside a room ----
+    /** This TV's remembered Quality choice; Auto until one is made. */
+    val quality: QualityChoice = QualityChoice.Auto,
+    /** The rows this title offers, best first; empty hides the Quality section. */
+    val qualityCaps: List<QualityChoice.Cap> = emptyList(),
+    /** The file being played (its size, rate and range), as far as the server or the decoder has said. */
+    val qualitySource: QualitySource = QualitySource(),
+    /** The row the stream on screen is held to; null for the uncapped one. */
+    val qualityCap: QualityChoice.Cap? = null,
+    /** This TV cannot decode the file: its uncapped stream is the server's converted one. */
+    val qualityConvertedOnly: Boolean = false,
+    /** [retrying] because another quality is being fetched. */
+    val qualitySwitching: Boolean = false,
+    /** [retrying] because a seek restarts a converted stream at the new position: nothing went wrong. */
+    val seekRestart: Boolean = false,
+    // ---- About this title (AboutCard) ----
+    /** The details fetched for the card, kept while their title plays. */
+    val about: AboutDetails? = null,
+    val aboutFrom: AboutOpener = AboutOpener.Menu,
+    /** The row that takes focus when the settings drawer comes up. */
+    val menuFocus: MenuFocus = MenuFocus.First,
 ) {
     /** Position in the title for a position of the player. */
     fun titlePositionMs(playerPositionMs: Long): Long = playerPositionMs + streamStartMs
@@ -185,6 +217,15 @@ data class PlayerScreenState(
  *  - Sleep timer → pause and exit.
  *  - Films and buffered history get a focusable control row (scrubber + buttons) instead of the live banner.
  *  - "Try again" resolves the accepted request again; it never replays the descriptor on screen.
+ *  - Quality (QualityPolicy): a film or an episode outside a room can be held to a size and a bit
+ *    rate, from 4K down to 480p. A row is the server's converted form of the selected file
+ *    (`prefer_hls` + `variant_id` + `max_height` + `max_bitrate_kbps`), resolved again from where
+ *    the viewer is; Original goes back to the file itself. The 4K rows are HEVC, offered when the
+ *    server encodes it and this TV decodes it at that size (HevcDecode).
+ *    Auto, the default, plays the original and lowers it when the picture keeps stalling.
+ *    The choice is this TV's (LocalPrefs) and is applied to every later title that offers it.
+ *  - "About this title" is a passive card (Overlay.About): the title's details are fetched once per
+ *    title when it is first opened; a failed fetch leaves what the descriptor already says.
  *  - A stream that answers 403 `playback_paused` is resolved again once with a fresh generation before
  *    anything is said: after a server restart that is all it takes. Only a second such answer, or a
  *    server that refuses the fresh resolve, shows "Playback is stopped".
@@ -214,6 +255,7 @@ class PlayerViewModel @Inject constructor(
     private val rooms: RoomRepository,
     private val me: MeRepository,
     private val prefs: ProfileFilterStore,
+    private val local: LocalPrefs,
     playerFactory: PlayerFactory,
 ) : ViewModel() {
     private val key: String = checkNotNull(savedState["key"])
@@ -279,6 +321,46 @@ class PlayerViewModel @Inject constructor(
     /** Episodes started by autoplay since the last key press (or mini-player command): Still watching? at three. */
     private var unattendedAutoplays = 0
 
+    // ---- Quality ----
+    /** The title the fields below are about (its variant, else its id): another title starts them afresh. */
+    private var qualityTitle: String? = null
+    /** Auto's count of stalls and its last step for [qualityTitle]. */
+    private var autoQuality = AutoQuality()
+    /** The file's size once learned; kept, because a converted stream's own size is the row's. */
+    private var knownSource: QualitySource? = null
+    /** The server said it encodes HEVC for this title: kept, because it says so of the file, not of its converted form. */
+    private var hevcOffered = false
+    /** The request for the file itself, kept while its converted form plays: Original goes back to it. */
+    private var fileRequest: PlaybackRequest? = null
+    /** The title this TV's decoder refused: it only plays converted, so "Original" is not on offer for it. */
+    private var convertedOnly: String? = null
+    /** The title whose remembered cap was asked for: once per title, so a cap the server cannot give is not asked for again and again. */
+    private var capAppliedFor: String? = null
+    /** The picture has played since the last seek, start or track change: only then is a wait for data a stall. */
+    private var playedSinceSeek = false
+    private var aboutJob: Job? = null
+    private var aboutLoad: Job? = null
+
+    /**
+     * What Quality needs from the player itself. A stall is the picture stopping for data while it
+     * was playing: the wait that follows a seek, a new stream or a track change is that action's own,
+     * so each of them clears [playedSinceSeek] (Media3 reports them before the state change they cause).
+     * The first frame is when the decoder knows the picture's size. Both are acted on in a later turn
+     * of the main loop, once every listener has seen the event.
+     */
+    private val qualityListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) playedSinceSeek = true }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) { playedSinceSeek = false }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { playedSinceSeek = false }
+        override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) { playedSinceSeek = false }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_BUFFERING || !playedSinceSeek) return
+            playedSinceSeek = false
+            viewModelScope.launch(Dispatchers.Main) { pictureStalled() }
+        }
+        override fun onRenderedFirstFrame() { viewModelScope.launch(Dispatchers.Main) { pictureShown() } }
+    }
+
     init {
         coordinator.registerActivePlayer(key) { stopCurrentPlayback() }
         val d = coordinator.take(key)
@@ -290,8 +372,16 @@ class PlayerViewModel @Inject constructor(
             // Known before the first frame so the right overlay (live banner or film controls) is chosen.
             _state.update { it.copy(live = d.live) }
             seat?.let(::startRoom)
-            attachJob = viewModelScope.launch { start(d); if(d.live) loadChannelList(d) }
+            attachJob = viewModelScope.launch {
+                // Read before the first start, so a remembered cap is asked for instead of opening the file first.
+                // A slow read never holds playback up: the choice is then applied when it arrives.
+                withTimeoutOrNull(QUALITY_READ_WAIT_MS) { loadQualityChoice() }
+                start(rememberedForm(d)); if(d.live) loadChannelList(d)
+            }
         }
+        player.exoPlayer.addListener(qualityListener)
+        // The same read without the wait: a choice that arrives after the first start is applied then.
+        viewModelScope.launch { loadQualityChoice(); applyRememberedCap() }
         showOsd()
         viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null) streamRefused(refusal) } }
         if (seat == null) viewModelScope.launch {
@@ -300,9 +390,13 @@ class PlayerViewModel @Inject constructor(
                 val request = currentRequest
                 if (variant != null && descriptor?.variantId == variant && descriptor.tvCompatibleAvailable &&
                     request != null && !request.preferHls && !currentStopped && seat == null) {
-                    // Retry the file the server actually selected (including the exact episode).
-                    currentRequest = request.copy(id = descriptor.id, variantId = variant, preferHls = true,
-                        audioTrack = request.audioTrack ?: descriptor.audioTrack, replaces = descriptor.id)
+                    // Retry the file the server actually selected (including the exact episode), at the
+                    // remembered cap when it offers that one. From here on its uncapped stream is the converted one.
+                    convertedOnly = titleKey(descriptor)
+                    capAppliedFor = convertedOnly
+                    val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(sourceOf(descriptor), convertedOnly = true))
+                    // No HEVC is named: what this TV's decoder refused may well have been HEVC.
+                    currentRequest = QualityRequests.converted(request, descriptor, cap)
                     retry()
                 }
             }
@@ -452,6 +546,11 @@ class PlayerViewModel @Inject constructor(
         flow = UpNextFlow.State()
         val plan = UpNextFlow.plan(d, currentRequest, inRoom)
         _state.update { it.copy(descriptor=d, live=d.live, message=null, bufferError=null, bufferBusy=d.bufferAvailable, upNext=plan, skipIntroTo=null, skipCredits=false, upNextCard=null, stillWatching=false) }
+        // A new stream's first wait for data is its start, not a stall.
+        playedSinceSeek = false
+        noteQuality(d)
+        // The card is up and the title under it changed (the next episode): its details follow.
+        if (_state.value.overlay == Overlay.About) loadAbout(d)
         var acquiredLeaseId: String? = null
         try {
             val lease = if (d.bufferAvailable) try {
@@ -630,7 +729,7 @@ class PlayerViewModel @Inject constructor(
     fun showControls(focus: ControlsFocus = ControlsFocus.PlayPause) {
         if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind, Overlay.Buffer)) return
         // Focus is placed when the row appears; a row already up keeps where the viewer is.
-        _state.update { if (it.overlay == Overlay.Controls) it else it.copy(overlay = Overlay.Controls, controlsFocus = focus) }
+        _state.update { if (it.overlay == Overlay.Controls) it else it.copy(overlay = Overlay.Controls, controlsFocus = focus, controlsShown = it.controlsShown + 1) }
         armControlsHide()
     }
 
@@ -874,8 +973,10 @@ class PlayerViewModel @Inject constructor(
                 currentRequest = ready.request; failedRequest = null
                 pausedRetry.reset()
                 unattendedAutoplays = if (auto) unattendedAutoplays + 1 else 0
+                // Asked for while the episode before is still on screen, so the next one opens at the remembered quality.
+                val form = rememberedForm(d)
                 _state.update { it.copy(advancing = false, message = null) }
-                start(d)
+                start(form)
             } catch (e: CancellationException) {
                 _state.update { it.copy(advancing = false, message = null) }
                 throw e
@@ -1250,12 +1351,12 @@ class PlayerViewModel @Inject constructor(
     /** A short message over the picture, for the screen's own lists. */
     fun flashMessage(text: String) = flash(text)
 
-    /** A short message over the picture. */
-    private fun flash(text: String) {
+    /** A short message over the picture; [forMs] gives a longer sentence the time it takes to read. */
+    private fun flash(text: String, forMs: Long = FLASH_MS) {
         if (text.isBlank()) return
         messageJob?.cancel()
         _state.update { it.copy(message = text) }
-        messageJob = viewModelScope.launch { delay(FLASH_MS); _state.update { if (it.message == text) it.copy(message = null) else it } }
+        messageJob = viewModelScope.launch { delay(forMs); _state.update { if (it.message == text) it.copy(message = null) else it } }
     }
 
     fun hideOverlay() { rewindJob?.cancel(); bufferSeekJob?.cancel(); _state.update { it.copy(overlay = Overlay.None, rewindLoading = false, bufferBusy=false, audioChoice=null) } }
@@ -1263,7 +1364,7 @@ class PlayerViewModel @Inject constructor(
     suspend fun saveScene(token: String, name: String, position: Long) = api.saveScene(token, name, position)
 
     suspend fun reportRecordingIssue(id: String, category: String, position: Long) = api.reportRecordingIssue(id, category, position)
-    fun openMenu() { _state.update { it.copy(overlay = Overlay.Menu) } }
+    fun openMenu() { _state.update { it.copy(overlay = Overlay.Menu, menuFocus = MenuFocus.First) } }
 
     fun openRewind() {
         if(seat != null) return
@@ -1493,6 +1594,277 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    // ---- Quality (QualityPolicy) ---------------------------------------------------------------
+
+    private fun titleKey(d: PlaybackDescriptor): String = d.variantId ?: d.id
+
+    /** [d]'s key; what Quality remembers per title (Auto's stalls, the file's height, the file's request) starts afresh when it is another title. */
+    private fun qualityTitleOf(d: PlaybackDescriptor): String {
+        val key = titleKey(d)
+        if (qualityTitle != key) { qualityTitle = key; autoQuality = AutoQuality(); knownSource = null; hevcOffered = false; fileRequest = null }
+        return key
+    }
+
+    /**
+     * The file [d] is: the server's probe, else what was learned of this title before, else the
+     * height this TV's decoder showed while the file itself played ([decodedHeight]).
+     */
+    private fun sourceOf(d: PlaybackDescriptor, decodedHeight: Int? = null): QualitySource {
+        val info = d.mediaInfo
+        val probed = info?.video?.height?.takeIf { it > 0 }?.let { QualitySource(info.video?.width, it, info.bitrateKbps, info.video?.dynamicRange) }
+        return probed ?: knownSource ?: QualitySource(height = decodedHeight?.takeIf { it > 0 })
+    }
+
+    /** Whether [d]'s title can be had in 4K: the server encodes HEVC and this TV decodes it at that size ([QualityPolicy.fourK]). */
+    private fun fourK(d: PlaybackDescriptor, source: QualitySource): Boolean {
+        if (d.tvHevcAvailable) hevcOffered = true
+        return QualityPolicy.fourK(hevcOffered, HevcDecode.device, source.dynamicRange)
+    }
+
+    /** This TV's stored Quality choice; a read that fails leaves the default, Auto. */
+    private suspend fun loadQualityChoice() {
+        val stored = try { local.playerQuality.first() } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        _state.update { it.copy(quality = QualityPolicy.parse(stored)) }
+    }
+
+    /**
+     * What the Quality section says for [d], worked out again with every start and when the decoder
+     * shows its first frame ([decodedHeight]). Quality is offered as the web player offers it, for a
+     * film or an episode outside a room, and only where the server has the converted form of the
+     * file to give: it said so for the file itself (`tv_compatible_available`), or that form is playing.
+     */
+    private fun noteQuality(d: PlaybackDescriptor, decodedHeight: Int? = null) {
+        val key = qualityTitleOf(d)
+        val request = currentRequest
+        val converted = d.mode == PlaybackMode.HLS && !d.live && request?.preferHls == true
+        val source = sourceOf(d, decodedHeight.takeIf { !converted })
+        if (source.height != null) knownSource = source
+        val offered = seat == null && !d.live && d.mode != PlaybackMode.HANDOFF && (d.tvCompatibleAvailable || converted)
+        val onlyConverted = convertedOnly == key
+        // In force only when the server says so: a file whose height it could not learn is converted uncapped.
+        val asked = request?.takeIf { converted }?.let { r -> r.maxHeight?.let { h -> r.maxBitrateKbps?.let { QualityChoice.Cap(h, it) } } }
+        val cap = if (converted) QualityPolicy.inForce(d.mediaInfo?.maxHeight, d.mediaInfo?.maxBitrateKbps, asked) else null
+        val caps = if (offered) QualityPolicy.caps(source, onlyConverted, fourK(d, source)) else emptyList()
+        _state.update { it.copy(qualityCaps = caps, qualitySource = source, qualityCap = cap, qualityConvertedOnly = onlyConverted) }
+    }
+
+    /**
+     * Which of the file's audio tracks is playing, counted as the server counts them (the file's
+     * audio streams in order, the ones this TV cannot decode included); null when the file has one
+     * track or none is selected. Carried into the converted form so a change of quality does not
+     * change the language the viewer chose.
+     */
+    private fun heardAudioTrack(): Int? {
+        val tracks = player.state.value.audioTracks
+        return tracks.indexOfFirst { it.selected }.takeIf { it >= 0 && tracks.size > 1 }
+    }
+
+    /**
+     * Resolves [target] at [positionMs]. A counted audio track ([counted]) the server does not have
+     * means the two counts differ for this file: asked once more with the server's own choice of
+     * track, which is better than no change of quality at all.
+     */
+    private suspend fun resolveForm(target: PlaybackRequest, positionMs: Long?, counted: Boolean): Pair<PlaybackRequest, PlaybackDescriptor> =
+        try { target to coordinator.resolveAgain(positioned(target, positionMs)) }
+        catch (e: ApiException) {
+            if (!counted || e.error?.code != "audio_track_invalid") throw e
+            val plain = target.copy(audioTrack = null)
+            plain to coordinator.resolveAgain(positioned(plain, positionMs))
+        }
+
+    /**
+     * [d] as the remembered Quality wants it, before it is started: its capped form when the choice
+     * is a row (this title's nearest to it) and the server already knows the file's height; else [d] itself
+     * (a height nobody knows yet is learned from the first frame, see [pictureShown]). A capped
+     * form that cannot be had plays the original.
+     */
+    private suspend fun rememberedForm(d: PlaybackDescriptor): PlaybackDescriptor {
+        if (seat != null || d.live || !d.tvCompatibleAvailable) return d
+        qualityTitleOf(d)
+        val source = sourceOf(d)
+        val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(source, fourK = fourK(d, source))) ?: return d
+        val request = currentRequest ?: PlaybackRequest(d.id)
+        val capped = QualityRequests.converted(request, d, cap, hevc = HevcDecode.device)
+        capAppliedFor = qualityTitleOf(d)
+        val fresh = try { coordinator.resolveAgain(capped.copy(startPositionMs = d.resumePositionMs)) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return d }
+        currentCoroutineContext().ensureActive()
+        fileRequest = request
+        currentRequest = capped
+        return fresh
+    }
+
+    /** The first frame of a stream is on screen: the decoder knows the picture's height, which decides the caps on offer. */
+    private fun pictureShown() {
+        val d = _state.value.descriptor ?: return
+        if (seat != null || d.live || currentStopped) return
+        noteQuality(d, player.stats().height)
+        applyRememberedCap()
+    }
+
+    /** The remembered cap, for a title that started as the file itself because its height was not known yet. */
+    private fun applyRememberedCap() {
+        val s = _state.value
+        val d = s.descriptor ?: return
+        val key = titleKey(d)
+        if (capAppliedFor == key || s.retrying || s.advancing || s.failure != null || currentStopped) return
+        val cap = QualityPolicy.wanted(s.quality, s.qualityCaps) ?: return
+        capAppliedFor = key
+        if (s.qualityCap != cap) switchQuality(cap, notice = null)
+    }
+
+    /**
+     * A row of the Quality section ([label] is its wording). The choice is remembered for later
+     * titles and applied to this one from where it is. Auto chosen again keeps a step it took itself.
+     */
+    fun chooseQuality(choice: QualityChoice, label: String) {
+        val s = _state.value
+        val d = s.descriptor ?: return
+        if (s.qualitySwitching || s.qualityCaps.isEmpty()) return
+        val again = choice == s.quality
+        if (!again) {
+            _state.update { it.copy(quality = choice) }
+            viewModelScope.launch {
+                try { local.setPlayerQuality(QualityPolicy.stored(choice)) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { flash("Couldn't save that setting. Try again.") }
+            }
+        }
+        if (again && choice == QualityChoice.Auto) return
+        val wanted = QualityPolicy.wanted(choice, s.qualityCaps)
+        capAppliedFor = titleKey(d)
+        if (wanted != s.qualityCap) switchQuality(wanted, notice = "Quality: $label")
+    }
+
+    /**
+     * Plays this title at [cap] (null: uncapped) from where it is, as the web player's `setMaxHeight`
+     * does: the stream on screen is given back, the other form is resolved at the current position
+     * and started there. A cap is the converted form of the file; uncapped is the file itself again,
+     * unless this TV cannot decode it. When the other form cannot be had, what was playing is
+     * resolved again and the viewer is told; only if that fails too is it a failure to answer.
+     */
+    private fun switchQuality(cap: QualityChoice.Cap?, notice: String?) {
+        if (seat != null) return
+        val stale = _state.value.descriptor ?: return
+        if (stale.live) return
+        val request = currentRequest ?: PlaybackRequest(stale.id)
+        // Only the file itself has tracks to count: a converted stream already carries the one that was chosen.
+        val heard = heardAudioTrack().takeIf { !request.preferHls }
+        // HEVC is named only while this TV can decode the file itself: what its decoder refused comes as H.264.
+        val hevc = HevcDecode.device.takeIf { convertedOnly != titleKey(stale) }
+        val target = if (cap != null || convertedOnly == titleKey(stale)) QualityRequests.converted(request, stale, cap, heard, hevc)
+            else QualityRequests.file(request, fileRequest, stale)
+        val resumeAt = playbackPosition(stale)
+        attachJob?.cancel(); rewindJob?.cancel(); scrubJob?.cancel()
+        _state.update { it.copy(failure = null, retrying = true, qualitySwitching = true, message = null, scrubTargetMs = null) }
+        attachJob = viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            try {
+                // Give back this player's own connection first, as Try again does.
+                releaseCurrentBuffer()
+                var refused: Exception? = null
+                val (accepted, fresh) = try { resolveForm(target, resumeAt, counted = heard != null && request.audioTrack == null) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        refused = e
+                        request to coordinator.resolveAgain(positioned(request, resumeAt))
+                    }
+                currentCoroutineContext().ensureActive()
+                if (sessions.current().catalogScope() != owner) return@launch
+                if (refused == null && target.preferHls && !request.preferHls) fileRequest = request
+                // The file itself is seeked by the player and resolved again only by Try again: nothing to replace then.
+                currentRequest = if (accepted.preferHls) accepted else accepted.copy(replaces = null)
+                start(fresh, resumeAt)
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                val failed = refused
+                when {
+                    failed != null -> flash("Couldn't change the quality. ${ApiErrors.describe(failed).title}.", QUALITY_NOTICE_MS)
+                    cap != null && _state.value.qualityCap != cap -> flash("This title can't be played at ${QualityPolicy.label(cap)}.", QUALITY_NOTICE_MS)
+                    notice != null -> flash(notice, QUALITY_NOTICE_MS)
+                }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
+            }
+        }
+    }
+
+    /** The picture stopped for data while it was playing. With Auto, enough of these lower the quality a step ([QualityPolicy.stepDown]). */
+    private fun pictureStalled() {
+        val s = _state.value
+        val d = s.descriptor ?: return
+        if (s.quality != QualityChoice.Auto || seat != null || d.live || s.qualityCaps.isEmpty()) return
+        // Paused by the viewer, stopped, or already being replaced: not the connection's doing.
+        if (!player.wantsToPlay || currentStopped || s.retrying || s.advancing || s.failure != null || player.state.value.error != null) return
+        val now = SystemClock.elapsedRealtime()
+        autoQuality = QualityPolicy.stalled(autoQuality, now)
+        val cap = QualityPolicy.stepDown(autoQuality, now, s.qualityCaps, s.qualityCap, s.qualitySource, subtitlesOn = !player.state.value.subtitlesOff, convertedOnly = s.qualityConvertedOnly) ?: return
+        autoQuality = QualityPolicy.stepped(now)
+        switchQuality(cap, QualityPolicy.loweredNotice(cap))
+    }
+
+    // ---- About this title (AboutCard) -----------------------------------------------------------
+
+    /**
+     * Opens the card over the picture from the settings drawer or the control row, which closes for
+     * it. Playback is not touched. The card goes by itself after [ABOUT_HIDE_MS]; any other overlay
+     * that comes up (a seek's controls, a zap's banner, the menu) simply takes its place.
+     */
+    fun openAbout(from: AboutOpener) {
+        val d = _state.value.descriptor ?: return
+        _state.update { it.copy(overlay = Overlay.About, aboutFrom = from, picker = null) }
+        aboutJob?.cancel()
+        aboutJob = viewModelScope.launch {
+            delay(ABOUT_HIDE_MS)
+            _state.update { if (it.overlay == Overlay.About) it.copy(overlay = Overlay.None) else it }
+        }
+        loadAbout(d)
+    }
+
+    /** Back or OK on the card: it closes, and what it was opened from comes back with focus on the row or button that opened it. */
+    fun closeAbout() {
+        val s = _state.value
+        if (s.overlay != Overlay.About) return
+        aboutJob?.cancel()
+        when (s.aboutFrom) {
+            AboutOpener.Menu -> _state.update { it.copy(overlay = Overlay.Menu, menuFocus = MenuFocus.About) }
+            AboutOpener.Controls -> { _state.update { it.copy(overlay = Overlay.None) }; showControls(ControlsFocus.About) }
+        }
+    }
+
+    /**
+     * The title's details for the card, from the endpoint the web title page reads: fetched the first
+     * time the card is opened for a title and kept while that title plays. An episode also reads its
+     * show, whose cast, genres and box art they are. A failed fetch leaves the card with what the
+     * descriptor says, and is tried again the next time the card is opened. Channels and recordings
+     * have no title page: nothing is fetched for them.
+     */
+    private fun loadAbout(d: PlaybackDescriptor) {
+        if (!(d.id.startsWith("lib:") || d.id.startsWith("tmdb:"))) return
+        val key = titleKey(d)
+        val held = _state.value.about?.takeIf { it.key == key }
+        if (held != null && (held.loading || held.title != null || held.show != null)) return
+        _state.update { it.copy(about = AboutDetails(key, loading = true)) }
+        aboutLoad?.cancel()
+        aboutLoad = viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            val showId = d.show?.id?.takeIf { it.isNotBlank() }
+            val (title, show) = coroutineScope {
+                val title = async { titleDetail(d.id) }
+                val show = async { showId?.let { titleDetail(it) } }
+                title.await() to show.await()
+            }
+            if (sessions.current().catalogScope() != owner) return@launch
+            _state.update { if (it.about?.key == key) it.copy(about = AboutDetails(key, title, show)) else it }
+        }
+    }
+
+    private suspend fun titleDetail(id: String): TitleDetail? =
+        try { api.title(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
     /**
      * "Try again". The descriptor on screen is never replayed: its stream URL carries a token that
      * has usually expired by the time playback fails, so the accepted request is resolved again
@@ -1519,27 +1891,30 @@ class PlayerViewModel @Inject constructor(
             positionMs ?: playbackPosition(stale)
         } else null
         attachJob?.cancel(); rewindJob?.cancel()
-        _state.update { it.copy(failure = null, retrying = true, message = null) }
+        // A seek in a converted stream is this same resolve at another position: said as loading, not as a retry.
+        _state.update { it.copy(failure = null, retrying = true, seekRestart = positionMs != null, message = null) }
         attachJob = viewModelScope.launch {
             val owner = sessions.current().catalogScope()
             try {
                 // Give back this player's own connection first: a one-stream source would answer source_busy.
                 releaseCurrentBuffer()
-                val fresh = coordinator.resolveAgain(if (request.preferHls) request.copy(startPositionMs = resumeAt) else request)
+                val fresh = coordinator.resolveAgain(positioned(request, resumeAt))
                 currentCoroutineContext().ensureActive()
                 if (sessions.current().catalogScope() != owner) return@launch
                 start(fresh, resumeAt)
                 if (fresh.live) loadChannelList(fresh)
-                _state.update { it.copy(retrying = false) }
+                _state.update { it.copy(retrying = false, seekRestart = false) }
                 showOsd()
             } catch (e: CancellationException) {
-                _state.update { it.copy(retrying = false) }
+                _state.update { it.copy(retrying = false, seekRestart = false) }
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(retrying = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
+                _state.update { it.copy(retrying = false, seekRestart = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
             }
         }
     }
+
+    private fun positioned(request: PlaybackRequest, positionMs: Long?): PlaybackRequest = QualityRequests.positioned(request, positionMs)
 
     /**
      * Puts this member back in step with the room's stream.
@@ -1620,6 +1995,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         rewindJob?.cancel(); attachJob?.cancel(); bufferHeartbeat?.cancel(); bufferSeekJob?.cancel()
+        player.exoPlayer.removeListener(qualityListener)
         cleanupScope.launch { buffer.close() }
         // A room made from the menu that nobody was let into is closed rather than left to expire.
         (together.state.value?.phase as? WatchTogether.Phase.Ready)?.room?.code?.let { code ->
@@ -1660,6 +2036,12 @@ class PlayerViewModel @Inject constructor(
         /** The live reconnect attempt at which a room member's stream address is fetched again. */
         const val LIVE_ROOM_REFETCH_ATTEMPT = 3
         const val FLASH_MS = 2_500L
+        /** How long a change of quality stays said: a whole sentence, read from the sofa. */
+        const val QUALITY_NOTICE_MS = 5_000L
+        /** The longest the first start waits for the stored Quality choice. */
+        const val QUALITY_READ_WAIT_MS = 500L
+        /** The "About this title" card goes by itself after this long without Back or OK. */
+        const val ABOUT_HIDE_MS = 12_000L
         /** The longest a room this TV started waits for the server to confirm where it was put. */
         const val CARRY_SETTLE_MS = 3_000L
         /** How often the skip / Up next state is looked at. */

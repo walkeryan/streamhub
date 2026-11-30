@@ -48,7 +48,7 @@ import secrets
 import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -60,7 +60,7 @@ from app.infra.http import pin_upstream_session
 from app.infra.logging import redact_url
 from app.proxy.dvr import MAX_SEGMENTS, WATCHED_SEGMENTS, DvrManager
 from app.services.errors import Conflict, Forbidden, ServiceError
-from app.services.media_info import QUALITY_KBPS, output_size
+from app.services.media_info import QUALITY_KBPS, UNCAPPED_KBPS, output_size
 
 log = logging.getLogger(__name__)
 
@@ -373,6 +373,10 @@ class VodPlan:
     # The viewer's quality cap (480, 720 or 1080), set only when the source is taller: the picture is
     # scaled down to it and the bit rate held to ``QUALITY_KBPS``.
     max_height: int | None = None
+    # A TV's converted form (``tv_quality``): the video rate the viewer chose, and the HEVC profile
+    # ("main" or "main10") when the stream is HEVC with the source's own colours, not H.264.
+    max_kbps: int | None = None
+    hevc: str | None = None
     audio_track: int | None = None
     start_s: int = 0
     color_convert: bool = False
@@ -623,18 +627,45 @@ def vod_ffmpeg_attempts(
 
     if plan.video == "copy":
         return [("copy", command([], ["-c:v", "copy"]))]
+    if plan.hevc and plan.hw == "nvenc":
+        # A TV's 4K or HDR quality: HEVC on the GPU with the source's own bit depth and colours, so
+        # nothing is tone-mapped. Decoded on the GPU too when it can be; the frames then never leave it.
+        kbps = plan.max_kbps or QUALITY_KBPS.get(plan.max_height or 0) or UNCAPPED_KBPS
+        encode = ["-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "24", "-b:v", "0"]
+        encode += ["-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"]
+        encode += ["-force_key_frames", f"expr:gte(t,n_forced*{VOD_SEGMENT_S})", "-forced-idr", "1"]
+        fits = output_size(plan.width, plan.height, plan.max_height)
+        to = fits if fits and fits != (plan.width, plan.height) else None
+        pixels = "p010le" if plan.hevc == "main10" else "yuv420p"
+        chain: list[tuple[str, list[str]]] = []
+        if plan.codec in CUDA_DECODE:
+            gpu = ["-vf", f"scale_cuda={to[0]}:{to[1]}"] if to else []
+            chain.append(
+                ("hevc+cuda", command(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], [*gpu, *encode]))
+            )
+        resize = f"scale={to[0]}:{to[1]}," if to else ""
+        chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
+        # Should the GPU refuse HEVC, the film still plays: H.264 as any other TV gets it, 1080p at most.
+        h264 = replace(plan, hevc=None, max_height=min(plan.max_height or 1080, 1080))
+        return [*chain, *vod_ffmpeg_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]
     # H.264 for a browser: 8-bit 4:2:0, at most 1080p wide, a keyframe wherever a segment starts.
     # A quality cap scales to the exact size (the shape kept, never up) and lowers the rate ceiling.
     capped = output_size(plan.width, plan.height, plan.max_height) if plan.max_height else None
-    if capped:
-        size: tuple[str, str] | None = (str(capped[0]), str(capped[1]))
+    if capped and capped == (plan.width, plan.height):
+        size: tuple[str, str] | None = None  # a TV's ceiling on the rate alone: the picture keeps its size
+    elif capped:
+        size = (str(capped[0]), str(capped[1]))
     elif plan.max_height:
         size = ("-2", str(plan.max_height))  # a source whose width nobody knows
     else:
         size = ("1920", "-2") if (plan.width or 0) > 1920 else None
     scale = f"scale={size[0]}:{size[1]}," if size else ""
-    rate = QUALITY_KBPS.get(plan.max_height or 0)
-    ceiling = ["-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k"] if rate else ["-maxrate", "8M", "-bufsize", "16M"]
+    rate = plan.max_kbps or QUALITY_KBPS.get(plan.max_height or 0) or UNCAPPED_KBPS
+    ceiling = (
+        ["-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k"]
+        if rate != UNCAPPED_KBPS
+        else ["-maxrate", "8M", "-bufsize", "16M"]
+    )
     pace = [*ceiling, "-force_key_frames", f"expr:gte(t,n_forced*{VOD_SEGMENT_S})"]
     software = ["-vf", f"{scale}format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", *pace]
     attempts: list[tuple[str, list[str]]] = []

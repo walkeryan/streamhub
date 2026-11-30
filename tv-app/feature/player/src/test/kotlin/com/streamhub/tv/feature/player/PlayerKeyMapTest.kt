@@ -45,6 +45,44 @@ class PlayerKeyMapTest {
         assertEquals("live without a last channel closes", BackAction.Exit, PlayerKeyMap.back(BackContext(canMinimise = true, backMinimises = true)))
     }
 
+    // ---- The "About this title" card ----
+
+    @Test fun backClosesTheAboutCardBeforeAnythingElse() {
+        for (pref in listOf(true, false)) {
+            val c = playingTitle.copy(backMinimises = pref, aboutCard = true)
+            assertEquals(BackAction.CloseAbout, PlayerKeyMap.back(c))
+            assertEquals(BackAction.CloseAbout, PlayerKeyMap.back(c.copy(upNextCard = true)))
+            assertEquals("in a room it closes the card, not the room", BackAction.CloseAbout, PlayerKeyMap.back(c.copy(inRoom = true)))
+            assertEquals(BackAction.CloseAbout, PlayerKeyMap.back(c.copy(liveWithLastChannel = true, titlePlaying = false)))
+        }
+    }
+
+    @Test fun selectClosesTheAboutCardAndHoldingItStillOpensTheMenu() {
+        for (isLive in listOf(true, false)) for (room in listOf(true, false)) {
+            for (key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                assertEquals(PlayerCommand.CloseAbout, PlayerKeyMap.resolve(key, isLive, menuOpen = false, controlsVisible = false, inRoom = room, aboutOpen = true))
+                assertEquals(PlayerCommand.OpenMenu, PlayerKeyMap.resolve(key, isLive, menuOpen = false, controlsVisible = false, longPress = true, inRoom = room, aboutOpen = true))
+            }
+        }
+    }
+
+    @Test fun theAboutCardTakesNoOtherKey() {
+        // Play, pause, seek, zap and the menu mean what they mean with nothing open: the card never stands in their way.
+        val keys = listOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_BACK,
+        )
+        for (isLive in listOf(true, false)) for (room in listOf(true, false)) for (key in keys) {
+            assertEquals(
+                "key $key live=$isLive room=$room",
+                PlayerKeyMap.resolve(key, isLive, menuOpen = false, controlsVisible = false, inRoom = room),
+                PlayerKeyMap.resolve(key, isLive, menuOpen = false, controlsVisible = false, inRoom = room, aboutOpen = true),
+            )
+        }
+    }
+
     @Test fun liveZapsWithDpadAndChannelKeys() {
         assertEquals(PlayerCommand.Zap(+1), live(KeyEvent.KEYCODE_DPAD_UP))
         assertEquals(PlayerCommand.Zap(-1), live(KeyEvent.KEYCODE_DPAD_DOWN))

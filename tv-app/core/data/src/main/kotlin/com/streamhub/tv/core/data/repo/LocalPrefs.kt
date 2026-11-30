@@ -78,7 +78,18 @@ class LocalPrefs @Inject constructor(@ApplicationContext private val context: Co
         context.localPrefs.edit { it[SHARED_DEVICE] = shared }
     }
 
+    /**
+     * The player's Quality choice as the player stores it ("auto", "original" or a size and rate); null
+     * before one was made. One choice for the TV, not per profile: it is about this TV's connection.
+     */
+    val playerQuality: Flow<String?> = context.localPrefs.data.map { it[PLAYER_QUALITY] }
+
+    suspend fun setPlayerQuality(value: String) {
+        context.localPrefs.edit { it[PLAYER_QUALITY] = value }
+    }
+
     private companion object {
+        val PLAYER_QUALITY = stringPreferencesKey("player_quality")
         val SHARED_DEVICE = booleanPreferencesKey("shared_device")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val DISCLAIMER = stringPreferencesKey("disclaimer_version")

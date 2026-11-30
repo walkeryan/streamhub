@@ -26,10 +26,14 @@ sealed interface PlayerCommand {
     /** Next / previous episode (media next / previous on a title; nothing when it has no neighbour). */
     data object NextItem : PlayerCommand
     data object PreviousItem : PlayerCommand
+    /** Select while the "About this title" card is up: it closes, and what it was opened from comes back. */
+    data object CloseAbout : PlayerCommand
 }
 
 /** What one press of Back does in the player, decided by [PlayerKeyMap.back]. */
 enum class BackAction {
+    /** The "About this title" card closes, back to the menu row or the button that opened it. */
+    CloseAbout,
     /** "Keep watching": the Up next card goes until the very end. */
     DismissUpNext,
     /** Close the open menu or the control row. */
@@ -52,6 +56,7 @@ enum class BackAction {
  * @param canMinimise the player can go into picture-in-picture (the device supports it)
  * @param titlePlaying a title (not live, not a room) is loaded and the viewer means it to play
  * @param backMinimises the profile's `back_minimises` preference ("Back shrinks to mini player")
+ * @param aboutCard the "About this title" card is up (it holds no focus; nothing else is open with it)
  */
 data class BackContext(
     val upNextCard: Boolean = false,
@@ -63,6 +68,7 @@ data class BackContext(
     val canMinimise: Boolean = false,
     val titlePlaying: Boolean = false,
     val backMinimises: Boolean = false,
+    val aboutCard: Boolean = false,
 )
 
 /**
@@ -79,6 +85,10 @@ data class BackContext(
  *
  * While a menu is open, or the control row has focus, D-pad and Select belong to the focused
  * control and come back as [PlayerCommand.None].
+ *
+ * The "About this title" card holds no focus and takes two keys only: Select and Back close it.
+ * Every other key means what it means with nothing open, so the card never stands between the
+ * remote and play, pause or seek.
  */
 object PlayerKeyMap {
     const val SEEK_STEP_MS = 10_000L
@@ -90,8 +100,9 @@ object PlayerKeyMap {
      * @param controlsVisible the film control row is up and holds focus
      * @param longPress Select has been held past the long-press timeout
      * @param inRoom playing as a member of a watch room
+     * @param aboutOpen the "About this title" card is up
      */
-    fun resolve(key: Int, isLive: Boolean, menuOpen: Boolean, controlsVisible: Boolean, longPress: Boolean = false, inRoom: Boolean = false, watchedBuffer: Boolean = false): PlayerCommand {
+    fun resolve(key: Int, isLive: Boolean, menuOpen: Boolean, controlsVisible: Boolean, longPress: Boolean = false, inRoom: Boolean = false, watchedBuffer: Boolean = false, aboutOpen: Boolean = false): PlayerCommand {
         if (key == KeyEvent.KEYCODE_BACK) return PlayerCommand.Back
         if (menuOpen) return PlayerCommand.None
         when (key) {
@@ -108,6 +119,7 @@ object PlayerKeyMap {
         }
         if (isSelect(key)) return when {
             longPress -> PlayerCommand.OpenMenu
+            aboutOpen -> PlayerCommand.CloseAbout
             controlsVisible -> PlayerCommand.None
             isLive -> if (inRoom) PlayerCommand.TogglePlayPause else PlayerCommand.OpenChannelList
             else -> PlayerCommand.ShowControls
@@ -131,12 +143,13 @@ object PlayerKeyMap {
     }
 
     /**
-     * Back, topmost first: the Up next card, an open menu or the control row, a room (asks first), a
-     * typed channel number, the last-channel window. Then the player closes, as it always did, unless
+     * Back, topmost first: the "About this title" card, the Up next card, an open menu or the
+     * control row, a room (asks first), a typed channel number, the last-channel window. Then the player closes, as it always did, unless
      * the profile turned on "Back shrinks to mini player" and a title is playing: then it minimises.
      * The minimise button minimises whatever this preference says.
      */
     fun back(c: BackContext): BackAction = when {
+        c.aboutCard -> BackAction.CloseAbout
         c.upNextCard -> BackAction.DismissUpNext
         c.menuOpen || c.controlsVisible -> BackAction.HideOverlay
         c.inRoom -> BackAction.AskLeaveRoom

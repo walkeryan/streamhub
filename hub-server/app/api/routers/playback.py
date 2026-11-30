@@ -48,10 +48,11 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
             )
     tv_compatible = body.client == "android_tv" and body.prefer_hls and bool(body.variant_id)
     if body.replaces == body.id and (
-        tv_compatible or (body.client == "web" and "prefer_canvas" in body.model_fields_set)
+        body.client == "android_tv" or (body.client == "web" and "prefer_canvas" in body.model_fields_set)
     ):
         # The same viewer is switching renderers. Release its old source connection before
-        # the new producer starts, including a VOD encode when returning to direct play.
+        # the new producer starts, including a VOD encode when returning to direct play (a TV
+        # going back from a converted or capped stream to the file itself names the title too).
         await c.proxy.release_replaced(p.profile_id, p.session_id, body.id, include_vod=True)
     elif (
         body.replaces
@@ -82,6 +83,8 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         start_position_ms=body.start_position_ms,
         max_height=body.max_height,
         preview_only=body.preview_only,
+        max_bitrate_kbps=body.max_bitrate_kbps,
+        video_hevc=body.video_hevc,
     )
     c.proxy.ensure_running(generation)
     result["buffer_available"] = False
@@ -570,13 +573,18 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
             height=g.vod_height,
             color_convert=g.color_convert,
             max_height=g.max_height,
+            max_kbps=g.max_kbps,
+            hevc=g.hevc,
             audio_track=g.audio_track,
             start_s=g.start_s,
             family=family,
         )
-        # The cap is part of the key: output encoded for one quality is never served as another.
-        variant = f"{plan.video}-sdr" if plan.color_convert else plan.video
-        key = f"{family}:vod:{variant}:{plan.hw}:{plan.audio_track}:{plan.start_s}:{plan.max_height or 0}"
+        # The quality is part of the key: output encoded for one is never served as another.
+        variant = (
+            f"{plan.video}-{plan.hevc}" if plan.hevc else f"{plan.video}-sdr" if plan.color_convert else plan.video
+        )
+        quality = f"{plan.max_height or 0}" + (f"@{plan.max_kbps}" if plan.max_kbps else "")
+        key = f"{family}:vod:{variant}:{plan.hw}:{plan.audio_track}:{plan.start_s}:{quality}"
         return key, "none", plan
     if g.canvas:
         return f"{g.source_id}:{g.url}:canvas:{g.max_height or 480}", "canvas", None
