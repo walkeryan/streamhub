@@ -80,6 +80,20 @@ test('keyboard sort picker opens on the choice in force and restores focus on Ba
   await expect(page.getByRole('button',{name:'Clear filters',exact:true})).toHaveCount(0)
 })
 
+test('the year list has no pages: a remote walking down it finds more rows already there',async({page})=>{
+  await setup(page)
+  await page.getByRole('button',{name:/^Year/}).click()
+  const dialog=page.getByRole('dialog',{name:'Year',exact:true})
+  const rows=dialog.getByRole('group',{name:'Year',exact:true}).getByRole('button')
+  await expect(rows).toHaveCount(40)
+  await expect(dialog.getByRole('button',{name:/Next page|Previous page/})).toHaveCount(0)
+  await expect(rows.first()).toHaveAttribute('data-focused','true')
+  for(let i=0;i<45;i++)await page.keyboard.press('ArrowDown')
+  // Forty-five steps down is past the first forty: the list grew before the walk reached its end.
+  expect(await rows.count()).toBeGreaterThan(40)
+  await expect(rows.nth(45)).toHaveAttribute('data-focused','true')
+})
+
 test('pages with nothing this profile may see are passed over without inventing totals',async({page})=>{
   await setup(page);await pickYear(page,'1999')
   await expect(page.getByText('Nothing to show yet',{exact:true})).toBeVisible()

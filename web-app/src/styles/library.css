@@ -72,8 +72,9 @@
 .lib-filter-group { display: flex; flex-direction: column; gap: var(--gap-sm); }
 .lib-filter-head { font-size: var(--fs-small); font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--t-text-muted); }
 .lib-filter-actions { padding-top: var(--gap-sm); }
-/* A picker's pages sit above its list, tight to it. */
-.pick-pager { padding-block: 0; }
+/* The mark that draws the next stretch of a picker's list. It sits a few rows above the list's end (moved,
+   not laid out there), so the rows are in place before a remote walking down reaches the last one. */
+.pick-more { position: relative; top: -14rem; height: 1px; margin-top: -1px; pointer-events: none; }
 
 /* The grid loads as it scrolls; beside it, a glass rail of jumps for the current sort (A-Z, years, …). */
 .browse-grid-wrap { display: flex; align-items: flex-start; gap: var(--gap-sm); }
