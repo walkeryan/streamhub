@@ -530,12 +530,17 @@ test('a live channel keeps its keys: Up and Down zap, digits are channel numbers
   await enter(page)
   await play(page, 'ch:s_xt:1001')
   const path = () => new URL(page.url()).pathname
-  const first = path()
+  const first = path(), firstName = (await page.getByTestId('player-title').textContent()) ?? ''
   await page.keyboard.press('ArrowUp')
   await expect.poll(path).not.toBe(first)
+  // Wait for the zapped channel, not the previous render's playing state: a key pressed while the next
+  // channel is still being tuned goes to the player being replaced, and what it showed goes with it.
+  await expect(page.getByTestId('player-title')).not.toHaveText(firstName)
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
   expect(await video(page, (v) => v.volume)).toBe(1)
-  await expect(page.getByTestId('scrub-track')).toHaveCount(0)
+  // A channel has no title timeline. The one track it has is its own: the rewind of what this player has watched.
+  await expect(page.getByTestId('local-buffer-controls').getByRole('slider', { name: 'Rewind watched channel' })).toHaveCount(1)
+  await expect(page.getByTestId('scrub-track')).toHaveCount(1)
   await page.keyboard.press('Shift+>')
   expect(await video(page, (v) => v.playbackRate)).toBe(1)
   await page.keyboard.press('m')

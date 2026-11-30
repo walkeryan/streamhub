@@ -129,15 +129,17 @@ function ProfilesTab() {
           <p className="acct-note">{inShell()
             ? 'Allow a phone using this profile to request control of this TV. You approve each new connection.'
             : 'Choose a TV using this profile, control its playback, or connect a new TV.'}</p>
-          <div className="acct-actions"><CastSettingsButton /></div>
+          {/* A group as wide as the card: Down from the profile's button, at the far end of the card above, lands here. */}
+          <FocusGroup className="acct-actions"><CastSettingsButton /></FocusGroup>
         </GlassPanel>
       )}
       {manages && (
         <GlassPanel as="section" className="acct-group" testId="profile-users">
           <SectionHeader title="Other people" />
           <p className="acct-note">Who can use this StreamHub, what each of them may watch, their PINs and their devices are on the Users screen.</p>
-          {/* Under its words, where Down from the profile above lands; a place to go keeps its name. */}
-          <div><Button focusKey="prof:users" icon="users" onEnter={() => go('/users')} testId="open-users">Open Users</Button></div>
+          {/* Under its words, in a group as wide as the card, so Down from the cards above lands here and not on the
+              wider sign-in list further down; a place to go keeps its name. */}
+          <FocusGroup><Button focusKey="prof:users" icon="users" onEnter={() => go('/users')} testId="open-users">Open Users</Button></FocusGroup>
         </GlassPanel>
       )}
       <SignInMethods />

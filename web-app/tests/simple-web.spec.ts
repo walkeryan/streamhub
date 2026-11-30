@@ -497,7 +497,9 @@ test('Search lists a title no source has in the same grid, marked as such; the e
   await expect(page.getByTestId('search-idle')).toBeVisible()
   await page.getByRole('textbox', { name: 'Search', exact: true }).fill('velvet')
   const titles = page.getByTestId('search-titles')
-  await expect(titles.getByRole('heading', { name: 'Movies & Shows', exact: true })).toBeVisible()
+  // Films and series are listed apart, each under its own heading: this one is a film, and no series matched.
+  await expect(titles.getByRole('heading', { name: 'Movies', exact: true })).toBeVisible()
+  await expect(titles.getByRole('heading', { name: 'TV series', exact: true })).toHaveCount(0)
   await expect(titles.getByTestId('tile')).toHaveAttribute('aria-label', 'Velvet Antarctica')
   // In search a tile says one thing: a tick when it plays here. This one does not.
   await expect(titles.getByTestId('tile').getByTestId('tile-available')).toHaveCount(0)

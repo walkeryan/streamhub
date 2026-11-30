@@ -342,7 +342,8 @@ test.describe('the Users screen', () => {
     await page.getByTestId('nav-more').click()
     await page.getByTestId('more-menu').getByRole('link', { name: 'Users', exact: true }).click()
     await expect(page).toHaveURL(/\/users$/)
-    await expect(page.getByTestId('users').getByRole('heading', { name: 'Users', exact: true })).toBeVisible()
+    // The screen's title carries the number of people beside it once they are listed (those waiting for approval are not counted).
+    await expect(page.getByTestId('users').getByRole('heading', { level: 1 })).toHaveText(/^Users\s*6$/)
     await expect(page.getByTestId('users-tab-people')).toHaveAttribute('data-focused', 'true')
     // name, sign-in type, role, status, last seen, now playing
     await expect(row(page, 'Mara Ellison')).toContainText('Google sign-in · Friend · Last seen 2 min ago')
