@@ -248,6 +248,8 @@ class MainActivity : ComponentActivity() {
             if ((now is NativePlayer.Mini) != (last is NativePlayer.Mini)) applyKeepClear()
             if (now == NativePlayer.None && last != NativePlayer.None) {
                 // Progress shown on tiles and rows is read again; focus and screen are where they were.
+                // The page takes the remote's keys back at once, not on the first press after the player.
+                if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
                 sendToPage(PLAYBACK_ENDED_SCRIPT)
                 checkForUpdate() // a check that came due while the player was up
             }
