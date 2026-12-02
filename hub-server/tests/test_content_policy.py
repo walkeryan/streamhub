@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
 
 from app.infra.models import AgeClassification, Channel, Profile, Programme, Source, Title
 from app.services.classification import classification_record, summarize
@@ -261,3 +261,33 @@ async def test_owner_legacy_kids_label_does_not_lock_out_owner(api):
         owner.kids = True
         await session.commit()
     assert not api.c.content_policy.is_restricted(await api.c.auth.get_profile(api.profile_id))
+
+
+@pytest.mark.asyncio
+async def test_rating_freshness_check_does_not_read_every_classification(api):
+    """A restricted profile asks on each request whether any rating changed since its key set was built.
+
+    That question is answered from an index. Read from the table instead, it loads every rating's
+    evidence document, and on a large library each request of a restricted profile waits on it.
+    """
+    await activate(api)
+    policy = await seed(api)
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        seen.append(statement)
+
+    engine = api.c.db.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        await policy.profile("child")
+        seen.clear()
+        await policy.profile("child")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    freshness = [statement for statement in seen if "max(age_classification.observed_at)" in statement]
+    assert len(freshness) == 1
+    assert not any("json_" in statement for statement in seen)  # the built key set was reused
+    async with api.c.db.session() as session:
+        plan = [str(row[-1]) for row in await session.execute(text("EXPLAIN QUERY PLAN " + freshness[0]))]
+    assert plan and all("COVERING INDEX" in step for step in plan), plan
