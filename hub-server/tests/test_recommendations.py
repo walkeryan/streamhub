@@ -1,7 +1,8 @@
-from sqlalchemy import update
+from sqlalchemy import event, update
 
 from app.adapters.language.inferrer import lang_from_category
-from app.infra.models import Profile, Progress, Source, Title
+from app.infra.models import LibraryRemoval, Profile, Progress, Source, Title
+from app.services.household_library import removed_media, removed_refs
 from app.services.recommendations import recommendations
 from tests.conftest import Api
 
@@ -191,3 +192,51 @@ async def test_episode_tmdb_namespace_never_matches_unrelated_show(api: Api):
         await s.execute(update(Title).where(Title.ext_id == "show42").values(genres=["Drama"]))
         await s.commit()
     assert "tmdb:tv:42" in {t["id"] for t in (await get(api))[0]}
+
+
+async def test_removed_title_leaves_the_watched_lookups_independent_of_each_catalog_row(api: Api):
+    """With a title removed from the library, what was watched is still looked up once.
+
+    The removal scope lands on every mapped mention of a title. On a joined alias it was written
+    against the outer query's title, which re-ran the watched sets for every catalog row: on a
+    large library the home screen never answered.
+    """
+    await seed(api)
+    async with api.c.db.session() as s:
+        s.add_all(
+            [
+                Progress(profile_id=api.profile_id, ref_id="lib:s:watched", position_ms=180_000),
+                LibraryRemoval(ref_id="tmdb:movie:2", aliases=["lib:s:action"]),
+                Title(
+                    source_id="s",
+                    ext_id="kept",
+                    kind="vod",
+                    title="kept",
+                    tmdb_id=6,
+                    genres=["Action"],
+                    group_name="English",
+                    language="eng",
+                ),
+            ]
+        )
+        await s.commit()
+    seen: list[tuple[str, object]] = []
+    engine = api.c.db.engine.sync_engine
+
+    def record(_conn, _cursor, statement, parameters, _context, _many):
+        seen.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", record)
+    token = removed_media.set(await removed_refs(api.c.db))
+    try:
+        tiles, label = await get(api)
+    finally:
+        removed_media.reset(token)
+        event.remove(engine, "before_cursor_execute", record)
+    assert label == "Because you watched Action"
+    # The removed film is gone, in both of its copies; the one beside it is offered.
+    assert [t["id"] for t in tiles] == ["tmdb:movie:6"]
+    statement, parameters = next(pair for pair in seen if " UNION " in pair[0])
+    async with api.c.db.engine.connect() as connection:
+        plan = [str(row[-1]) for row in await connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)]
+    assert not [step for step in plan if "CORRELATED" in step and "LIST SUBQUERY" in step], plan
