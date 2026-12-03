@@ -188,6 +188,8 @@ data class PlayerScreenState(
     val qualityCap: QualityChoice.Cap? = null,
     /** This TV cannot decode the file: its uncapped stream is the server's converted one. */
     val qualityConvertedOnly: Boolean = false,
+    /** This TV's decoder refused the file but still decodes HEVC: every quality is a row, the best one standing in for the original. */
+    val qualityRowsOnly: Boolean = false,
     /** [retrying] because another quality is being fetched. */
     val qualitySwitching: Boolean = false,
     /** [retrying] because a seek restarts a converted stream at the new position: nothing went wrong. */
@@ -334,6 +336,11 @@ class PlayerViewModel @Inject constructor(
     private var fileRequest: PlaybackRequest? = null
     /** The title this TV's decoder refused: it only plays converted, so "Original" is not on offer for it. */
     private var convertedOnly: String? = null
+    /**
+     * The title this TV is not sent HEVC for: what it refused of the file may have been HEVC, or it
+     * gave up on a converted stream that was. Its converted form is H.264, 1080p at most, tone-mapped.
+     */
+    private var hevcRefused: String? = null
     /** The title whose remembered cap was asked for: once per title, so a cap the server cannot give is not asked for again and again. */
     private var capAppliedFor: String? = null
     /** The picture has played since the last seek, start or track change: only then is a wait for data a stall. */
@@ -392,11 +399,33 @@ class PlayerViewModel @Inject constructor(
                     request != null && !request.preferHls && !currentStopped && seat == null) {
                     // Retry the file the server actually selected (including the exact episode), at the
                     // remembered cap when it offers that one. From here on its uncapped stream is the converted one.
-                    convertedOnly = titleKey(descriptor)
-                    capAppliedFor = convertedOnly
-                    val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(sourceOf(descriptor), convertedOnly = true))
-                    // No HEVC is named: what this TV's decoder refused may well have been HEVC.
-                    currentRequest = QualityRequests.converted(request, descriptor, cap)
+                    val key = titleKey(descriptor)
+                    convertedOnly = key
+                    capAppliedFor = key
+                    // HEVC stays named unless it may be what the decoder refused: a Dolby Vision picture or the
+                    // sound refused leaves a TV that plays 4K HDR its 4K rows and its HDR.
+                    if (player.state.value.incompatibleHevc) hevcRefused = key
+                    val source = sourceOf(descriptor)
+                    val rowsOnly = rowsOnly(key)
+                    val caps = QualityPolicy.caps(source, convertedOnly = !rowsOnly, fourK = fourK(descriptor, source))
+                    val cap = QualityPolicy.wanted(_state.value.quality, caps) ?: QualityPolicy.unrowed(caps, rowsOnly)
+                    currentRequest = QualityRequests.converted(request, descriptor, cap, hevc = tvHevc(key))
+                    retry()
+                }
+            }
+        }
+        if (seat == null) viewModelScope.launch {
+            player.state.map { it.codecFailure }.distinctUntilChanged().collect { failed ->
+                val descriptor = _state.value.descriptor
+                val request = currentRequest
+                if (failed && descriptor != null && !descriptor.live && request?.preferHls == true && request.videoHevc != null && !currentStopped && seat == null) {
+                    // The converted stream may be HEVC and this TV's decoder gave up on it: the same title
+                    // as H.264, at the row nearest the one that was playing.
+                    val key = titleKey(descriptor)
+                    hevcRefused = key
+                    val asked = request.maxHeight?.let { h -> request.maxBitrateKbps?.let { QualityChoice.Cap(h, it) } }
+                    val cap = asked?.let { QualityPolicy.wanted(it, QualityPolicy.caps(sourceOf(descriptor), convertedOnly = convertedOnly == key)) }
+                    currentRequest = request.copy(videoHevc = null, maxHeight = cap?.height, maxBitrateKbps = cap?.kbps)
                     retry()
                 }
             }
@@ -1618,8 +1647,14 @@ class PlayerViewModel @Inject constructor(
     /** Whether [d]'s title can be had in 4K: the server encodes HEVC and this TV decodes it at that size ([QualityPolicy.fourK]). */
     private fun fourK(d: PlaybackDescriptor, source: QualitySource): Boolean {
         if (d.tvHevcAvailable) hevcOffered = true
-        return QualityPolicy.fourK(hevcOffered, HevcDecode.device, source.dynamicRange)
+        return QualityPolicy.fourK(hevcOffered, tvHevc(titleKey(d)), source.dynamicRange)
     }
+
+    /** What the server is told this TV decodes of HEVC ([HevcDecode.device]) for the title [key]: nothing once HEVC was refused on it. */
+    private fun tvHevc(key: String): String? = HevcDecode.device.takeIf { hevcRefused != key }
+
+    /** This TV's decoder refused the file of the title [key] but is still sent HEVC: every quality of it is a row ([QualityPolicy.unrowed]). */
+    private fun rowsOnly(key: String): Boolean = convertedOnly == key && tvHevc(key) != null
 
     /** This TV's stored Quality choice; a read that fails leaves the default, Auto. */
     private suspend fun loadQualityChoice() {
@@ -1641,11 +1676,12 @@ class PlayerViewModel @Inject constructor(
         if (source.height != null) knownSource = source
         val offered = seat == null && !d.live && d.mode != PlaybackMode.HANDOFF && (d.tvCompatibleAvailable || converted)
         val onlyConverted = convertedOnly == key
+        val h264Only = onlyConverted && !rowsOnly(key)
         // In force only when the server says so: a file whose height it could not learn is converted uncapped.
         val asked = request?.takeIf { converted }?.let { r -> r.maxHeight?.let { h -> r.maxBitrateKbps?.let { QualityChoice.Cap(h, it) } } }
         val cap = if (converted) QualityPolicy.inForce(d.mediaInfo?.maxHeight, d.mediaInfo?.maxBitrateKbps, asked) else null
-        val caps = if (offered) QualityPolicy.caps(source, onlyConverted, fourK(d, source)) else emptyList()
-        _state.update { it.copy(qualityCaps = caps, qualitySource = source, qualityCap = cap, qualityConvertedOnly = onlyConverted) }
+        val caps = if (offered) QualityPolicy.caps(source, h264Only, fourK(d, source)) else emptyList()
+        _state.update { it.copy(qualityCaps = caps, qualitySource = source, qualityCap = cap, qualityConvertedOnly = h264Only, qualityRowsOnly = onlyConverted && !h264Only) }
     }
 
     /**
@@ -1684,7 +1720,7 @@ class PlayerViewModel @Inject constructor(
         val source = sourceOf(d)
         val cap = QualityPolicy.wanted(_state.value.quality, QualityPolicy.caps(source, fourK = fourK(d, source))) ?: return d
         val request = currentRequest ?: PlaybackRequest(d.id)
-        val capped = QualityRequests.converted(request, d, cap, hevc = HevcDecode.device)
+        val capped = QualityRequests.converted(request, d, cap, hevc = tvHevc(titleKey(d)))
         capAppliedFor = qualityTitleOf(d)
         val fresh = try { coordinator.resolveAgain(capped.copy(startPositionMs = d.resumePositionMs)) }
             catch (e: CancellationException) { throw e }
@@ -1732,7 +1768,7 @@ class PlayerViewModel @Inject constructor(
             }
         }
         if (again && choice == QualityChoice.Auto) return
-        val wanted = QualityPolicy.wanted(choice, s.qualityCaps)
+        val wanted = QualityPolicy.wanted(choice, s.qualityCaps) ?: QualityPolicy.unrowed(s.qualityCaps, s.qualityRowsOnly)
         capAppliedFor = titleKey(d)
         if (wanted != s.qualityCap) switchQuality(wanted, notice = "Quality: $label")
     }
@@ -1751,8 +1787,8 @@ class PlayerViewModel @Inject constructor(
         val request = currentRequest ?: PlaybackRequest(stale.id)
         // Only the file itself has tracks to count: a converted stream already carries the one that was chosen.
         val heard = heardAudioTrack().takeIf { !request.preferHls }
-        // HEVC is named only while this TV can decode the file itself: what its decoder refused comes as H.264.
-        val hevc = HevcDecode.device.takeIf { convertedOnly != titleKey(stale) }
+        // HEVC is named unless it was refused on this title: then every quality comes as H.264.
+        val hevc = tvHevc(titleKey(stale))
         val target = if (cap != null || convertedOnly == titleKey(stale)) QualityRequests.converted(request, stale, cap, heard, hevc)
             else QualityRequests.file(request, fileRequest, stale)
         val resumeAt = playbackPosition(stale)

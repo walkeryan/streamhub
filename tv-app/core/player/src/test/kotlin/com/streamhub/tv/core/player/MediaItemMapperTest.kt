@@ -34,6 +34,21 @@ class MediaItemMapperTest {
         assertEquals(false, isCodecFailure(PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR))
     }
 
+    @Test fun onlyARefusedHevcPictureCountsAgainstTheTvsHevcDecoder() {
+        // A Dolby Vision, AV1 or VC-1 picture the player refused: the TV's HEVC decoder is not in question.
+        assertEquals(false, refusedHevc(videoRefused = true, videoMimes = listOf("video/dolby-vision")))
+        assertEquals(false, refusedHevc(videoRefused = true, videoMimes = listOf("video/av01")))
+        assertEquals(false, refusedHevc(videoRefused = true, videoMimes = listOf("video/wvc1")))
+        // The sound alone was refused.
+        assertEquals(false, refusedHevc(videoRefused = false, videoMimes = listOf("video/hevc")))
+        assertEquals(false, refusedHevc(videoRefused = false, videoMimes = emptyList()))
+        // HEVC itself, or a picture nobody can name: the converted form is not to be HEVC.
+        assertEquals(true, refusedHevc(videoRefused = true, videoMimes = listOf("video/hevc")))
+        assertEquals(true, refusedHevc(videoRefused = true, videoMimes = listOf("video/dolby-vision", "VIDEO/HEVC")))
+        assertEquals(true, refusedHevc(videoRefused = true, videoMimes = listOf(null)))
+        assertEquals(true, refusedHevc(videoRefused = true, videoMimes = emptyList()))
+    }
+
     @Test fun everyOtherStreamCoversItsWholeTitle() {
         val own = d("http://media.test/film.mkv")
         assertEquals(false, MediaItemMapper.pinsPosition(own))
