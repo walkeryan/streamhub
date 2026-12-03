@@ -173,7 +173,7 @@ export function Toasts() {
 }
 
 /** Resolves to the URL once it has loaded, or null when it is empty or fails (404, blocked, bad host). */
-export function useLoadedImage(src: string | null | undefined): { url: string | null; settled: boolean } {
+export function useLoadedImage(src: string | null | undefined, priority = false): { url: string | null; settled: boolean } {
   const [state, setState] = useState<{ src: string | null | undefined; ok: boolean | null }>({ src, ok: src ? null : false })
   useEffect(() => {
     if (!src) { setState({ src, ok: false }); return }
@@ -182,16 +182,18 @@ export function useLoadedImage(src: string | null | undefined): { url: string | 
     const img = new Image()
     img.onload = () => { if (live) setState({ src, ok: true }) }
     img.onerror = () => { if (live) setState({ src, ok: false }) }
+    // The billboard's art is the first thing on screen: ahead of the posters below it.
+    if (priority) img.fetchPriority = 'high'
     img.src = src
     return () => { live = false; img.onload = null; img.onerror = null }
-  }, [src])
+  }, [src, priority])
   const current = state.src === src
   return { url: current && state.ok ? (src ?? null) : null, settled: current ? state.ok !== null : !src }
 }
 
 /** Crossfading backdrop (hero / title detail). Missing or broken art falls back to a token gradient, never a blank band. */
-export function Crossfade({ src: raw, className }: { src: string | null | undefined; className?: string }) {
-  const { url, settled } = useLoadedImage(raw)
+export function Crossfade({ src: raw, className, priority }: { src: string | null | undefined; className?: string; priority?: boolean }) {
+  const { url, settled } = useLoadedImage(raw, priority)
   // keep the previous layer while the next image is still loading, so the crossfade starts from a loaded image
   const src = settled ? url : undefined
   const [layers, setLayers] = useState<{ src: string | null | undefined; key: number }[]>([{ src, key: 0 }])

@@ -85,9 +85,9 @@ export function Home() {
       <HomeNotices />
       {/* The billboard: art under the clear top bar, the title, one line of facts, Play and Details. */}
       <section className="home-hero" aria-label="Featured" data-testid="hero" data-art={noArt ? 'none' : undefined}>
-        <Crossfade src={active.backdrop ?? active.poster} />
+        <Crossfade src={active.backdrop ?? active.poster} priority />
         <div className="home-hero-body">
-          <h1 className="home-hero-title" data-testid="hero-title"><SafeImg key={active.id} src={active.logo} alt={active.title} fallback={active.title} /></h1>
+          <h1 className="home-hero-title" data-testid="hero-title"><SafeImg key={active.id} src={active.logo} alt={active.title} fallback={active.title} priority /></h1>
           <p className="ds-meta">
             {active.year ? <span>{active.year}</span> : null}
             {active.subtitle ? <span>{active.subtitle}</span> : null}
@@ -112,8 +112,8 @@ export function Home() {
       </section>
       <div className="home-rows">
         {visibility.notice}
-        {rows.map((r) => (
-          <TileRow key={r.id} id={r.id} title={r.title} tiles={r.tiles} onRemove={r.id === 'continue_watching' ? visibility.remove : undefined} layout={r.layout} seeAll={r.browse_path} onFocusTile={setDriver} />
+        {rows.map((r, i) => (
+          <TileRow key={r.id} id={r.id} title={r.title} tiles={r.tiles} onRemove={r.id === 'continue_watching' ? visibility.remove : undefined} layout={r.layout} seeAll={r.browse_path} onFocusTile={setDriver} priority={i === 0} />
         ))}
       </div>
       <HomeFocusSentinel onClear={() => setDriver(null)} />
