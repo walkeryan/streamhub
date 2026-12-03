@@ -202,6 +202,17 @@ class UpNextFlowTest {
         assertFalse(UpNextFlow.finishesCurrent(noMarkers, duration - 40_000, duration, ended = false))
     }
 
+    @Test fun aFilmThatRunsOutClosesThePlayerButACutStreamOrAnEpisodeWithANextDoesNot() {
+        val film = plan(episode(next = null))
+        assertTrue(UpNextFlow.closesAtEnd(film, duration, duration, ended = true))
+        assertTrue(UpNextFlow.closesAtEnd(film, duration - 90_000, duration, ended = true)) // credits trimmed by the source
+        assertFalse(UpNextFlow.closesAtEnd(film, duration - 60_000, duration, ended = false)) // still playing
+        assertFalse(UpNextFlow.closesAtEnd(film, 1_000_000, duration, ended = true)) // the stream stopped: the film did not
+        assertTrue(UpNextFlow.closesAtEnd(film, 1_000_000, 0, ended = true)) // no listed length: running out is the end
+        assertFalse(UpNextFlow.closesAtEnd(plan(), duration, duration, ended = true)) // Up next has it
+        assertFalse(UpNextFlow.closesAtEnd(plan(episode(live = true)), duration, duration, ended = true))
+    }
+
     @Test fun stillWatchingIsAskedInsteadOfAFourthUnattendedAutoplay() {
         assertFalse(UpNextFlow.asksStillWatching(0))
         assertFalse(UpNextFlow.asksStillWatching(2))
