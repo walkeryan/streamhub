@@ -15,6 +15,7 @@ import httpx
 from app.adapters import register_builtin_adapters
 from app.adapters.deeplink.registry import DeeplinkRegistry
 from app.adapters.language.inferrer import LanguageChain
+from app.adapters.mdblist.client import MdblistClient
 from app.adapters.plex.provider import PlexLinkFlow
 from app.adapters.seerr import SeerrConnection
 from app.adapters.tmdb.client import TmdbClient
@@ -50,6 +51,7 @@ from app.services.passwords import PasswordAuth
 from app.services.playback import ActiveStreams, PlaybackResolver, StreamTokens
 from app.services.plex_auth import PlexAuthService
 from app.services.public_address import PublicAddress
+from app.services.ratings import RatingsService
 from app.services.recorder import RecorderService
 from app.services.registry import SourceRegistry
 from app.services.release_dates import ReleaseDates
@@ -99,6 +101,7 @@ class Container:
     limiter: RateLimiter
     language: LanguageChain
     tmdb: TmdbClient
+    ratings: RatingsService
     sources: SourceService
     availability: AvailabilityService
     owner_reauth: OwnerReauthService
@@ -155,7 +158,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     )
     registry = SourceRegistry(ctx)
     register_builtin_adapters(registry)
-    app_settings = SettingsService(db, crypto, settings.tmdb_api_key)
+    app_settings = SettingsService(db, crypto, settings.tmdb_api_key, settings.mdblist_api_key)
     disclaimer = DisclaimerService(db)
     auth = AuthService(db, crypto, settings.access_token_ttl_s, settings.refresh_token_ttl_s)
     # One users service, the one the auth service validates against, now able to notify.
@@ -167,6 +170,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     content_policy.owner_pin = owner_pin
     language = LanguageChain(ctx, settings.iptv_org_channels_url)
     tmdb = TmdbClient(ctx, app_settings.tmdb_key, ClassificationStore(db).record, ReleaseDates(db).record)
+    # Critic and audience scores for the title page alone (see services/ratings.py).
+    ratings = RatingsService(db, MdblistClient(ctx, app_settings.mdblist_key))
     sources = SourceService(db, crypto, registry, disclaimer, language)
     availability = AvailabilityService(db, tmdb)
     catalog = CatalogService(db, crypto, sources, availability, tmdb)
@@ -307,6 +312,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         ),
         language=language,
         tmdb=tmdb,
+        ratings=ratings,
         sources=sources,
         availability=availability,
         catalog=catalog,
@@ -382,6 +388,7 @@ async def shutdown(c: Container) -> None:
     await c.sports_facts.shutdown()
     await c.matchup_art.shutdown()
     await c.public_address.shutdown()
+    await c.ratings.shutdown()
     await c.room_playback.shutdown()
     await c.recorder.shutdown()
     if c.capture is not None:

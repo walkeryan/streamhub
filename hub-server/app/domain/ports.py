@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -21,6 +22,7 @@ from app.domain.entities import (
     PlaybackExtras,
     ProgrammeInfo,
     ProviderOffer,
+    RatingsLookup,
     ServiceLink,
     SourceDraft,
     SourceRef,
@@ -235,6 +237,26 @@ class MetadataProvider(Protocol):
         ...
 
     def image_url(self, path: str | None, size: str = "w500") -> str | None: ...
+
+
+class RatingsUnavailable(Exception):
+    """The ratings provider could not answer now. ``retry_at``: not before then (a rate limit, a refused key)."""
+
+    def __init__(self, message: str, retry_at: datetime | None = None) -> None:
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+class RatingsProvider(Protocol):
+    """Critic and audience scores (Rotten Tomatoes, IMDb, Metacritic…) for a TMDB-identified title."""
+
+    @property
+    def enabled(self) -> bool: ...
+
+    async def ratings(self, media_type: str, tmdb_id: int) -> RatingsLookup | None:
+        """``media_type`` is ``movie`` or ``tv``. ``None``: the provider does not know the title.
+        Raises ``RatingsUnavailable`` when it cannot answer (no key, refused, rate limited, down)."""
+        ...
 
 
 class LanguageInferrer(Protocol):

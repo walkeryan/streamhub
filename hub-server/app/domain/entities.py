@@ -214,6 +214,29 @@ class ProviderOffer:
 
 
 @dataclass(slots=True)
+class ExternalRating:
+    """One critic or audience score for a title, as a ratings provider (MDBList) reports it.
+
+    ``source`` is one of ``imdb``, ``rt_critics``, ``rt_audience``, ``metacritic``, ``letterboxd``,
+    ``trakt`` or ``tmdb``; ``value`` is on that source's own scale, out of ``max`` (10, 100 or 5).
+    """
+
+    source: str
+    value: float
+    max: float
+    votes: int | None = None
+    url: str | None = None
+
+
+@dataclass(slots=True)
+class RatingsLookup:
+    """What a ratings provider knows of one title: its scores and, when it says, its release day."""
+
+    ratings: list[ExternalRating] = field(default_factory=list)
+    released: str | None = None  # ISO date
+
+
+@dataclass(slots=True)
 class MetaTitle:
     """Normalised TMDB title."""
 

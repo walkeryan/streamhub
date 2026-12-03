@@ -32,6 +32,7 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 | `SECRET_KEY` | generated → `CONFIG_DIR/secret.key` | derives Fernet / JWT / signing keys; at least 32 characters when set, or the server does not start (`SECRET_KEY_ALLOW_SHORT=true` keeps a shorter one an existing install already encrypted with) |
 | `ADMIN_PASSWORD` | generated | admin profile password on first boot |
 | `TMDB_API_KEY` | – | v3 key or v4 read token |
+| `MDBLIST_API_KEY` | – | critic and audience ratings on the title page (also `PUT /api/v1/settings/mdblist_key`) |
 | `WEB_DIST` | `/app/web-dist` | built web client |
 | `TRANSCODE_DIR` | `/transcode` if present, else `CONFIG_DIR/transcode` | ffmpeg HLS output |
 | `CORS_ORIGINS` | none | comma separated origins, other than the server's own, allowed to call the API with credentials |
@@ -58,7 +59,7 @@ Migrations run automatically at startup (`alembic upgrade head`). Manual: `.venv
 app/
   domain/      entities.py (dataclasses) · ports.py (typing.Protocol: SourceProvider, LiveProvider, PlaybackProvider,
                EpgProvider, MetadataProvider, LanguageInferrer, DeeplinkProvider, Cache, …)
-  adapters/    plex · jellyfin · xtream · m3u · xmltv · tmdb · deeplink · language · streaming_service
+  adapters/    plex · jellyfin · xtream · m3u · xmltv · tmdb · mdblist · deeplink · language · streaming_service
                __init__.py = the ONLY place adapters are registered with the SourceRegistry
   services/    registry (SourceType → factory) · sources · catalog · availability · channels (+EPG grid)
                playback (PlaybackResolver, stream tokens, mode decision) · sync (+APScheduler) · home
@@ -144,6 +145,16 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
   had when it was scheduled (`recording.age_evidence`, revision 0012), and a rating-limited user sees, plays and
   schedules only what their ceiling admits; recordings from before that revision have no evidence and count as
   unrated. The padding recorded around a programme is not judged.
+- **Title quality and ratings** (`services/video_quality.py`, `services/ratings.py`): `GET /titles/{id}` carries
+  `media_quality` (resolution class by whichever side says more, so 3840x1600 is 4K; Dolby Vision / HDR10+ / HDR10 /
+  HLG; default track's channels and Atmos) of the best copy that plays in the app, read from stored rows only: the
+  media probe, then what Plex/Jellyfin said (`Title.extra["av"]`; Plex stream details from a detail request in
+  `extra["av_streams"]`, kept across syncs while they name the same media), then an Xtream "4K" mark. It also carries
+  `ratings` from MDBList for TMDB-identified films and series, never on tiles. Answers are cached in `title_ratings` for
+  7 days (1 day for titles out within 60 days, unknown titles too); a stale entry is served at once and refreshed in
+  the background; a title asked about for the first time is waited for 1.5 s at most and otherwise lands for the next
+  visit. A refused key or 429 pauses lookups until the time MDBList gives, other failures back off an hour per title,
+  and at most 800 lookups are made per UTC day.
 - **Guide facts** (`services/sports.py`): every programme payload carries `is_sport` (the classifier behind `/sports`
   and the recorder) and `teams`, the two sides of a title that spells out a matchup (`A vs B`, `A at B`), else `[]`.
 - **Watch rooms** (`services/rooms.py`, `room_hub.py`, `room_playback.py`): `POST /rooms/{code}/join` adds a member on

@@ -34,6 +34,7 @@ hub-server/app/
 │   ├─ m3u/           # streaming #EXTINF parser, #EXTVLCOPT, catchup attrs, url-tvg
 │   ├─ xmltv/         # iterparse EPG → programme table
 │   ├─ tmdb/          # search/multi, details, images, watch/providers (JustWatch attribution)
+│   ├─ mdblist/       # critic/audience ratings by TMDB id for the title page (cached in title_ratings)
 │   ├─ deeplink/      # service registry (android pkg, title URI template, web URL template)
 │   └─ language/      # language inference chain: tvg-language → iptv-org db → country → group-title → flag → name
 ├─ services/          # SourceRegistry, CatalogService, AvailabilityService, EpgService, PlaybackResolver, FavoritesService, SyncScheduler

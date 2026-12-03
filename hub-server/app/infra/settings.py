@@ -39,6 +39,8 @@ class AppSettings(BaseSettings):
     google_auth_required: bool = False
     content_policy_enabled: bool = False
     tmdb_api_key: str | None = None
+    # Critic and audience ratings on the title page; can also be set in Settings.
+    mdblist_api_key: str | None = None
     web_dist: Path = Field(default=Path("/app/web-dist"))
     transcode_dir: Path | None = None
     dvr_enabled: bool = False
