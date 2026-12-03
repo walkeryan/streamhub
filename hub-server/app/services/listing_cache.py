@@ -21,7 +21,17 @@ async def listing_cached(
     params: tuple[Any, ...],
     load: Callable[[], Awaitable[Any]],
     ttl: float = 15,
+    *,
+    tolerate_change: bool = False,
+    max_entry_bytes: int = 512 * 1024,
 ) -> Any:
+    """``load``'s answer, from the cache while nothing it depends on has committed a change.
+
+    A change committed while loading retries once and then refuses (``catalog_changed``), so a
+    listing never shows a mix of two catalogs from the cache. ``tolerate_change`` is for a listing
+    that must answer during a long sync (Home): it is loaded once and that answer is returned, just
+    not kept, exactly as it was served before it was cached at all.
+    """
     from app.services.adult import adult_included
     from app.services.content_policy import active_principal, rating_key
     from app.services.visibility import watch_key
@@ -42,7 +52,8 @@ async def listing_cached(
             ttl,
             valid,
             cacheable=lambda value: not (isinstance(value, dict) and value.get("metadata_incomplete", False)),
+            max_entry_bytes=max_entry_bytes,
         )
-        if valid():
+        if valid() or tolerate_change:
             return result
     raise Conflict("Catalog changed while loading. Please retry.", code="catalog_changed")
