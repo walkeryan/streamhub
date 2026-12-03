@@ -158,3 +158,16 @@ test('remembering a non-default edition saves its own selected audio track', asy
   expect(query.get('audio_track')).toBe('1')
   await expect(page).toHaveURL(/audio=1/)
 })
+
+test('coming back up to Play with the remote shows the page from its top again', async ({ page }) => {
+  await enter(page, SHOW)
+  const play = page.getByTestId('title-play')
+  await expect(play).toHaveAttribute('data-focused', 'true')
+  for (let i = 0; i < 12 && await page.evaluate(() => window.scrollY) < 200; i++) await page.keyboard.press('ArrowDown')
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200)
+  for (let i = 0; i < 12 && await play.getAttribute('data-focused') !== 'true'; i++) await page.keyboard.press('ArrowUp')
+  await expect(play).toHaveAttribute('data-focused', 'true')
+  // The title and the artwork sit above Play: they are back on screen, not cut off under the bar.
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 })
+})

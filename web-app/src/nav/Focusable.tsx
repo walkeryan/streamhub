@@ -36,6 +36,23 @@ export interface FocusableProps {
 
 export interface FocusableHandle { focus: () => void; el: HTMLElement | null }
 
+/**
+ * A control on the page's opening screen is shown with the page at its top. Bringing the control
+ * itself into view stops as soon as it clears the bar, and what sits above it (a title, the artwork,
+ * a heading) has no control of its own for the arrows to land on: once the page had scrolled, the
+ * remote could not bring that back.
+ */
+function showPageTop(el: HTMLElement): void {
+  if (window.scrollY <= 0) return
+  // A bar, a sheet, a rail that follows the scroll: not at a fixed place in the page.
+  for (let node: Element | null = el; node instanceof HTMLElement; node = node.offsetParent) {
+    const { position } = getComputedStyle(node)
+    if (position === 'fixed' || position === 'sticky') return
+  }
+  const below = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0
+  if (el.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight - below) window.scrollTo({ top: 0 })
+}
+
 /** Click, Enter and D-pad OK route to onEnter. Actual mouse movement changes focus;
  * overlay removal beneath a stationary cursor must not steal restored D-pad focus. */
 export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Focusable(p, outer) {
@@ -50,13 +67,16 @@ export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Fo
     autoRestoreFocus: false,
     forceFocus: p.forceFocus,
     onEnterPress: () => onEnterRef.current?.(),
-    onFocus: (layout) => {
+    onFocus: (layout, _props, details) => {
       if (p.scroll !== false) {
-        ;(ref.current as HTMLElement | null)?.scrollIntoView?.({
+        const el = ref.current as HTMLElement | null
+        el?.scrollIntoView?.({
           block: p.scroll === true || p.scroll === undefined ? 'nearest' : p.scroll,
           inline: 'nearest',
           behavior: 'auto',
         })
+        // Only for the arrows (they carry the key event): a pointer scrolls the page for itself.
+        if (el && details?.event) showPageTop(el)
       }
       p.onFocus?.(layout)
     },
