@@ -1,9 +1,12 @@
 """Disk cache for artwork the hub fetches on behalf of clients.
 
 One file per image, named by a hash of (source, URL) so provider URLs never
-become file names. The first line of a file is the upstream content type, the
-rest is the body. The directory is kept under a total-size cap by deleting the
-oldest files first.
+become file names. The first line of a file is the content type, followed by a
+tab and ``fit`` once the body has been through ``image_fit.fit`` (so a hit is
+never fitted again); the rest is the body. A file's modification time is when
+it was fetched, which bounds its age; its access time is set on every read, and
+the directory is kept under a total-size cap by deleting the least recently read
+files first.
 """
 
 from __future__ import annotations
@@ -31,24 +34,30 @@ class ImageCache:
     def _path(self, source_id: str, url: str) -> Path:
         return self._root / hashlib.sha256(f"{source_id}\n{url}".encode()).hexdigest()
 
-    async def get(self, source_id: str, url: str) -> tuple[bytes, str] | None:
-        """(body, content type), or ``None`` on a miss or an entry past its age limit."""
+    async def get(self, source_id: str, url: str) -> tuple[bytes, str, bool] | None:
+        """(body, content type, fitted), or ``None`` on a miss or an entry past its age limit."""
         if self._max_bytes <= 0:
             return None
         return await asyncio.to_thread(self._read, self._path(source_id, url))
 
-    def _read(self, path: Path) -> tuple[bytes, str] | None:
+    def _read(self, path: Path) -> tuple[bytes, str, bool] | None:
         try:
-            if time.time() - path.stat().st_mtime > self._max_age_s:
+            stat = path.stat()
+            now = time.time()
+            if now - stat.st_mtime > self._max_age_s:
                 return None
             head, _, body = path.read_bytes().partition(b"\n")
         except OSError:
             return None
-        return body, head.decode("latin-1")
+        # Read now: eviction keeps what is being looked at. The fetch time (mtime) is left alone.
+        with contextlib.suppress(OSError):
+            os.utime(path, (now, stat.st_mtime))
+        content_type, _, mark = head.decode("latin-1").partition("\t")
+        return body, content_type, mark == "fit"
 
-    async def put(self, source_id: str, url: str, body: bytes, content_type: str) -> None:
-        head = content_type.replace("\n", " ").replace("\r", " ").encode("latin-1", "replace")
-        data = head + b"\n" + body
+    async def put(self, source_id: str, url: str, body: bytes, content_type: str, *, fitted: bool = False) -> None:
+        head = content_type.replace("\n", " ").replace("\r", " ").replace("\t", " ").encode("latin-1", "replace")
+        data = head + (b"\tfit" if fitted else b"") + b"\n" + body
         if self._max_bytes <= 0 or len(data) > self._max_bytes:
             return
         async with self._lock:
@@ -71,9 +80,16 @@ class ImageCache:
     def _entries(self) -> list[Path]:
         return [entry for entry in self._root.iterdir() if entry.is_file()]
 
+    def _stats(self) -> list[tuple[Path, os.stat_result]]:
+        out = []
+        for entry in self._entries():
+            with contextlib.suppress(OSError):
+                out.append((entry, entry.stat()))
+        return out
+
     def _evict(self, keep: Path) -> None:
         aged = sorted(
-            ((entry.stat().st_mtime, entry.stat().st_size, entry) for entry in self._entries()), key=lambda e: e[0]
+            ((max(st.st_atime, st.st_mtime), st.st_size, entry) for entry, st in self._stats()), key=lambda e: e[0]
         )
         total = sum(size for _, size, _ in aged)
         for _, size, entry in aged:

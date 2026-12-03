@@ -21,7 +21,7 @@ from app.services.search import (
     split_year,
     title_rank,
 )
-from tests.conftest import Api
+from tests.conftest import Api, proxied_image
 from tests.people import Member, member
 from tests.test_adult_surfaces import unlock_adult
 
@@ -200,7 +200,7 @@ async def test_programmes_airing_now_or_soon_ordered_on_now_first_then_by_start(
     first = found["programmes"][0]
     assert first["on_now"] is True and first["id"].startswith("prog:")
     assert (first["channel_id"], first["channel_number"], first["channel_name"]) == ("ch:catalog:one", 1, "Halden One")
-    assert first["channel_logo"] == "https://art.example.test/one.png"
+    assert proxied_image(api, first["channel_logo"]) == "https://art.example.test/one.png"
     assert datetime.fromisoformat(first["start"]) < now() < datetime.fromisoformat(first["stop"])
     assert [entry["on_now"] for entry in found["programmes"]] == [True, False, False]
     assert found["sections"]["programmes"] == {"count": 3, "more": False}

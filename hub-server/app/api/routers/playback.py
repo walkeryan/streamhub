@@ -722,7 +722,8 @@ async def image_proxy(token: str, request: Request, c: C) -> Response:
     """Artwork clients cannot fetch themselves, behind a signed grant.
 
     Either the server needs a credential the client must never see (Plex), or the
-    source is ``proxy: "always"`` and its hosts are unreachable from the client.
+    source is ``proxy: "always"`` and its hosts are unreachable from the client, or it is an
+    IPTV source whose full-size artwork the hub serves fitted (``proxied_image_headers``).
     """
     d = c.crypto.verify_json(token)
     if not isinstance(d, dict):
@@ -731,10 +732,9 @@ async def image_proxy(token: str, request: Request, c: C) -> Response:
 
     await validate_image_grant(d)
     source_id = str(d.get("s"))
-    try:
-        src, prov = await c.sources.provider_for(source_id)
-    except NotFound:
-        raise
+    # The source row comes from memory while the catalog is unchanged: a screen of tiles is dozens
+    # of images, and each one used to read it from the database.
+    src, prov = await c.sources.provider_for(source_id, artwork=True)
     url = str(d.get("u") or "")
     headers = prov.image_headers(url) if isinstance(prov, ImageAuthProvider) else None
     # Proxied artwork URLs are provider data: fetch only web URLs, and below, serve only images.
@@ -746,13 +746,12 @@ async def image_proxy(token: str, request: Request, c: C) -> Response:
     cache = getattr(c, "image_cache", None)
     hit = await cache.get(source_id, url) if cache is not None else None
     if hit is not None:
-        body, media_type = hit
-        if len(body) > LIGHT_BYTES:
-            # Kept before artwork was fitted: fitted now, once, and kept that way.
-            fitted = await asyncio.to_thread(fit, body, media_type)
-            if fitted[0] is not body and cache is not None:
-                body, media_type = fitted
-                await cache.put(source_id, url, body, media_type)
+        body, media_type, was_fitted = hit
+        if not was_fitted and len(body) > LIGHT_BYTES and cache is not None:
+            # Kept before artwork was fitted: fitted now, once, and marked so no later hit fits it
+            # again (a heavy image that does not shrink used to be re-encoded on every visit).
+            body, media_type = await asyncio.to_thread(fit, body, media_type)
+            await cache.put(source_id, url, body, media_type, fitted=True)
     else:
         try:
             async with c.http_factory(timeout=20.0, headers=headers) as client:
@@ -768,7 +767,7 @@ async def image_proxy(token: str, request: Request, c: C) -> Response:
             # Fitted before it is kept: the cache and every later viewer get the light copy.
             body, media_type = await asyncio.to_thread(fit, body, media_type)
             if cache is not None:
-                await cache.put(source_id, url, body, media_type)
+                await cache.put(source_id, url, body, media_type, fitted=True)
     return Response(
         body,
         media_type=media_type,
