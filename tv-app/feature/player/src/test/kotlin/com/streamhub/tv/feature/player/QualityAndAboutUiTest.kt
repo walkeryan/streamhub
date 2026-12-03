@@ -66,34 +66,40 @@ class QualityAndAboutUiTest {
 
     private fun press(key: Key, times: Int = 1) = repeat(times) { rule.onRoot().performKeyInput { pressKey(key) }; rule.waitForIdle() }
 
-    @Test fun theDrawerStillOpensOnTheAudioTrackAndDownReachesEveryQualityRow() {
+    @Test fun theMenuOpensOnAudioAndTheQualityPageReachesEveryRow() {
         val chosen = mutableListOf<QualityRow>()
         tv {
             val first = remember { FocusRequester() }
             SettingsDrawer(film, SettingsActions(onQuality = { chosen += it }), first, remember { FocusRequester() }, remember { FocusRequester() })
             LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocus() }
         }
-        rule.onNodeWithText("English 5.1").assertIsFocused()
-        // Audio track, Subtitles off, then the Quality rows in their order.
-        press(Key.DirectionDown); rule.onNodeWithText("Off").assertIsFocused()
+        // The menu's rows say what is in force: the audio track, subtitles off, Auto quality.
+        rule.onNodeWithText("Audio").assertIsFocused()
+        rule.onNodeWithText("English 5.1").assertIsDisplayed()
+        press(Key.DirectionDown); rule.onNodeWithText("Subtitles").assertIsFocused()
+        press(Key.DirectionDown); rule.onNodeWithText("Quality").assertIsFocused()
+        // OK opens the page, on the row in force.
+        press(Key.DirectionCenter); rule.onNodeWithText("Auto").assertIsFocused()
         // Twelve rows are more than the drawer shows at once: each one scrolls into view as the remote reaches it.
-        val rows = listOf("Auto", "Original (4K)", "4K · 40 Mbps", "4K · 25 Mbps", "4K · 15 Mbps", "1080p · 20 Mbps", "1080p · 12 Mbps", "1080p · 8 Mbps", "1080p · 5 Mbps", "720p · 4 Mbps")
+        val rows = listOf("Original (4K)", "4K · 40 Mbps", "4K · 25 Mbps", "4K · 15 Mbps", "1080p · 20 Mbps", "1080p · 12 Mbps", "1080p · 8 Mbps", "1080p · 5 Mbps", "720p · 4 Mbps")
         for (label in rows) { press(Key.DirectionDown); rule.onNodeWithText(label).assertIsFocused().assertIsDisplayed() }
         press(Key.DirectionCenter)
         assertEquals(listOf(QualityChoice.Cap(720, 4_000)), chosen.map { it.choice })
         assertEquals("720p · 4 Mbps", chosen.single().label)
-        // The focus stays on the row that was chosen, and Up walks back through the section.
+        // The focus stays on the row that was chosen, and the rest of the ladder is below it.
         rule.onNodeWithText("720p · 4 Mbps").assertIsFocused()
         press(Key.DirectionDown); rule.onNodeWithText("720p · 2.8 Mbps").assertIsFocused().assertIsDisplayed()
         press(Key.DirectionDown); rule.onNodeWithText("480p · 1.4 Mbps").assertIsFocused().assertIsDisplayed()
         // What a converted quality costs is said under the rows (scrolled to with them).
         rule.onNodeWithText(QualityPolicy.CONVERTED_NOTE).assertExists()
-        press(Key.DirectionUp, 11); rule.onNodeWithText("Auto").assertIsFocused().assertIsDisplayed()
+        // Left goes back to the menu, on the row that opened the page.
+        press(Key.DirectionLeft); rule.onNodeWithText("Quality").assertIsFocused()
+        rule.onNodeWithText("480p · 1.4 Mbps").assertDoesNotExist()
     }
 
-    @Test fun aTitleWithoutLowerQualitiesHasNoQualitySection() {
+    @Test fun aTitleWithoutLowerQualitiesHasNoQualityRow() {
         tv { SettingsDrawer(film.copy(quality = emptyList()), SettingsActions(), remember { FocusRequester() }, remember { FocusRequester() }, remember { FocusRequester() }) }
-        rule.onNodeWithText("QUALITY").assertDoesNotExist()
+        rule.onNodeWithText("Quality").assertDoesNotExist()
         rule.onNodeWithText(QualityPolicy.CONVERTED_NOTE).assertDoesNotExist()
         rule.onNodeWithText("Auto").assertDoesNotExist()
     }

@@ -170,6 +170,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     var backHint by remember { mutableStateOf(false) }
     var backHintShown by remember { mutableStateOf(false) }
     var shortcutsOpen by remember { mutableStateOf(false) }
+    /** The settings drawer's answer to Back (a page returns to its menu); see [DrawerBack]. */
+    val drawerBack = remember { DrawerBack() }
     val ok = remember { OkPress() }
     val room = s.room
     val inRoom = s.roomCode != null
@@ -240,7 +242,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                     when (action) {
                         BackAction.CloseAbout -> vm.closeAbout()
                         BackAction.DismissUpNext -> { vm.dismissUpNext(); if (controls) vm.hideOverlay() }
-                        BackAction.HideOverlay -> vm.hideOverlay()
+                        // On one of the drawer's pages Back returns to its menu; on the menu it closes the drawer.
+                        BackAction.HideOverlay -> if (!(s.overlay == Overlay.Menu && drawerBack.handler?.invoke() == true)) vm.hideOverlay()
                         BackAction.AskLeaveRoom -> vm.askLeaveRoom()
                         BackAction.CommitNumber -> vm.commitNumber()
                         BackAction.LastChannelWindow -> {
@@ -388,7 +391,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             exit = slideOutHorizontally { it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            PlayerMenu(vm, s, ps, canMinimise = onMinimise != null)
+            PlayerMenu(vm, s, ps, canMinimise = onMinimise != null, back = drawerBack)
         }
         if (shortcutsOpen) RemoteShortcutDialog(s.live && !s.bufferTimeshift, inRoom) { shortcutsOpen = false }
     }
@@ -692,7 +695,7 @@ internal fun StreamInfoCard(lines: List<StreamInfoLine>, noDetails: Boolean, onD
 
 /** Menu: audio track · subtitles · quality · aspect ratio · sleep timer · about this title · stream info. Every track is listed; undecodable ones are disabled. */
 @Composable
-private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean) {
+private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean, back: DrawerBack) {
     val t = LocalThemeTokens.current
     val first = remember { FocusRequester() }
     val menuScope=rememberCoroutineScope()
@@ -728,8 +731,16 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
     val inRoom = s.roomCode != null
     // No archive or Go Live in a room: it stays on the room clock.
     val isChannel = s.descriptor?.id?.startsWith("ch:") == true && !inRoom
+    val sources = remember(s.sourceOptions, s.sourceOffers, s.descriptor?.variantId) {
+        if (inRoom || isChannel) emptyList() else sourceChoices(s.sourceOptions, s.sourceOffers, s.descriptor?.variantId)
+    }
+    val playingFrom = sources.firstOrNull { it.current }?.label
     SettingsDrawer(
         SettingsModel(
+            nowTitle = s.descriptor?.let(::drawerTitle),
+            nowFacts = s.descriptor?.let { drawerFacts(it, playingFrom) },
+            sources = sources,
+            sourceSwitching = s.sourceSwitching,
             roomCode = s.roomCode,
             roomMembers = room?.members?.size ?: 0,
             roomLocked = room?.controlsLocked == true,
@@ -766,6 +777,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             onRoomControls = { roomTools = true },
             onRewind = vm::openRewind,
             onGoLive = vm::goLive,
+            onSource = { choice -> vm.switchSource(choice.sourceId, choice.id.takeIf { !choice.otherApp }, choice.label) },
             onAudio = { tr, opener ->
                 trackMessage = null
                 if (vm.player.audioTrackNeedsConfirmation(tr)) { vm.player.pause(); confirmOpener = opener; confirmation = tr }
@@ -795,6 +807,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
         streamInfoOpener = infoOpener,
         inviteOpener = inviteOpener,
         aboutOpener = aboutOpener,
+        back = back,
     )
     sceneAt?.let { at ->
         var name by remember { mutableStateOf("") }

@@ -6,6 +6,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.MediaItem
 import com.streamhub.tv.core.data.model.TitleDetail
+import com.streamhub.tv.core.data.model.PlaybackOptions
+import com.streamhub.tv.core.data.handoff.HandoffResult
+import com.streamhub.tv.core.data.model.SourceBadge
 import com.streamhub.tv.core.data.repo.LocalPrefs
 import com.streamhub.tv.core.data.repo.MeRepository
 import com.streamhub.tv.core.data.repo.ProfileFilterStore
@@ -200,6 +203,21 @@ data class PlayerScreenState(
     val aboutFrom: AboutOpener = AboutOpener.Menu,
     /** The row that takes focus when the settings drawer comes up. */
     val menuFocus: MenuFocus = MenuFocus.First,
+    /**
+     * Where else the title on screen plays, for the drawer's Source page: StreamHub's own copies
+     * (GET /playback/options) and the title's sources as its page lists them (the apps that have it,
+     * and the quality each library copy is in; see [sourceChoices]).
+     * Null until known, and for channels, recordings and rooms, which have no Source page.
+     */
+    val sourceOptions: PlaybackOptions? = null,
+    val sourceOffers: List<SourceBadge> = emptyList(),
+    /**
+     * The id [sourceOffers] were asked for, which a hand-off is resolved with: the title's own for a
+     * film; for an episode, its show's (the apps open on the show, an episode has no TMDB id here).
+     */
+    val sourceOffersId: String? = null,
+    /** A switch of source is resolving: the Source page waits for it. */
+    val sourceSwitching: Boolean = false,
 ) {
     /** Position in the title for a position of the player. */
     fun titlePositionMs(playerPositionMs: Long): Long = playerPositionMs + streamStartMs
@@ -577,6 +595,7 @@ class PlayerViewModel @Inject constructor(
         flow = UpNextFlow.State()
         val plan = UpNextFlow.plan(d, currentRequest, inRoom)
         _state.update { it.copy(descriptor=d, live=d.live, message=null, bufferError=null, bufferBusy=d.bufferAvailable, upNext=plan, skipIntroTo=null, skipCredits=false, upNextCard=null, stillWatching=false) }
+        loadSources(d)
         // A new stream's first wait for data is its start, not a stall.
         playedSinceSeek = false
         noteQuality(d)
@@ -1832,6 +1851,96 @@ class PlayerViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(retrying = false, qualitySwitching = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
+            }
+        }
+    }
+
+    /** The title the Source page was last filled for, so a quality switch or Try again doesn't ask again. */
+    private var sourcesFor: String? = null
+
+    /**
+     * Fills the Source page for [d]: the copies StreamHub plays itself and the streaming apps that
+     * have the title. Asked once per title, in the background; a failure leaves the page out rather
+     * than saying anything, since playback itself is fine.
+     */
+    private fun loadSources(d: PlaybackDescriptor) {
+        if (d.live || seat != null || d.id.startsWith("ch:") || d.id.startsWith("rec:")) {
+            sourcesFor = null
+            _state.update { it.copy(sourceOptions = null, sourceOffers = emptyList()) }
+            return
+        }
+        if (sourcesFor == d.id) return
+        sourcesFor = d.id
+        _state.update { it.copy(sourceOptions = null, sourceOffers = emptyList(), sourceOffersId = null) }
+        // Other copies and the apps are known under a title's TMDB id: a film is played by it, an
+        // episode (a library row) is not, so its show's stands in for the apps.
+        val offersId = if (d.id.startsWith("tmdb:")) d.id else d.show?.id?.takeIf { it.startsWith("tmdb:") }
+        viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            val options = quietly { api.playbackOptions(d.id) }
+            val offers = offersId?.let { id -> quietly { api.title(id).sources } }.orEmpty()
+            if (sessions.current().catalogScope() != owner || sourcesFor != d.id) return@launch
+            _state.update { it.copy(sourceOptions = options, sourceOffers = offers, sourceOffersId = offersId) }
+        }
+    }
+
+    private suspend fun <T> quietly(block: suspend () -> T): T? =
+        try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
+     * The Source page's choice. Another of StreamHub's copies ([variantId]) is resolved at the
+     * current position and replaces the stream on screen, as a quality switch does; the remembered
+     * quality is applied to it afresh. Another app's copy (no variant) resolves to a hand-off:
+     * playback stops, that app opens on the title, and the player closes. When the switch is
+     * refused, what was playing keeps playing and the viewer is told.
+     */
+    fun switchSource(sourceId: String, variantId: String?, label: String) {
+        if (seat != null) return
+        val s = _state.value
+        val stale = s.descriptor ?: return
+        if (stale.live || s.sourceSwitching || s.qualitySwitching) return
+        // Another app's copy is asked for under the id its offer came from (an episode's show).
+        val id = if (variantId == null) s.sourceOffersId ?: stale.id else stale.id
+        val request = PlaybackRequest(id = id, sourceId = sourceId, variantId = variantId, allowUnverifiedAudio = variantId != null)
+        val resumeAt = playbackPosition(stale)
+        attachJob?.cancel(); rewindJob?.cancel(); scrubJob?.cancel()
+        _state.update { it.copy(sourceSwitching = true, message = null, scrubTargetMs = null) }
+        attachJob = viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            try {
+                val fresh = coordinator.resolveAgain(if (variantId != null) positioned(request, resumeAt) else request)
+                currentCoroutineContext().ensureActive()
+                if (sessions.current().catalogScope() != owner) return@launch
+                if (fresh.mode == PlaybackMode.HANDOFF) {
+                    val handoff = fresh.handoff
+                    // Not installed here: the hand-off would only have a QR code to show, which has no place
+                    // over the picture. What is playing stays, and the viewer is told.
+                    if (handoff == null || launcher.launch(handoff, label) is HandoffResult.ShowQr) {
+                        _state.update { it.copy(sourceSwitching = false) }
+                        flash("$label isn't installed on this TV.", QUALITY_NOTICE_MS)
+                        return@launch
+                    }
+                    // The app is opening on the title: this player gives its stream back and closes.
+                    stopCurrentPlayback()
+                    _exit.tryEmit(Unit)
+                    return@launch
+                }
+                releaseCurrentBuffer()
+                // A new file: what was learnt about the old one (converted only, the cap applied) starts over.
+                currentRequest = request
+                fileRequest = null
+                convertedOnly = null
+                capAppliedFor = null
+                start(fresh, resumeAt)
+                _state.update { it.copy(sourceSwitching = false) }
+                applyRememberedCap()
+                flash("Playing from $label", QUALITY_NOTICE_MS)
+            } catch (e: CancellationException) {
+                _state.update { it.copy(sourceSwitching = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(sourceSwitching = false) }
+                flash("Couldn't switch to $label. ${ApiErrors.describe(e).title}.", QUALITY_NOTICE_MS)
             }
         }
     }

@@ -67,3 +67,79 @@ fun clock(ms: Long): String {
     val s = ms.coerceAtLeast(0) / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
+
+/**
+ * The settings drawer's heading for [d]: a film's name; an episode as "Show · S2 E1", which says
+ * which one without the episode's own name (that is on the controls).
+ */
+internal fun drawerTitle(d: PlaybackDescriptor): String {
+    val show = d.show?.title?.takeIf { it.isNotBlank() } ?: return d.title
+    val se = listOfNotNull(d.seasonNumber?.let { "S$it" }, d.episodeNumber?.let { "E$it" }).joinToString(" ")
+    return if (se.isEmpty()) show else "$show · $se"
+}
+
+/** A picture's size class as people say it: 4K, 1080p, 720p, SD. A scope film (3840×1600) is still 4K. */
+internal fun resolutionLabel(width: Int?, height: Int?): String? {
+    val w = width ?: 0
+    val h = height ?: 0
+    return when {
+        w >= 3200 || h >= 2000 -> "4K"
+        w >= 1700 || h >= 1000 -> "1080p"
+        w >= 1200 || h >= 700 -> "720p"
+        w > 0 || h > 0 -> "SD"
+        else -> null
+    }
+}
+
+/** Channels as a speaker layout: 2 → Stereo, 6 → 5.1, 8 → 7.1. */
+internal fun channelsLabel(channels: Int?): String? = when (channels) {
+    null, 0 -> null
+    1 -> "Mono"
+    2 -> "Stereo"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> "$channels ch"
+}
+
+/**
+ * The drawer's line under the heading: where the stream comes from and what it is, from the
+ * server's probe ("Plex · 4K HDR · 5.1"). What the probe doesn't know is left out; null when it
+ * knows nothing.
+ */
+internal fun drawerFacts(d: PlaybackDescriptor, sourceName: String? = null): String? {
+    val info = d.mediaInfo
+    val video = info?.video
+    val picture = listOfNotNull(
+        resolutionLabel(video?.width, video?.height),
+        when (video?.dynamicRange) { "hdr10" -> "HDR"; "hlg" -> "HLG"; else -> null },
+    ).joinToString(" ").ifEmpty { null }
+    return listOfNotNull(sourceName ?: info?.sourceName, picture, channelsLabel(info?.audio?.channels))
+        .joinToString(" · ").ifEmpty { null }
+}
+
+/**
+ * The Source page's rows: StreamHub's own copies first (the one on screen ticked), then the
+ * streaming apps. A copy is told from another of the same source by its provider label, and by its
+ * quality when the title's sources name one. [current] is the variant being played. [sources] are
+ * the title's own (TitleDetail.sources): the apps among them are offered when the household's plan
+ * covers them (never a store's rent or buy page).
+ */
+internal fun sourceChoices(options: com.streamhub.tv.core.data.model.PlaybackOptions?, sources: List<com.streamhub.tv.core.data.model.SourceBadge>, current: String?): List<SourceChoice> {
+    val own = options?.options.orEmpty()
+    val qualities = sources.filter { it.playableInApp && !it.quality.isNullOrBlank() }.associate { it.sourceId to it.quality!! }
+    val offers = sources.filter { !it.playableInApp && it.kind in OTHER_APP_KINDS }
+    val playing = current?.takeIf { v -> own.any { it.variantId == v } } ?: options?.automaticVariantId
+    val here = own.map { o ->
+        val detail = listOfNotNull(qualities[o.sourceId], o.providerLabel.takeIf { it.isNotBlank() && !it.equals(o.sourceName, true) })
+            .distinct().joinToString(" · ").ifEmpty { null }
+        SourceChoice(o.variantId, o.sourceName, detail, otherApp = false, current = o.variantId == playing, sourceId = o.sourceId)
+    }
+    val apps = offers.distinctBy { it.sourceId }.map { b ->
+        val detail = when (b.kind) { "flatrate" -> "Included with your plan"; "free" -> "Free"; "ads" -> "Free with ads"; else -> null }
+        SourceChoice(b.sourceId, b.name, detail, otherApp = true)
+    }
+    return here + apps
+}
+
+/** Hand-off sources the Source page offers: streaming apps, not a store's rent or buy page. */
+internal val OTHER_APP_KINDS = setOf("flatrate", "free", "ads")
