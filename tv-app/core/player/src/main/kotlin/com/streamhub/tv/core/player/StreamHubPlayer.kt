@@ -148,7 +148,11 @@ class StreamHubPlayer(
         .setReadTimeoutMs(LoadingPolicy.READ_TIMEOUT_MS)
         .setUserAgent(DEFAULT_UA)
 
-    private val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory, streamExtractors())
+    private val mediaSourceFactory = DefaultMediaSourceFactory(
+        httpFactory,
+        // A 4K Blu-ray's Dolby Vision this TV has no decoder for plays as the HDR10 picture it carries (DolbyVisionBaseLayer).
+        BaseLayerExtractorsFactory(streamExtractors()) { DolbyVisionBaseLayer.deviceDecodes(context, it) },
+    )
         .setLoadErrorHandlingPolicy(RefusalAwareLoadErrorPolicy(6))
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
