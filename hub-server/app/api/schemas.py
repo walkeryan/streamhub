@@ -45,6 +45,14 @@ class _M(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class _Known(_M):
+    """A model that is sent without the fields nobody knows: absent, not null."""
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
 class Error(_M):
     remembered_edition_changed: bool | None = None
     code: str
@@ -360,6 +368,17 @@ class TitleParent(_M):
     episode_title: str | None = Field(default=None, description="The episode's own name, without the release line")
 
 
+class MediaQuality(_Known):
+    """The picture and sound of the best copy that plays here (see services/video_quality.py)."""
+
+    resolution: Literal["4k", "1080p", "720p", "sd"] | None = None
+    width: int | None = None
+    height: int | None = None
+    dynamic_range: Literal["dolby_vision", "hdr10_plus", "hdr10", "hlg", "sdr"] | None = None
+    audio_channels: int | None = None
+    atmos: bool | None = None
+
+
 class TitleDetail(Tile):
     resume_position_ms: int = 0
     overview: str = ""
@@ -374,6 +393,7 @@ class TitleDetail(Tile):
     parent: TitleParent | None = None
     content_rating: str | None = None
     release_date: str | None = None
+    media_quality: MediaQuality | None = None
 
 
 class TitleActivityEntry(_M):
@@ -699,14 +719,6 @@ class AudioTrack(_M):
     channels: int | None = None
     title: str | None = None
     default: bool = False
-
-
-class _Known(_M):
-    """A model that is sent without the fields nobody knows: absent, not null."""
-
-    @model_serializer(mode="wrap")
-    def _leave_out_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return {key: value for key, value in handler(self).items() if value is not None}
 
 
 class MediaInfoVideo(_Known):

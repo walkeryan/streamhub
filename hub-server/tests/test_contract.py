@@ -87,6 +87,7 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "Room": ["public", "is_member"],
         "RoomCreate": ["public"],
         "Settings": ["home_networks", "home_shelves", "home_shelves_unknown"],
+        "MediaQuality": ["resolution", "width", "height", "dynamic_range", "audio_channels", "atmos"],
         "SwitchableUser": ["pin_arrows", "pin_kind"],
         "User": ["pin_arrows", "pin_kind"],
         "Profile": ["pin_arrows", "pin_kind"],

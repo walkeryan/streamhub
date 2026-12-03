@@ -553,6 +553,17 @@ async def upsert_titles(db: Database, rows: list[dict[str, Any]]) -> None:
                 (kept.is_(None), ex.extra),
                 else_=func.json_set(ex.extra, "$.probe", func.json(kept)),
             )
+            # So are a Plex file's stream details (HDR, Atmos): only a detail request lists them, and a
+            # listing without them must not erase what the title page learned. They name the file they
+            # describe (``media_id``), so a replaced file does not inherit them (see video_quality).
+            old_streams = func.json_extract(Title.extra, "$.av_streams")
+            set_["extra"] = case(
+                (
+                    func.json_extract(ex.extra, "$.av_streams").is_(None) & old_streams.is_not(None),
+                    func.json_set(set_["extra"], "$.av_streams", func.json(old_streams)),
+                ),
+                else_=set_["extra"],
+            )
             release_path = "$.originally_available_at"
             old_release = func.json_extract(Title.extra, release_path)
             set_["extra"] = case(

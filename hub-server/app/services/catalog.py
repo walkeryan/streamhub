@@ -59,6 +59,7 @@ from app.services.tiles import (
     row_to_item,
     sort_badges,
 )
+from app.services.video_quality import best_quality, quality_of
 
 log = logging.getLogger(__name__)
 
@@ -534,7 +535,51 @@ class CatalogService:
         released = (row.extra or {}).get("originally_available_at")
         if isinstance(released, str) and released:
             tile["release_date"] = released
+        tile["media_quality"] = self._media_quality([row], ctx)
         return tile
+
+    async def _with_streams(self, rows: list[Title], ctx: TileContext) -> list[Title]:
+        """``rows`` with the stream details a library listing leaves out, asked for once per file.
+
+        A Plex listing gives a file's size but not its streams (Dolby Vision, HDR, Atmos); only a
+        detail request does, which opening the copy's own page makes anyway (``refresh_detail``). A
+        film opened under its TMDB id asks here instead, for at most two copies and three seconds; the
+        answer is stored, so later visits read it. A listing that names its media (``av.media_id``)
+        and has no ``av_streams`` is the only one asked.
+        """
+
+        def missing(row: Title) -> bool:
+            extra = row.extra or {}
+            av = extra.get("av")
+            return (
+                row.kind in ("movie", "vod", "episode")
+                and isinstance(av, dict)
+                and bool(av.get("media_id"))
+                and not extra.get("av_streams")
+                and row.source_id in ctx.sources
+                and ctx.is_in_app(ctx.sources[row.source_id].type)
+            )
+
+        wanted = [row for row in rows if missing(row)][:2]
+        if not wanted:
+            return rows
+        try:
+            async with asyncio.timeout(3):
+                fresh = await asyncio.gather(*(self.refresh_detail(row) for row in wanted))
+        except TimeoutError:
+            return rows
+        by_id = {row.id: row for row in fresh}
+        return [by_id.get(row.id, row) for row in rows]
+
+    @staticmethod
+    def _media_quality(rows: list[Title], ctx: TileContext) -> dict[str, Any] | None:
+        """The picture and sound of the best copy among ``rows`` that plays in the app (4K, HDR, Atmos).
+
+        Read from stored rows only: what the library server said at sync, a Plex detail request,
+        or a media probe (see services/video_quality.py). A copy another app opens is not counted.
+        """
+        playable = [r for r in rows if r.source_id in ctx.sources and ctx.is_in_app(ctx.sources[r.source_id].type)]
+        return best_quality(quality_of(r.extra, r.quality) for r in playable)
 
     async def _parent(self, row: Title, ctx: TileContext) -> tuple[dict[str, Any] | None, Title | None]:
         """The show and season a season or episode of one library copy belongs to, and its place in the season.
@@ -723,6 +768,7 @@ class CatalogService:
             tile["progress_pct"] = ctx.progress_pct(hub, *refs)
             detail = await self._lib_detail(primary, ctx, base=tile)
             detail["id"] = hub
+            detail["media_quality"] = self._media_quality(await self._with_streams(matches, ctx), ctx)
             return detail
         # Seasons and episodes from every library copy of the series (see _merged_seasons), else none.
         shows = [m for m in matches if m.kind in ("show", "series")]
@@ -730,6 +776,7 @@ class CatalogService:
             detail["seasons"], detail["episodes"] = await self._merged_seasons(shows, ctx)
         if not detail.get("poster") and matches:
             detail["poster"] = ctx.title_tile(matches[0])["poster"]
+        detail["media_quality"] = self._media_quality(await self._with_streams(matches, ctx), ctx)
         return detail
 
     async def actor_filmography(self, actor: int, profile_id: str, kind: str, page: int) -> dict[str, Any]:
