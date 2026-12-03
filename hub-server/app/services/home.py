@@ -17,7 +17,7 @@ from app.services.errors import Conflict, Forbidden, NotFound
 from app.services.playback import PlaybackResolver
 from app.services.recommendations import recommendations
 from app.services.sources import SourceService
-from app.services.tiles import TileContext, meta_tile
+from app.services.tiles import TileContext, badge_for_source, meta_tile, sort_badges
 from app.services.user_state import HOME_ROWS, HomeLayoutService, ProgressService, WatchlistService
 
 log = logging.getLogger(__name__)
@@ -92,23 +92,33 @@ class HomeService:
         return out[:20], title
 
     async def trending(self, ctx: TileContext, limit: int = 20) -> list[dict[str, Any]]:
+        """The metadata provider's trending titles, badged from what is stored.
+
+        Library copies are matched for the whole row at once (as Discover does) and hand-off
+        offers come from the stored ones; stale offers are refreshed in the background. Home
+        never waits on one provider lookup per title.
+        """
         if not self._meta.enabled:
             return []
         metas = await self._meta.trending(limit)
+        matches = await self._availability.library_matches_many(metas, general=True)
+        handoff = await self._availability.cached_handoff_badges(
+            [(m.media_type, m.tmdb_id) for m in metas], ctx.sources
+        )
         out = []
         for m in metas:
-            badges, _ = await self._availability.badges_for(
-                m.media_type,
-                tmdb_id=m.tmdb_id,
-                imdb_id=None,
-                title=m.title,
-                year=m.year,
-                sources=ctx.sources,
-                is_in_app=ctx.is_in_app,
-                general=True,
-            )
             hub = ids.tmdb_id(m.media_type, m.tmdb_id)
-            out.append(meta_tile(m, badges, ctx.favorites, ctx.progress_pct(hub)))
+            badges = [
+                badge_for_source(
+                    ctx.sources[row.source_id],
+                    in_app=ctx.is_in_app(ctx.sources[row.source_id].type),
+                    quality=row.quality,
+                )
+                for row in matches.get(hub, [])
+                if row.source_id in ctx.sources
+            ]
+            badges += handoff.get((m.media_type, m.tmdb_id), [])
+            out.append(meta_tile(m, sort_badges(badges, ctx.sources), ctx.favorites, ctx.progress_pct(hub)))
         return out
 
     @staticmethod

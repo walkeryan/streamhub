@@ -11,6 +11,9 @@ Badges are ordered: in-app playable first (by source priority), then hand-off se
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, delete, or_, select, true
@@ -24,12 +27,19 @@ from app.services.adult import general_audience
 from app.services.tiles import badge_for_source, sort_badges
 
 ATTRIBUTION = "Availability data by JustWatch"
+OFFERS_FRESH_S = 24 * 3600
+# Titles whose offers one background refresh fetches; Trending is twenty.
+OFFERS_REFRESH_BATCH = 40
+
+log = logging.getLogger(__name__)
 
 
 class AvailabilityService:
     def __init__(self, db: Database, meta: MetadataProvider) -> None:
         self._db = db
         self._meta = meta
+        self._attempted: dict[tuple[str, int, str], float] = {}
+        self._refreshing: set[asyncio.Task[None]] = set()
 
     async def library_matches(
         self,
@@ -157,7 +167,7 @@ class AvailabilityService:
                     )
                 ).scalars()
             )
-        fresh = rows and (utcnow() - rows[0].fetched_at).total_seconds() < 24 * 3600
+        fresh = rows and (utcnow() - rows[0].fetched_at).total_seconds() < OFFERS_FRESH_S
         if fresh or not self._meta.enabled:
             return rows
         offers = await self._meta.watch_providers(media_type, tmdb_id, region)
@@ -191,17 +201,24 @@ class AvailabilityService:
             return []
         async with self._db.session() as s:
             reg = {r.key: r for r in (await s.execute(select(ServiceRegistry))).scalars()}
-        badges: list[dict[str, Any]] = []
         offers_by_region: dict[str, list[Availability]] = {}
+        for svc in services:
+            region = svc.region or "US"
+            if reg.get(svc.service_key or "") is not None and region not in offers_by_region:
+                offers_by_region[region] = await self.provider_offers(media_type, tmdb_id, region)
+        return self._handoff_from_offers(services, reg, offers_by_region)
+
+    @staticmethod
+    def _handoff_from_offers(
+        services: list[Source], reg: dict[str, ServiceRegistry], offers_by_region: dict[str, list[Availability]]
+    ) -> list[dict[str, Any]]:
+        badges: list[dict[str, Any]] = []
         for svc in services:
             row = reg.get(svc.service_key or "")
             if row is None:
                 continue
-            region = svc.region or "US"
-            if region not in offers_by_region:
-                offers_by_region[region] = await self.provider_offers(media_type, tmdb_id, region)
             pids = {int(x) for x in row.tmdb_provider_ids or []}
-            hits = [o for o in offers_by_region[region] if o.provider_id in pids]
+            hits = [o for o in offers_by_region.get(svc.region or "US", []) if o.provider_id in pids]
             if hits:
                 best = min(
                     hits,
@@ -213,6 +230,73 @@ class AvailabilityService:
                 )
                 badges.append(badge_for_source(svc, in_app=False, kind=best.kind))
         return badges
+
+    async def cached_handoff_badges(
+        self, titles: list[tuple[str, int]], sources: dict[str, Source]
+    ) -> dict[tuple[str, int], list[dict[str, Any]]]:
+        """Hand-off badges for many titles from the stored offers alone, in two queries.
+
+        For listings that must not wait on the metadata provider (Home's Trending row). Offers
+        that are missing or older than a day are fetched in the background, so a later listing
+        shows them; until then such a title simply carries no hand-off badge.
+        """
+        services = [s for s in sources.values() if s.type == SourceType.STREAMING_SERVICE.value and s.enabled]
+        if not services or not titles:
+            return {}
+        regions = {svc.region or "US" for svc in services}
+        async with self._db.session() as s:
+            reg = {r.key: r for r in (await s.execute(select(ServiceRegistry))).scalars()}
+            stored = list(
+                (
+                    await s.execute(
+                        select(Availability).where(
+                            Availability.media_type.in_({media_type for media_type, _ in titles}),
+                            Availability.tmdb_id.in_({tmdb_id for _, tmdb_id in titles}),
+                            Availability.region.in_(regions),
+                        )
+                    )
+                ).scalars()
+            )
+        offers: dict[tuple[str, int, str], list[Availability]] = {}
+        for row in stored:
+            offers.setdefault((row.media_type, row.tmdb_id, row.region), []).append(row)
+        stale: list[tuple[str, int, str]] = []
+        out: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        for media_type, tmdb_id in titles:
+            by_region = {}
+            for region in regions:
+                rows = offers.get((media_type, tmdb_id, region), [])
+                by_region[region] = rows
+                if not rows or (utcnow() - rows[0].fetched_at).total_seconds() >= OFFERS_FRESH_S:
+                    stale.append((media_type, tmdb_id, region))
+            out[(media_type, tmdb_id)] = self._handoff_from_offers(services, reg, by_region)
+        if stale and self._meta.enabled:
+            self._refresh_later(stale)
+        return out
+
+    def _refresh_later(self, keys: list[tuple[str, int, str]]) -> None:
+        now = time.monotonic()
+        # A title with no offers stores no rows, so it would look stale on every request: one attempt
+        # per title and region a day is enough, whatever the answer was.
+        for key, at in list(self._attempted.items()):
+            if now - at >= OFFERS_FRESH_S:
+                del self._attempted[key]
+        wanted = [key for key in keys if key not in self._attempted][:OFFERS_REFRESH_BATCH]
+        if not wanted:
+            return
+        for key in wanted:
+            self._attempted[key] = now
+
+        async def refresh() -> None:
+            for media_type, tmdb_id, region in wanted:
+                try:
+                    await self.provider_offers(media_type, tmdb_id, region)
+                except Exception as exc:  # a background nicety: never an error anyone sees
+                    log.debug("offer refresh failed", extra={"err": type(exc).__name__})
+
+        task = asyncio.create_task(refresh())
+        self._refreshing.add(task)
+        task.add_done_callback(self._refreshing.discard)
 
     async def badges_for(
         self,
