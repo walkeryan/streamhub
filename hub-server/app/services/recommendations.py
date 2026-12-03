@@ -7,7 +7,6 @@ from math import log
 from typing import Any
 
 from sqlalchemy import Integer, and_, cast, func, or_, select, tuple_
-from sqlalchemy.orm import aliased
 
 from app.infra.models import Profile, Progress, RecommendationVote, Source, Title
 from app.services.adult import general_audience
@@ -130,17 +129,15 @@ async def recommendations(
     )
     # Exclude every recorded title for this profile, not just the recent seed window.
     watched_rows = select(Title.id).join(Progress, title_ref_match()).where(Progress.profile_id == profile_id)
-    child, parent = aliased(Title), aliased(Title)
-    parents = (
-        select(parent.id)
-        .join(child, and_(parent.source_id == child.source_id, parent.ext_id == child.parent_ext_id))
-        .where(child.id.in_(watched_rows))
-    )
-    grandparents = (
-        select(parent.id)
-        .join(child, and_(parent.source_id == child.source_id, parent.ext_id == child.parent_ext_id))
-        .where(child.id.in_(parents))
-    )
+    # The table, not the mapped class. A request's scopes (removed titles, watch permissions,
+    # parental limits) attach to every mapped mention of a title, and on a joined alias they are
+    # written against the outer query's title: that ties these sets to each catalog row, and the
+    # query no longer finishes on a large library. The outer query carries the scopes; these
+    # sets only name what was watched.
+    child, parent = Title.__table__.alias("watched_child"), Title.__table__.alias("watched_parent")
+    lineage_of = and_(parent.c.source_id == child.c.source_id, parent.c.ext_id == child.c.parent_ext_id)
+    parents = select(parent.c.id).select_from(parent.join(child, lineage_of)).where(child.c.id.in_(watched_rows))
+    grandparents = select(parent.c.id).select_from(parent.join(child, lineage_of)).where(child.c.id.in_(parents))
     family = watched_rows.union(parents, grandparents)
     # Materializable membership sets avoid a correlated OR/EXISTS scan for
     # every catalog row on large libraries.
