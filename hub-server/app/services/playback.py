@@ -382,6 +382,11 @@ def web_vod_plan(probe: dict[str, Any] | None, audio_track: int | None) -> str |
     return "copy"
 
 
+def _own_library(src: Any) -> bool:
+    """Plex or Jellyfin: files the household keeps itself."""
+    return getattr(src, "type", None) in LIBRARY_SOURCE_TYPES
+
+
 def _best_option(options: list[dict[str, Any]], preferred: list[str]) -> dict[str, Any] | None:
     """The source to play without asking: the first (by priority) with preferred audio, else the first."""
     return next((o for o in options if not preferred or o["preferred_audio_available"]), None) or (
@@ -744,7 +749,12 @@ class PlaybackResolver:
                     "audio_tracks": tracks,
                     "preferred_audio_track": wanted,
                     # A probed file's tracks can each be selected, so any of them may satisfy the profile.
-                    "preferred_audio_available": preferred_audio(info, preferred) or wanted is not None,
+                    # A file in the household's own library with no language tag on its audio is a file
+                    # the household chose, not an unknown dub in a provider's catalog: it is not passed
+                    # over for another source. One tagged in other languages only still is.
+                    "preferred_audio_available": preferred_audio(info, preferred)
+                    or wanted is not None
+                    or (not info["audio_verified"] and _own_library(src)),
                 }
             )
         return options
