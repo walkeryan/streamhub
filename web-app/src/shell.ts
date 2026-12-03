@@ -67,6 +67,12 @@ declare global {
 }
 
 /** Called once, before the app renders. Does nothing in an ordinary browser. */
+/** Queries whose answers carry progress or watch state: read again after the TV's player closes. */
+const WATCH_STATE_KEYS = new Set([
+  'home', 'history', 'title', 'title-activity', 'playback-options', 'for-you', 'for-you-together',
+  'favorites', 'watchlist', 'browse', 'browse-shelves', 'search', 'channels', 'live-entry', 'rewind',
+])
+
 export function installShell(): void {
   const bridge = shellBridge()
   if (!bridge) return
@@ -88,10 +94,15 @@ export function installShell(): void {
         bridge.deliverToken(String(id), JSON.stringify(access && profile ? { access, profile } : null))
       }, () => bridge.deliverToken(String(id), 'null'))
     },
-    // The TV's player closed: progress on tiles and rows is read again; the screen stays, and the control
-    // under focus takes the keys again.
+    // The TV's player closed: what shows progress or watch state is read again (Continue Watching,
+    // history, the title and its resume point, tiles' progress bars), not every query the app holds;
+    // the screen stays, and the control under focus takes the keys again.
     // A mini player bar it had is gone with it.
-    playbackEnded: () => { useDock.getState().setShell(null); void queryClient.invalidateQueries(); reassertFocus() },
+    playbackEnded: () => {
+      useDock.getState().setShell(null)
+      void queryClient.invalidateQueries({ predicate: (query) => WATCH_STATE_KEYS.has(String(query.queryKey[0])) })
+      reassertFocus()
+    },
     message: (json) => {
       const m = parseShellMessage(json)
       if (!m) return false
