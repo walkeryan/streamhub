@@ -171,3 +171,58 @@ test('coming back up to Play with the remote shows the page from its top again',
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await expect(page.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 })
 })
+
+// Picture and sound badges and the critics' scores (fixtures in src/mocks/fixtures.ts, titleExtras).
+const FILM = '/title/tmdb%3Amovie%3A101'
+
+test('a film shows its picture and sound badges and fresh critic and audience scores', async ({ page }) => {
+  await enter(page, FILM)
+  const meta = page.getByTestId('title-meta')
+  await expect(meta.locator('[data-badge="res"]')).toHaveText('4K')
+  await expect(meta.locator('[data-badge="res"]')).toHaveAttribute('aria-label', '4K Ultra HD')
+  await expect(meta.locator('[data-badge="range"]')).toHaveText('Dolby Vision')
+  await expect(meta.locator('[data-badge="audio"]')).toHaveText('Atmos')
+  // Critic scores replace TMDB's star.
+  await expect(meta.locator('.ds-star')).toHaveCount(0)
+  const scores = page.getByTestId('title-ratings').locator('.tp-score')
+  await expect(scores).toHaveCount(4)
+  await expect(scores.nth(0)).toHaveAttribute('data-source', 'rt_critics')
+  await expect(scores.nth(0)).toHaveAttribute('data-fresh', 'true')
+  await expect(scores.nth(0)).toContainText('93%')
+  await expect(scores.nth(0)).toHaveAttribute('aria-label', 'Rotten Tomatoes critics 93%, fresh')
+  await expect(scores.nth(1)).toContainText('85%')
+  await expect(scores.nth(2)).toHaveAttribute('aria-label', 'IMDb 7.8 out of 10')
+  await expect(scores.nth(3).locator('.tp-score-meta')).toHaveAttribute('data-band', 'good')
+  await expect(page.getByTestId('title-spec')).toContainText('3840 × 1600')
+  // Nothing new takes focus: the remote still starts on Play and moves along the actions.
+  await expect(page.getByTestId('title-play')).toBeFocused()
+  // The version picker says what each copy is.
+  await page.goto(`${FILM}?choose=1`)
+  await expect(page.locator('.source-choice').first()).toContainText('4K · Dolby Vision · Atmos')
+})
+
+test('rotten scores, plain HD and surround read as such; without scores the TMDB star stays', async ({ page }) => {
+  await enter(page, '/title/tmdb%3Amovie%3A104')
+  const meta = page.getByTestId('title-meta')
+  await expect(meta.locator('.tp-badge')).toHaveText(['1080p', 'HDR10', '5.1'])
+  const critics = page.getByTestId('title-ratings').locator('[data-source="rt_critics"]')
+  await expect(critics).toHaveAttribute('data-fresh', 'false')
+  await expect(critics).toHaveAttribute('aria-label', 'Rotten Tomatoes critics 41%, rotten')
+  await expect(page.getByTestId('title-ratings').locator('.tp-score-meta')).toHaveAttribute('data-band', 'bad')
+  await page.goto('/title/tmdb%3Amovie%3A107')
+  await expect(page.getByTestId('title-detail')).toBeVisible()
+  // Stereo SDR at 720p: only the resolution is worth a badge.
+  await expect(page.getByTestId('title-meta').locator('.tp-badge')).toHaveText(['720p'])
+  await expect(page.getByTestId('title-ratings')).toHaveCount(0)
+  await expect(page.getByTestId('title-meta').locator('.ds-star')).toContainText('7.4')
+})
+
+test('on a phone the badges and scores wrap inside the page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await enter(page, FILM)
+  await expect(page.getByTestId('title-ratings')).toBeVisible()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow).toBeLessThanOrEqual(0)
+  const box = await page.getByTestId('title-ratings').boundingBox()
+  expect(box && box.x + box.width).toBeLessThanOrEqual(390)
+})

@@ -364,8 +364,16 @@ function ServerPlaybackSettings() {
   const qc = useQueryClient()
   const toast = useUi((s) => s.toast)
   const [key, setKey] = useState('')
+  const [mdbKey, setMdbKey] = useState('')
   const patch = async (b: Record<string, unknown>) => {
     try { await ok(api.PATCH('/settings', { body: b })); void qc.invalidateQueries({ queryKey: qk.settings }) } catch (e) { toast(e instanceof Error ? e.message : 'Could not save.', 'error') }
+  }
+  const saveMdblist = async (value: string) => {
+    try {
+      await ok(api.PUT('/settings/mdblist_key', { body: { api_key: value } }))
+      setMdbKey(''); void qc.invalidateQueries({ queryKey: qk.settings })
+      toast(value ? 'MDBList key saved.' : 'MDBList key removed.', 'success')
+    } catch (e) { toast(e instanceof Error ? e.message : 'Could not save.', 'error') }
   }
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} />
   if (!data) return <p className="acct-note">Loading…</p>
@@ -386,6 +394,15 @@ function ServerPlaybackSettings() {
         <div className="acct-actions">
           <div style={{ width: '22rem', maxWidth: '100%' }}><FocusableInput focusKey="tmdb:key" label="TMDB API key" type="password" placeholder="Paste a key to replace it" value={key} onChange={setKey} /></div>
           <Button focusKey="tmdb:save" disabled={!key.trim()} onEnter={async () => { await ok(api.PUT('/settings/tmdb_key', { body: { api_key: key.trim() } })); setKey(''); void qc.invalidateQueries({ queryKey: qk.settings }); toast('TMDB key saved.', 'success') }}>Save key</Button>
+        </div>
+      </section>
+      <section className="acct-field">
+        <h3 className="acct-kicker">MDBList API key {data.mdblist_api_key_set ? '(saved)' : '(not set)'}</h3>
+        <p className="acct-small">Rotten Tomatoes, IMDb and Metacritic scores on title pages. A free key from mdblist.com allows 1,000 lookups a day; each title is looked up once a week at most.</p>
+        <div className="acct-actions">
+          <div style={{ width: '22rem', maxWidth: '100%' }}><FocusableInput focusKey="mdblist:key" label="MDBList API key" type="password" placeholder="Paste a key to replace it" value={mdbKey} onChange={setMdbKey} /></div>
+          <Button focusKey="mdblist:save" disabled={!mdbKey.trim()} onEnter={() => void saveMdblist(mdbKey.trim())}>Save key</Button>
+          {data.mdblist_api_key_set && <Button focusKey="mdblist:clear" ghost onEnter={() => void saveMdblist('')}>Remove</Button>}
         </div>
       </section>
       {admin && <RequestManagerSettings configured={!!data.request_manager_configured} />}
@@ -461,6 +478,8 @@ function AboutTab() {
         <SectionHeader title="Data sources" />
         <div className="attr-row"><AttrLogo src="/attribution/tmdb.svg" fallback="TMDB" /><p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div>
         <div className="attr-row"><AttrLogo src="/attribution/justwatch.svg" fallback="JustWatch" /><p>Availability data by JustWatch.</p></div>
+        {/* No logo is shipped for MDBList: its name stands in, as the others do when theirs fails to load. */}
+        <div className="attr-row" data-testid="mdblist-attribution"><strong style={{ minWidth: '5rem' }}>MDBList</strong><p>Ratings data by MDBList. Scores belong to Rotten Tomatoes, IMDb and Metacritic.</p></div>
       </GlassPanel>
       <GlassPanel as="section" className="acct-group">
         <SectionHeader title="Legal notice" meta={d.data ? `Version ${d.data.version}` : undefined} />

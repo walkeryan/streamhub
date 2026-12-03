@@ -3,7 +3,7 @@ import { delay, http, HttpResponse } from 'msw'
 import type { Channel, PlaybackDescriptor, Source, Tile } from '../api/types'
 import {
   DISCLAIMER, EPISODE_NAMES, adultShelf, channelTile, channels, episodesOf, fav, groupLevels, homeRows, profiles, programmesFor, progress, seasonsOf, seedFor, shelfTiles, shelvesOf, showSeed,
-  searchBroadcasts, sources, tileOf, titles, unavailable, withNowNext,
+  searchBroadcasts, sources, tileOf, titleExtras, titles, unavailable, withNowNext,
 } from './fixtures'
 import { mockWatchlist, viewingHandlers, writeMockWatchlist } from './viewing'
 import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } from './requests'
@@ -22,7 +22,7 @@ const editionChoices = new Map<string, { variant: string; track: number | null }
 const hiddenContinue = new Set<string>()
 const accepted = new Set<string>(JSON.parse(sessionStorage.getItem('mock.accepted') ?? '[]') as string[])
 const srcs: Source[] = [...sources]
-let settings = { tmdb_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false }
+let settings = { tmdb_api_key_set: false, mdblist_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false }
 // The shelves Home shows after New Releases, in order; empty = Home chooses. Kept for the tab, like the other fixtures a spec changes.
 const HOME_SHELVES = 'mock.home_shelves'
 const homeShelves = (): string[] => { try { return JSON.parse(sessionStorage.getItem(HOME_SHELVES) ?? '[]') as string[] } catch { return [] } }
@@ -183,7 +183,7 @@ export const handlers = [
       { index: 0, language: 'eng', codec: 'ac3', channels: 6, title: null, default: true },
       { index: 1, language: 'fra', codec: 'aac', channels: 2, title: null, default: false },
     ] : []
-    const options: components['schemas']['PlaybackOption'][] = (tile?.sources ?? []).filter((s) => s.playable_in_app).map((s) => ({ variant_id: `mock:${s.source_id}:${id}`, source_id: s.source_id, source_name: s.name, provider_label: tile?.title ?? id, kind: tile?.kind, audio_languages: audio_tracks.length ? ['eng', 'fra'] : ['eng'], default_audio_language: 'eng', audio_verified: true, audio_evidence: audio_tracks.length ? 'media_probe' : 'audio_track_metadata', preferred_audio_available: true, audio_tracks, preferred_audio_track: audio_tracks.length ? 0 : null }))
+    const options: components['schemas']['PlaybackOption'][] = (tile?.sources ?? []).filter((s) => s.playable_in_app).map((s) => ({ variant_id: `mock:${s.source_id}:${id}`, source_id: s.source_id, source_name: s.name, provider_label: tile?.title ?? id, kind: tile?.kind, audio_languages: audio_tracks.length ? ['eng', 'fra'] : ['eng'], default_audio_language: 'eng', audio_verified: true, audio_evidence: audio_tracks.length ? 'media_probe' : 'audio_track_metadata', preferred_audio_available: true, audio_tracks, preferred_audio_track: audio_tracks.length ? 0 : null, media_quality: titleExtras[id]?.media_quality ?? null }))
     const remembered = editionChoices.get(`${currentProfileId(request)}|${id}`)
     const chosen = remembered ? options.find(o => o.variant_id === remembered.variant) : options[0]
     return HttpResponse.json({ id, preferred_languages: ['eng'], options, automatic_variant_id: chosen?.variant_id ?? null, selection_required: !!remembered && !chosen, remembered: !!remembered, remembered_audio_track: remembered?.track ?? null })
@@ -378,6 +378,7 @@ export const handlers = [
       content_rating: seed.kind === 'show' ? 'TV-14' : 'PG-13', release_date: `${seed.year}-03-14`,
       request_seasons: seed.kind === 'show' && a.requestable ? [1, 2, 3] : [],
       attribution: 'Availability data by JustWatch',
+      ...titleExtras[id],
     })
   }),
   // The household's activity: invented entries for a few fixture titles. A kids profile sees the kids' only.
@@ -639,4 +640,5 @@ export const handlers = [
     return HttpResponse.json(settingsFor(request))
   }),
   http.put(`${B}/settings/tmdb_key`, () => { settings.tmdb_api_key_set = true; return new HttpResponse(null, { status: 204 }) }),
+  http.put(`${B}/settings/mdblist_key`, async ({ request }) => { const body = await request.json() as { api_key?: string }; settings.mdblist_api_key_set = !!body.api_key; return new HttpResponse(null, { status: 204 }) }),
 ]

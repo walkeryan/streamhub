@@ -37,6 +37,21 @@ h1.tp-show { cursor: default; }
 .tp-sub { margin-top: 0.4rem; font-size: var(--fs-sub); font-weight: 650; color: color-mix(in srgb, var(--t-text) 90%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-se { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.8rem; font-size: 0.85rem; color: var(--t-text-muted); }
 .tp-meta { margin-top: 0.7rem; }
+/* Picture and sound badges (4K, Dolby Vision, Atmos) share the content rating's outlined box; the
+   resolution is filled, so the most asked-about fact reads first. */
+.tp-badge { letter-spacing: 0.02em; white-space: nowrap; }
+.tp-badge[data-badge='res'] { background: color-mix(in srgb, var(--t-text) 92%, transparent); color: var(--t-bg); border-color: transparent; }
+/* Critic and audience scores, under the meta line: a drawn mark or label, the score, the source in words. */
+.tp-scores { display: flex; flex-wrap: wrap; gap: 0.45rem 1.2rem; align-items: center; margin: 0.65rem 0 0; padding: 0; list-style: none; font-size: var(--fs-meta); }
+.tp-score { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.tp-score b { color: var(--t-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.tp-score small { color: var(--t-text-muted); font-size: inherit; }
+.tp-score-mark { flex: none; width: 1.2em; height: 1.2em; }
+.tp-score-imdb { background: #f5c518; color: #000; font-weight: 800; font-size: 0.72em; line-height: 1.35; padding: 0.05em 0.35em; border-radius: var(--r-xs); }
+.tp-score-meta { display: inline-grid; place-items: center; min-width: 1.75em; height: 1.45em; padding: 0 0.2em; border-radius: var(--r-xs); font-size: 0.85em; color: #000; }
+.tp-score-meta[data-band='good'] { background: #00ce7a; }
+.tp-score-meta[data-band='mixed'] { background: #ffbd3f; }
+.tp-score-meta[data-band='bad'] { background: #ff6874; }
 
 /* The one orange button with words, then round glass buttons with none. */
 .tp-actions { display: flex; flex-wrap: wrap; gap: var(--gap-md); align-items: center; margin-top: 1.4rem; }
