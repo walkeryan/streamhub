@@ -1,16 +1,25 @@
 package com.streamhub.tv.feature.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,10 +32,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,14 +60,36 @@ import com.streamhub.tv.core.ui.components.GlassPanel
 import com.streamhub.tv.core.ui.components.GlassRow
 import com.streamhub.tv.core.ui.components.GroupLabel
 import com.streamhub.tv.core.ui.components.OnOffPill
-import com.streamhub.tv.core.ui.components.ShChip
+import com.streamhub.tv.core.ui.focus.FocusSurface
 import com.streamhub.tv.core.ui.theme.LocalThemeTokens
 import com.streamhub.tv.core.ui.theme.Tokens
 import kotlinx.coroutines.launch
 import com.streamhub.tv.core.ui.theme.glass
 
+/**
+ * One place this title can be watched from, as the Source page lists it. A copy StreamHub plays
+ * itself is named by its [id], the playback option's variant; a copy in another app (Netflix and the
+ * like) by its source id, and choosing it leaves StreamHub for that app.
+ */
+internal data class SourceChoice(
+    val id: String,
+    /** The source's name: "Plex", "Living room Jellyfin", "Netflix". */
+    val label: String,
+    /** What tells two copies apart: "4K HDR", "1080p · English", "Included with your plan". */
+    val detail: String? = null,
+    val otherApp: Boolean = false,
+    /** The copy on screen now. */
+    val current: Boolean = false,
+    /** The source it belongs to; for another app's copy, the same as [id]. */
+    val sourceId: String = id,
+)
+
 /** Everything the player's settings drawer shows (see [PlayerMenu], which fills it from the screen's state). */
 internal data class SettingsModel(
+    /** What is playing, as the drawer's heading says it ("Garden Stories · S2 E1"); null leaves the heading out. */
+    val nowTitle: String? = null,
+    /** How it reaches this TV, under the heading: source, picture and sound ("Plex · 4K HDR · 5.1"). */
+    val nowFacts: String? = null,
     /** The watch room this playback is in; null outside a room. */
     val roomCode: String? = null,
     val roomMembers: Int = 0,
@@ -63,6 +101,13 @@ internal data class SettingsModel(
     val bufferedSeconds: Int? = null,
     val rewindError: String? = null,
     val bufferError: String? = null,
+    /**
+     * Where else this title plays: the copies StreamHub has and the streaming apps the household
+     * turned on. Fewer than two hides Source (there is nothing to switch to).
+     */
+    val sources: List<SourceChoice> = emptyList(),
+    /** A switch of source is under way: the rows wait for it. */
+    val sourceSwitching: Boolean = false,
     val audioNotice: String? = null,
     val audioBlocked: Boolean = false,
     val trackMessage: String? = null,
@@ -94,6 +139,8 @@ internal class SettingsActions(
     val onRoomControls: () -> Unit = {},
     val onRewind: () -> Unit = {},
     val onGoLive: () -> Unit = {},
+    /** A copy on the Source page was chosen: StreamHub's own plays here from where this one is; another app's opens that app. */
+    val onSource: (SourceChoice) -> Unit = {},
     /** An audio track was chosen; [opener] is its row, for focus to come back to after a confirmation. */
     val onAudio: (TrackOption, FocusRequester) -> Unit = { _, _ -> },
     val onSubtitlesOff: () -> Unit = {},
@@ -112,15 +159,28 @@ internal class SettingsActions(
     val onClose: () -> Unit = {},
 )
 
+/** The drawer's pages: the menu, and the lists its rows open. */
+internal enum class DrawerPage { Menu, Source, Audio, Subtitles, Quality, Sleep }
+
 /**
- * The player's settings drawer in the glass look: a sheet floating at the right edge with the
- * mockup's menu rows (icon, label, value; the accent ring on focus; a tick on the choice in force)
- * under small section captions. [first] takes the drawer's first focus: the room's first action in a
- * room, the archive on a channel, else the first audio track this TV can play (else Subtitles off).
- * [streamInfoOpener] and [inviteOpener] are where focus returns when their dialogs close;
- * [aboutOpener] is the "About this title" row, which takes focus when the drawer comes back after its card.
+ * Back as the drawer answers it. The player's own key handling asks [handler] first while the
+ * drawer is open: on a page, Back returns to the menu (true); on the menu it is not the drawer's
+ * (false), and the player closes the drawer as before.
  */
-@OptIn(ExperimentalLayoutApi::class)
+internal class DrawerBack { var handler: (() -> Boolean)? = null }
+
+/**
+ * The player's settings drawer in the glass look: a sheet at the right edge with what is playing
+ * at its head, then a short menu. Each row says what is in force ("Audio · English 5.1"), so the
+ * drawer answers "what am I watching and how" without opening anything; a row with choices opens
+ * them as a page of their own (Left or Back returns to the menu, on the row that opened it).
+ * Toggles, the aspect and the one-off actions act in place.
+ *
+ * [first] takes the menu's first focus: the room's first action in a room, the archive on a
+ * channel, else the menu's first row. [streamInfoOpener] and [inviteOpener] are where focus
+ * returns when their dialogs close; [aboutOpener] is the "About this title" row, which takes focus
+ * when the drawer comes back after its card.
+ */
 @Composable
 internal fun SettingsDrawer(
     m: SettingsModel,
@@ -130,118 +190,65 @@ internal fun SettingsDrawer(
     inviteOpener: FocusRequester,
     modifier: Modifier = Modifier,
     aboutOpener: FocusRequester = remember { FocusRequester() },
+    back: DrawerBack = remember { DrawerBack() },
+    startPage: DrawerPage = DrawerPage.Menu,
 ) {
     var shortcutsOpen by remember { mutableStateOf(false) }
     val shortcutsOpener = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val t = LocalThemeTokens.current
-    val g = glass
-    val inRoom = m.roomCode != null
-    /** A section above Audio holds the menu's first focus. */
-    val topSection = m.channel || inRoom
-    // Initial focus must land on something focusable: tracks this TV cannot decode are listed but disabled.
-    val firstAudio = m.audioTracks.indexOfFirst { it.supported }
-    val row = Modifier.fillMaxWidth()
+    var page by remember { mutableStateOf(startPage) }
+    /** The page last left, so the menu comes back with focus on the row that opened it. */
+    var cameFrom by remember { mutableStateOf<DrawerPage?>(null) }
+    val openers = remember { DrawerPage.entries.associateWith { FocusRequester() } }
+    fun open(p: DrawerPage) { cameFrom = null; page = p }
+    fun backToMenu(): Boolean {
+        if (page == DrawerPage.Menu) return false
+        cameFrom = page; page = DrawerPage.Menu
+        return true
+    }
+    back.handler = ::backToMenu
+
     GlassPanel(
-        modifier.fillMaxHeight().width(440.dp).padding(top = 14.dp, bottom = 14.dp, end = 14.dp),
+        modifier.fillMaxHeight().width(460.dp).padding(top = 14.dp, bottom = 14.dp, end = 14.dp),
         shape = RoundedCornerShape(20.dp),
         padding = PaddingValues(0.dp),
         verticalArrangement = Arrangement.Top,
     ) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = Tokens.Canvas.SafeMarginY - 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text("Settings", color = g.text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 10.dp, bottom = 6.dp))
-            if (inRoom) {
-                Section("Watch room")
-                Column(Modifier.padding(start = 14.dp, bottom = 6.dp)) {
-                    Text(RoomCode.display(m.roomCode.orEmpty()), color = t.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
-                    Text(
-                        (if (m.roomMembers == 1) "1 person watching" else "${m.roomMembers} people watching") +
-                            if (m.roomLocked) " · only the host controls playback" else "",
-                        color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2,
-                    )
+        // Shared axis: a page slides in from the right and back out to it, the menu the other way.
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = targetState != DrawerPage.Menu
+                val dir = if (forward) 1 else -1
+                (slideInHorizontally(tween(PAGE_MS)) { dir * it / 6 } + fadeIn(tween(PAGE_MS)))
+                    .togetherWith(slideOutHorizontally(tween(PAGE_MS)) { -dir * it / 6 } + fadeOut(tween(PAGE_MS / 2)))
+            },
+            label = "drawer-page",
+        ) { shown ->
+            val body = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = Tokens.Canvas.SafeMarginY - 6.dp)
+                // Left on a page is the way back, as on the TV's own settings; the menu leaves Left alone.
+                .onPreviewKeyEvent { e ->
+                    if (shown == DrawerPage.Menu || e.key != Key.DirectionLeft) false
+                    else { if (e.type == KeyEventType.KeyDown) backToMenu(); true }
                 }
-                GlassRow("Room queue and host", a.onRoomControls, row, icon = GlassIcons.People)
-                if (m.roomHost) {
-                    GlassRow(
-                        if (m.roomLocked) "Let everyone control playback" else "Only I control playback", a.onToggleRoomLock,
-                        row.focusRequester(first), icon = if (m.roomLocked) GlassIcons.Unlock else GlassIcons.Lock,
-                    )
-                    GlassRow("Invite people", a.onInvite, row.focusRequester(inviteOpener), icon = GlassIcons.People)
-                    GlassRow("Leave the room", a.onLeaveRoom, row, icon = GlassIcons.Leave)
-                } else {
-                    GlassRow("Leave the room", a.onLeaveRoom, row.focusRequester(first), icon = GlassIcons.Leave)
-                    GlassRow("Invite people", a.onInvite, row.focusRequester(inviteOpener), icon = GlassIcons.People)
+            Column(body, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                when (shown) {
+                    DrawerPage.Menu -> Menu(m, a, first, openers, ::open, streamInfoOpener, inviteOpener, aboutOpener, shortcutsOpener) { shortcutsOpen = true }
+                    DrawerPage.Source -> SourcePage(m, a, ::backToMenu)
+                    DrawerPage.Audio -> AudioPage(m, a, ::backToMenu)
+                    DrawerPage.Subtitles -> SubtitlesPage(m, a, ::backToMenu)
+                    DrawerPage.Quality -> QualityPage(m, a, ::backToMenu)
+                    DrawerPage.Sleep -> SleepPage(m, a, ::backToMenu)
                 }
             }
-            if (m.channel) {
-                Section("Live")
-                GlassRow(if (m.hasBufferWindow) "Rewind this channel" else "Provider archive · unverified", a.onRewind, row.focusRequester(first), icon = GlassIcons.History)
-                GlassRow("Go Live", a.onGoLive, row, icon = GlassIcons.Live)
-                m.rewindError?.let { Note(it, t.danger) }
-                m.bufferedSeconds?.let { Note("$it seconds retained · grows while watched") }
-                m.bufferError?.let { Note(it, t.danger) }
+            if (shown == DrawerPage.Menu) LaunchedEffect(Unit) {
+                // Back from a page lands on the row that opened it. The first opening is PlayerMenu's to focus.
+                val from = cameFrom ?: return@LaunchedEffect
+                withFrameNanos { }
+                runCatching { openers.getValue(from).requestFocus() }.onFailure { runCatching { first.requestFocus() } }
             }
-            Section("Audio")
-            m.audioNotice?.let { Note(it, if (m.audioBlocked) t.danger else g.muted) }
-            m.trackMessage?.let { Note(it) }
-            if (m.audioTracks.isEmpty()) Note("Audio track metadata unavailable")
-            m.audioTracks.forEachIndexed { i, tr ->
-                val opener = remember(tr.revision, tr.groupIndex, tr.trackIndex) { FocusRequester() }
-                val note = when {
-                    !tr.supported -> UNSUPPORTED_TRACK
-                    tr.language.isNullOrBlank() || tr.language.equals("und", true) -> " · language unverified"
-                    else -> ""
-                }
-                GlassRow(
-                    tr.label + note, { a.onAudio(tr, opener) },
-                    row.focusRequester(opener).then(if (i == firstAudio && !topSection) Modifier.focusRequester(first) else Modifier),
-                    checkable = true, checked = tr.selected, enabled = tr.supported,
-                )
-            }
-            Section("Subtitles")
-            GlassRow("Off", a.onSubtitlesOff, row.then(if (firstAudio < 0 && !topSection) Modifier.focusRequester(first) else Modifier), checkable = true, checked = m.subtitlesOff)
-            m.textTracks.forEach { tr ->
-                GlassRow(tr.label + if (tr.supported) "" else UNSUPPORTED_TRACK, { a.onSubtitle(tr) }, row, checkable = true, checked = !m.subtitlesOff && tr.selected, enabled = tr.supported)
-            }
-            // Films and episodes only: Auto, the uncapped stream, then the sizes and rates below the file's, a tick on the one in force.
-            if (m.quality.isNotEmpty()) {
-                Section("Quality")
-                m.quality.forEach { q -> GlassRow(q.label, { a.onQuality(q) }, row, detail = q.detail, checkable = true, checked = q.checked) }
-                m.qualityNote?.let { Note(it) }
-            }
-            // The profile's "Autoplay next episode" and "Back shrinks to mini player" (the web settings have the same switches).
-            if (m.autoplay != null || m.backMinimises != null) Section("Playback")
-            m.autoplay?.let { on ->
-                GlassRow("Autoplay next episode", a.onToggleAutoplay, row, icon = GlassIcons.Next, trailing = { OnOffPill(on) })
-            }
-            m.backMinimises?.let { on ->
-                GlassRow("Back shrinks to mini player", a.onToggleBackMinimises, row, icon = GlassIcons.Minimise, trailing = { OnOffPill(on) })
-            }
-            Section("Picture")
-            GlassRow("Aspect", a.onAspect, row, icon = GlassIcons.Picture, detail = m.aspectLabel)
-            Section("Sleep timer")
-            FlowRow(
-                Modifier.padding(start = 6.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                m.sleepOptions.forEach { minutes -> ShChip(minutes?.let { "$it min" } ?: "Off", m.sleepMinutes == minutes, { a.onSleep(minutes) }) }
-            }
-            Divider()
-            // A room for whatever is playing, with this TV as its host (the web player's "Watch together").
-            if (m.watchTogether) GlassRow("Watch together", a.onWatchTogether, row, icon = GlassIcons.People)
-            // What is playing and how it gets here: the server's facts and the player's own numbers.
-            if (m.canSaveScene) GlassRow("Save a scene", a.onSaveScene, row, icon = GlassIcons.Info)
-            if (m.recording) GlassRow("Report a recording issue", a.onReport, row, icon = GlassIcons.Info)
-            // What is on, as a small card over the picture: box art, year, cast, a few lines of the story.
-            m.aboutLabel?.let { GlassRow(it, a.onAbout, row.focusRequester(aboutOpener), icon = GlassIcons.Info) }
-            GlassRow("Stream info", a.onStreamInfo, row.focusRequester(streamInfoOpener), icon = GlassIcons.Info)
-            GlassRow("Controls and shortcuts", { shortcutsOpen = true }, row.focusRequester(shortcutsOpener), icon = GlassIcons.Info)
-            if (m.canRetry) GlassRow("Retry stream", a.onRetry, row, icon = GlassIcons.Retry)
-            GlassRow("Close controls", a.onClose, row, icon = GlassIcons.Close)
         }
     }
     if (shortcutsOpen) {
@@ -251,6 +258,258 @@ internal fun SettingsDrawer(
         }
     }
 }
+
+@Composable
+private fun Menu(
+    m: SettingsModel,
+    a: SettingsActions,
+    first: FocusRequester,
+    openers: Map<DrawerPage, FocusRequester>,
+    open: (DrawerPage) -> Unit,
+    streamInfoOpener: FocusRequester,
+    inviteOpener: FocusRequester,
+    aboutOpener: FocusRequester,
+    shortcutsOpener: FocusRequester,
+    onShortcuts: () -> Unit,
+) {
+    val t = LocalThemeTokens.current
+    val g = glass
+    val inRoom = m.roomCode != null
+    val row = Modifier.fillMaxWidth()
+    // The menu's first row takes [first] unless a room or channel section above it does.
+    var firstTaken = m.channel || inRoom
+    fun firstHere(): Modifier = if (firstTaken) Modifier else { firstTaken = true; Modifier.focusRequester(first) }
+
+    NowPlaying(m.nowTitle ?: "Settings", m.nowFacts)
+
+    if (inRoom) {
+        Section("Watch room")
+        Column(Modifier.padding(start = 14.dp, bottom = 6.dp)) {
+            Text(RoomCode.display(m.roomCode.orEmpty()), color = t.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+            Text(
+                (if (m.roomMembers == 1) "1 person watching" else "${m.roomMembers} people watching") +
+                    if (m.roomLocked) " · only the host controls playback" else "",
+                color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2,
+            )
+        }
+        GlassRow("Room queue and host", a.onRoomControls, row, icon = GlassIcons.People)
+        if (m.roomHost) {
+            GlassRow(
+                if (m.roomLocked) "Let everyone control playback" else "Only I control playback", a.onToggleRoomLock,
+                row.focusRequester(first), icon = if (m.roomLocked) GlassIcons.Unlock else GlassIcons.Lock,
+            )
+            GlassRow("Invite people", a.onInvite, row.focusRequester(inviteOpener), icon = GlassIcons.People)
+            GlassRow("Leave the room", a.onLeaveRoom, row, icon = GlassIcons.Leave)
+        } else {
+            GlassRow("Leave the room", a.onLeaveRoom, row.focusRequester(first), icon = GlassIcons.Leave)
+            GlassRow("Invite people", a.onInvite, row.focusRequester(inviteOpener), icon = GlassIcons.People)
+        }
+        Divider()
+    }
+    if (m.channel) {
+        GlassRow(if (m.hasBufferWindow) "Rewind this channel" else "Provider archive · unverified", a.onRewind, row.focusRequester(first), icon = GlassIcons.History)
+        GlassRow("Go Live", a.onGoLive, row, icon = GlassIcons.Live)
+        m.rewindError?.let { Note(it, t.danger) }
+        m.bufferedSeconds?.let { Note("$it seconds retained · grows while watched") }
+        m.bufferError?.let { Note(it, t.danger) }
+        Divider()
+    }
+
+    // What is playing and how: each row names what is in force and opens its choices.
+    if (m.sources.size > 1) {
+        PageRow("Source", m.sources.firstOrNull { it.current }?.label ?: "Choose", GlassIcons.Source,
+            row.focusRequester(openers.getValue(DrawerPage.Source)).then(firstHere())) { open(DrawerPage.Source) }
+    }
+    val audio = m.audioTracks.firstOrNull { it.selected }?.label ?: if (m.audioTracks.isEmpty()) "Unavailable" else "Choose"
+    PageRow("Audio", audio, GlassIcons.Audio, row.focusRequester(openers.getValue(DrawerPage.Audio)).then(firstHere())) { open(DrawerPage.Audio) }
+    // A blocked track is said on the menu too: it is why nothing is heard.
+    if (m.audioBlocked) m.audioNotice?.let { Note(it, t.danger) }
+    val subtitles = if (m.subtitlesOff) "Off" else m.textTracks.firstOrNull { it.selected }?.label ?: "On"
+    PageRow("Subtitles", subtitles, GlassIcons.Subtitles, row.focusRequester(openers.getValue(DrawerPage.Subtitles))) { open(DrawerPage.Subtitles) }
+    if (m.quality.isNotEmpty()) {
+        PageRow("Quality", m.quality.firstOrNull { it.checked }?.label ?: "Auto", GlassIcons.Settings,
+            row.focusRequester(openers.getValue(DrawerPage.Quality))) { open(DrawerPage.Quality) }
+    }
+    // Aspect changes in place (each OK the next fit); its value lines up with the rows that open pages.
+    GlassRow("Aspect", a.onAspect, row, icon = GlassIcons.Picture, detail = m.aspectLabel, trailing = { Box(Modifier.padding(start = 8.dp).size(18.dp)) })
+    if (m.sleepOptions.isNotEmpty()) {
+        PageRow("Sleep timer", sleepLabel(m.sleepMinutes), GlassIcons.Timer, row.focusRequester(openers.getValue(DrawerPage.Sleep))) { open(DrawerPage.Sleep) }
+    }
+    // The profile's "Autoplay next episode" and "Back shrinks to mini player" (the web settings have the same switches).
+    m.autoplay?.let { on -> GlassRow("Autoplay next episode", a.onToggleAutoplay, row, icon = GlassIcons.Next, trailing = { OnOffPill(on) }) }
+    m.backMinimises?.let { on -> GlassRow("Back shrinks to mini player", a.onToggleBackMinimises, row, icon = GlassIcons.Minimise, trailing = { OnOffPill(on) }) }
+
+    Divider()
+    // A room for whatever is playing, with this TV as its host (the web player's "Watch together").
+    if (m.watchTogether) GlassRow("Watch together", a.onWatchTogether, row, icon = GlassIcons.People)
+    if (m.canSaveScene) GlassRow("Save a scene", a.onSaveScene, row, icon = GlassIcons.Download)
+    if (m.recording) GlassRow("Report a recording issue", a.onReport, row, icon = GlassIcons.Info)
+    // What is on, as a small card over the picture: box art, year, cast, a few lines of the story.
+    m.aboutLabel?.let { GlassRow(it, a.onAbout, row.focusRequester(aboutOpener), icon = GlassIcons.Info) }
+    GlassRow("Stream info", a.onStreamInfo, row.focusRequester(streamInfoOpener), icon = GlassIcons.Server)
+    GlassRow("Controls and shortcuts", onShortcuts, row.focusRequester(shortcutsOpener), icon = GlassIcons.Info)
+    if (m.canRetry) GlassRow("Retry stream", a.onRetry, row, icon = GlassIcons.Retry)
+}
+
+/** The drawer's head: what is playing, then how it gets here. */
+@Composable
+private fun NowPlaying(title: String, facts: String?) {
+    val g = glass
+    Column(Modifier.padding(start = 10.dp, end = 8.dp, bottom = 10.dp)) {
+        Text(title, color = g.text, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        facts?.let { Text(it, color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+/** A menu row that opens a page: its name, what is in force, and the chevron that says there is more. */
+@Composable
+private fun PageRow(label: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val g = glass
+    GlassRow(label, onClick, modifier, icon = icon, detail = value, trailing = {
+        Image(GlassIcons.ChevronRight, null, Modifier.padding(start = 8.dp).size(18.dp), colorFilter = ColorFilter.tint(g.dim))
+    })
+}
+
+/**
+ * A page's heading, which is also its way back: focusable, so the remote can reach it, and the row
+ * focus starts below it. Left and Back do the same from anywhere on the page.
+ */
+@Composable
+private fun PageHeading(title: String, onBack: () -> Boolean) {
+    val t = LocalThemeTokens.current
+    val g = glass
+    FocusSurface(
+        onClick = { onBack() },
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        shape = RoundedCornerShape(11.dp),
+        containerColor = Color.Transparent,
+        focusedContainerColor = g.rowFocus,
+        scaleOnFocus = false,
+        glow = false,
+        ringColor = t.accent,
+    ) { focused ->
+        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(GlassIcons.ChevronLeft, null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(if (focused) g.text else g.muted))
+            Text(title, color = g.text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        }
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(1.dp).background(g.line))
+}
+
+/** Puts focus on [target] once the page is drawn. */
+@Composable
+private fun FocusOnShow(target: FocusRequester) {
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { target.requestFocus() } }
+}
+
+@Composable
+private fun SourcePage(m: SettingsModel, a: SettingsActions, onBack: () -> Boolean) {
+    PageHeading("Source", onBack)
+    val here = m.sources.filterNot { it.otherApp }
+    val apps = m.sources.filter { it.otherApp }
+    val focus = remember { FocusRequester() }
+    val start = here.firstOrNull { it.current } ?: here.firstOrNull() ?: apps.firstOrNull()
+    if (here.isNotEmpty()) {
+        Section("Play in StreamHub")
+        here.forEach { s ->
+            GlassRow(
+                s.label, { if (!s.current) a.onSource(s) },
+                Modifier.fillMaxWidth().then(if (s == start) Modifier.focusRequester(focus) else Modifier),
+                detail = s.detail, checkable = true, checked = s.current, enabled = !m.sourceSwitching,
+            )
+        }
+    }
+    if (apps.isNotEmpty()) {
+        Section("Open in another app")
+        apps.forEach { s ->
+            // The tick column is kept (empty) so the names line up with StreamHub's own copies above;
+            // the arrow at the end says the choice leaves for another app.
+            GlassRow(
+                s.label, { a.onSource(s) },
+                Modifier.fillMaxWidth().then(if (s == start) Modifier.focusRequester(focus) else Modifier),
+                detail = s.detail, checkable = true, enabled = !m.sourceSwitching,
+                trailing = { Image(GlassIcons.OpenApp, null, Modifier.padding(start = 10.dp).size(20.dp), colorFilter = ColorFilter.tint(glass.muted)) },
+            )
+        }
+        Note("Playback stops here and the app opens.")
+    }
+    if (m.sourceSwitching) Note("Switching source…")
+    if (start != null) FocusOnShow(focus)
+}
+
+@Composable
+private fun AudioPage(m: SettingsModel, a: SettingsActions, onBack: () -> Boolean) {
+    val t = LocalThemeTokens.current
+    PageHeading("Audio", onBack)
+    m.audioNotice?.let { Note(it, if (m.audioBlocked) t.danger else glass.muted) }
+    m.trackMessage?.let { Note(it) }
+    if (m.audioTracks.isEmpty()) Note("This stream doesn't say which audio tracks it has.")
+    // Focus starts on the track playing, else the first one this TV can play (others are listed, disabled).
+    val start = m.audioTracks.firstOrNull { it.selected && it.supported } ?: m.audioTracks.firstOrNull { it.supported }
+    var startFocus: FocusRequester? = null
+    m.audioTracks.forEach { tr ->
+        val opener = remember(tr.revision, tr.groupIndex, tr.trackIndex) { FocusRequester() }
+        if (tr == start) startFocus = opener
+        val note = when {
+            !tr.supported -> UNSUPPORTED_TRACK
+            tr.language.isNullOrBlank() || tr.language.equals("und", true) -> " · language unverified"
+            else -> ""
+        }
+        GlassRow(tr.label + note, { a.onAudio(tr, opener) }, Modifier.fillMaxWidth().focusRequester(opener),
+            checkable = true, checked = tr.selected, enabled = tr.supported)
+    }
+    startFocus?.let { FocusOnShow(it) }
+}
+
+@Composable
+private fun SubtitlesPage(m: SettingsModel, a: SettingsActions, onBack: () -> Boolean) {
+    PageHeading("Subtitles", onBack)
+    val off = remember { FocusRequester() }
+    val on = remember { FocusRequester() }
+    val selected = m.textTracks.firstOrNull { it.selected && it.supported }.takeIf { !m.subtitlesOff }
+    GlassRow("Off", a.onSubtitlesOff, Modifier.fillMaxWidth().focusRequester(off), checkable = true, checked = m.subtitlesOff)
+    m.textTracks.forEach { tr ->
+        GlassRow(
+            tr.label + if (tr.supported) "" else UNSUPPORTED_TRACK, { a.onSubtitle(tr) },
+            Modifier.fillMaxWidth().then(if (tr == selected) Modifier.focusRequester(on) else Modifier),
+            checkable = true, checked = !m.subtitlesOff && tr.selected, enabled = tr.supported,
+        )
+    }
+    if (m.textTracks.isEmpty()) Note("This title has no subtitles.")
+    FocusOnShow(if (selected != null) on else off)
+}
+
+@Composable
+private fun QualityPage(m: SettingsModel, a: SettingsActions, onBack: () -> Boolean) {
+    PageHeading("Quality", onBack)
+    val focus = remember { FocusRequester() }
+    // Auto, the uncapped stream, then the sizes and rates below the file's, a tick on the one in force.
+    val start = m.quality.firstOrNull { it.checked } ?: m.quality.firstOrNull()
+    m.quality.forEach { q ->
+        GlassRow(q.label, { a.onQuality(q) }, Modifier.fillMaxWidth().then(if (q == start) Modifier.focusRequester(focus) else Modifier),
+            detail = q.detail, checkable = true, checked = q.checked)
+    }
+    m.qualityNote?.let { Note(it) }
+    if (start != null) FocusOnShow(focus)
+}
+
+@Composable
+private fun SleepPage(m: SettingsModel, a: SettingsActions, onBack: () -> Boolean) {
+    PageHeading("Sleep timer", onBack)
+    val focus = remember { FocusRequester() }
+    val start = m.sleepOptions.firstOrNull { it == m.sleepMinutes } ?: m.sleepOptions.firstOrNull()
+    m.sleepOptions.forEach { minutes ->
+        GlassRow(sleepLabel(minutes), { a.onSleep(minutes) },
+            Modifier.fillMaxWidth().then(if (minutes == start) Modifier.focusRequester(focus) else Modifier),
+            checkable = true, checked = m.sleepMinutes == minutes)
+    }
+    Note("Playback pauses and the player closes when the time is up.")
+    FocusOnShow(focus)
+}
+
+private fun sleepLabel(minutes: Int?): String = minutes?.let { "$it min" } ?: "Off"
+
+private const val PAGE_MS = 180
 
 @Composable
 internal fun RemoteShortcutDialog(channel: Boolean, inRoom: Boolean, onClose: () -> Unit) {

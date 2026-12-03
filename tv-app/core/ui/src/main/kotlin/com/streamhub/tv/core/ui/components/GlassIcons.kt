@@ -70,4 +70,11 @@ object GlassIcons {
     val Leave = icon("leave", strokes = listOf("M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4", "M10 16l-4-4 4-4", "M6 12h10"))
     val Server = icon("server", strokes = listOf(rect(4f, 4f, 16f, 7f, 2f), rect(4f, 13f, 16f, 7f, 2f), "M8 7.5h.01", "M8 16.5h.01"))
     val Download = icon("download", strokes = listOf("M12 4v11", "M7.5 10.5 12 15l4.5-4.5", "M5 20h14"))
+    /** A row that opens a page of its own; the page's heading leads back with [ChevronLeft]. */
+    val ChevronRight = icon("chev-r", strokes = listOf("M9.5 6l6 6-6 6"))
+    val ChevronLeft = icon("chev-l", strokes = listOf("M14.5 6l-6 6 6 6"))
+    /** Where a title comes from (a library copy, another app): stacked copies of one thing. */
+    val Source = icon("source", strokes = listOf("M12 3.5 21 8l-9 4.5L3 8z", "M3 12l9 4.5 9-4.5", "M3 16l9 4.5 9-4.5"))
+    /** Leaving StreamHub for another app (Netflix and the like). */
+    val OpenApp = icon("open-app", strokes = listOf("M14 4h6v6", "M20 4l-9 9", "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"))
 }

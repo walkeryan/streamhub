@@ -43,14 +43,20 @@ class RestyleScreenshotTest {
     private val vod = SettingsModel(
         audioTracks = audio, textTracks = text, subtitlesOff = true, autoplay = true, backMinimises = false, aspectLabel = "Fit",
         sleepOptions = PlayerViewModel.SLEEP_OPTIONS, sleepMinutes = 30, watchTogether = true,
+        nowTitle = "Garden Stories · S2 E1", nowFacts = "Plex · 4K HDR · 5.1",
+        sources = listOf(
+            SourceChoice("v1", "Plex", "4K HDR", current = true, sourceId = "plex"),
+            SourceChoice("v2", "Living room Jellyfin", "1080p", sourceId = "jelly"),
+            SourceChoice("netflix", "Netflix", "Included with your plan", otherApp = true),
+        ),
     )
 
-    private fun drawer(name: String, m: SettingsModel, atStreamInfo: Boolean = false) = rule.shoot(name, Behind.ClearPicture) {
+    private fun drawer(name: String, m: SettingsModel, atStreamInfo: Boolean = false, page: DrawerPage = DrawerPage.Menu) = rule.shoot(name, Behind.ClearPicture) {
         val first = remember { FocusRequester() }
         val info = remember { FocusRequester() }
         LaunchedEffect(Unit) { withFrameNanos { }; runCatching { (if (atStreamInfo) info else first).requestFocus() } }
         Box(Modifier.fillMaxSize()) {
-            SettingsDrawer(m, SettingsActions(), first, info, remember { FocusRequester() }, Modifier.align(Alignment.CenterEnd))
+            SettingsDrawer(m, SettingsActions(), first, info, remember { FocusRequester() }, Modifier.align(Alignment.CenterEnd), startPage = page)
         }
     }
 
@@ -60,16 +66,22 @@ class RestyleScreenshotTest {
     /** A film or an episode: focus on the audio track in force. */
     @Test fun settingsDrawer() = drawer("player-settings", vod)
 
+    /** The Source page: the copy on screen ticked, another library copy, and a streaming app. */
+    @Test fun settingsDrawerSource() = drawer("player-settings-source", vod, page = DrawerPage.Source)
+
+    /** The Audio page, focus on the track in force. */
+    @Test fun settingsDrawerAudio() = drawer("player-settings-audio", vod, page = DrawerPage.Audio)
+
     /** A live channel in a room the TV hosts: the room's section first. */
     @Test fun settingsDrawerRoom() = drawer(
         "player-settings-room",
-        vod.copy(roomCode = "K7M2QX", roomMembers = 3, roomHost = true, autoplay = null, backMinimises = null, watchTogether = false),
+        vod.copy(roomCode = "K7M2QX", roomMembers = 3, roomHost = true, autoplay = null, backMinimises = null, watchTogether = false, sources = emptyList()),
     )
 
     /** A live channel outside a room: buffered rewind and Go Live first. */
     @Test fun settingsDrawerLive() = drawer(
         "player-settings-live",
-        vod.copy(channel = true, hasBufferWindow = true, bufferedSeconds = 540, autoplay = null, backMinimises = null, canRetry = true),
+        vod.copy(channel = true, hasBufferWindow = true, bufferedSeconds = 540, autoplay = null, backMinimises = null, canRetry = true, sources = emptyList(), nowTitle = "Harbour News 24", nowFacts = "Live · 1080p · Stereo"),
     )
 
     @Test fun streamInfo() = rule.shoot("player-stream-info", Behind.Picture) {
