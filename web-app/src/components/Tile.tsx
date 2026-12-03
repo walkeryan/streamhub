@@ -92,7 +92,7 @@ export const MediaTile = memo(function MediaTile(p: {
 
 /** Live tile, 220x96 on a coloured block: the logo in its own box on the left, the channel and what is on
  *  beside it, now-playing progress along the bottom. Logo and words never share space, whatever the logo's shape. */
-export function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
+export const ChannelTile = memo(function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
   const open = useOpenTile()
   const now = useNow()
   const t = p.tile
@@ -121,14 +121,14 @@ export function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: T
       </div>
     </Focusable>
   </MediaCardActions>
-}
+})
 
 /**
  * A title in progress as a landscape still with its name and where it is under it (Continue Watching):
  * the backdrop (else the poster), the progress along its foot, a request's status or where it plays in
  * its corner.
  */
-export function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
+export const LandscapeTile = memo(function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
   const open = useOpenTile()
   const t = p.tile
   const request = tileRequest(t)
@@ -141,7 +141,7 @@ export function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t:
       available={!request && t.sources.some(s => s.playable_in_app)}
       corner={request ? <RequestTileStatus progress={request} of={t.title} /> : undefined} />
   </MediaCardActions>
-}
+})
 
 export function channelAsTile(c: Channel): TileT {
   return {
@@ -186,7 +186,11 @@ function SeeAllTile({ scope, title, to, count, layout }: { scope: string; title:
 /** Tiles of a first-screen row whose art is fetched eagerly; a row is never wider than this on a TV. */
 const PRIORITY_TILES = 8
 
-export function TileRow(p: {
+/**
+ * A row of tiles. Memoised, like its tiles: Home re-renders when a focused tile drives the billboard
+ * and on every turn of the featured rotation, and none of that changes a row.
+ */
+export const TileRow = memo(function TileRow(p: {
   id: string; title: string; tiles: TileT[]; layout?: 'poster' | 'landscape' | 'hero' | 'channel'
   onRemove?: (t: TileT) => void; onFocusTile?: (t: TileT) => void; empty?: string; presentation?: 'wide'
   /** route of the full listing; adds a "See all" tile after the last one */
@@ -217,4 +221,4 @@ export function TileRow(p: {
       </HRow>
     </section>
   )
-}
+})
