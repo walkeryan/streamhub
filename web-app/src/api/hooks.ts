@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { z } from 'zod'
 import { api, ok, tokenless, unwrap } from './client'
 import { useCan } from './me'
@@ -46,10 +46,24 @@ export const useTvRelease = () =>
     staleTime: 5 * 60_000,
   })
 
-export const useHome = () => useQuery({
-  queryKey: [...qk.home, useProfileId()],
+/** Home's query, shared by the screen and the early start at launch (`prefetchHome`). */
+const homeQuery = (profileId: string | null) => ({
+  queryKey: [...qk.home, profileId] as const,
   queryFn: () => unwrap<HomeData>(api.GET('/home')),
   staleTime: 30_000,
+})
+
+/**
+ * Ask for Home as soon as the stored session names a profile, alongside /auth/me and /profiles
+ * instead of after them: the screen waits on those before it mounts, Home's own request need not.
+ */
+export function prefetchHome(queryClient: QueryClient): void {
+  const profileId = useSession.getState().profile?.id
+  if (profileId && useSession.getState().access) void queryClient.prefetchQuery(homeQuery(profileId))
+}
+
+export const useHome = () => useQuery({
+  ...homeQuery(useProfileId()),
   // Only while one of its posters shows a request on its way, so that chip and bar keep up.
   refetchInterval: (query) => tilesRefetchMs([...(query.state.data?.hero ?? []), ...(query.state.data?.rows ?? []).flatMap((row) => row.tiles)]),
 })
