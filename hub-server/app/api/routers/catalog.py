@@ -40,10 +40,32 @@ def listing_scope(p: Principal, include_adult: bool) -> AbstractContextManager[N
     return adult_scope(include_adult and p.can("watch.adult") and p.adult_unlocked)
 
 
+# Home is the costliest listing and the first one every launch asks for. Its rows follow the
+# catalog and the profile's own state, whose commits change the cache key at once (playback
+# progress, favourites, watchlist, layout and preferences included), so the lifetime only bounds
+# what no commit announces: On Now's programme boundaries and metadata such as Trending.
+HOME_TTL_S = 30.0
+# A household Home is a few hundred tiles with signed artwork URLs, 200-600 KiB serialized: more than
+# the other listings' per-entry cap, still a fraction of the cache's budget.
+HOME_MAX_BYTES = 1536 * 1024
+
+
 @router.get("/home", response_model=S.Home, tags=["catalog"])
 async def home(c: C, p: P, include_adult: IncludeAdult = False) -> dict[str, Any]:
     with listing_scope(p, include_adult):
-        return await c.requests.annotate(p, await c.home.home(p.profile_id))
+        # A sync commits throughout: a Home built across one of its commits is served, not kept.
+        result = await listing_cached(
+            c.db,
+            p.profile_id,
+            "home",
+            (),
+            lambda: c.home.home(p.profile_id),
+            HOME_TTL_S,
+            tolerate_change=True,
+            max_entry_bytes=HOME_MAX_BYTES,
+        )
+        # Request state is per user and changes outside the catalog, so it is added after the cache.
+        return await c.requests.annotate(p, result)
 
 
 @router.get("/sports", response_model=S.SportsPage, tags=["live"])

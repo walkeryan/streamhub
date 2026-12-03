@@ -1,4 +1,5 @@
-"""Artwork of sources that clients cannot reach (proxy: always) is served by the hub."""
+"""Artwork of sources that clients cannot reach (proxy: always), and IPTV artwork unless the
+source says proxy: never, is served by the hub."""
 
 from __future__ import annotations
 
@@ -96,9 +97,26 @@ async def test_proxied_source_artwork_goes_through_the_hub(api: Api) -> None:
 
 
 @respx.mock
-async def test_other_sources_keep_their_artwork_urls(api: Api) -> None:
+async def test_iptv_artwork_goes_through_the_hub_by_default(api: Api) -> None:
+    """Providers hand out full-size originals: the hub serves them fitted, cached and immutable."""
     respx.get(f"{MANAGER}/player_api.php").mock(side_effect=catalog())
-    sid = await add_xtream(api)
+    poster = respx.get(POSTER).mock(
+        return_value=httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+    )
+    await add_xtream(api)
+    tile = (await api.get("/browse/movies", params={"language": "all"})).json()["tiles"][0]
+    channel = (await api.get("/channels", params={"language": "all"})).json()["channels"][0]
+    assert MANAGER not in repr(tile) and MANAGER not in repr(channel)
+    first = await api.client.get(image_path(tile["poster"]))
+    assert first.status_code == 200 and first.content == PNG and "immutable" in first.headers["cache-control"]
+    await api.client.get(image_path(tile["poster"]))
+    assert poster.call_count == 1
+
+
+@respx.mock
+async def test_proxy_never_keeps_the_providers_artwork_urls(api: Api) -> None:
+    respx.get(f"{MANAGER}/player_api.php").mock(side_effect=catalog())
+    sid = await add_xtream(api, proxy="never")
     tile = (await api.get("/browse/movies", params={"language": "all"})).json()["tiles"][0]
     detail = (await api.get(f"/titles/lib:{sid}:7")).json()
     channel = (await api.get("/channels", params={"language": "all"})).json()["channels"][0]
@@ -187,7 +205,31 @@ async def test_an_original_kept_before_fitting_is_fitted_on_its_next_visit(api: 
     assert served.status_code == 200 and opened(served.content).size == (600, 900)
     assert poster.call_count == 0
     cached = await api.c.image_cache.get(sid, POSTER)
-    assert cached is not None and cached[0] == served.content
+    assert cached is not None and cached[0] == served.content and cached[2] is True
+
+
+@respx.mock
+async def test_a_fitted_entry_is_never_fitted_again(api: Api, monkeypatch: Any) -> None:
+    """A heavy image that does not shrink (an animation, say) used to be re-encoded on every hit."""
+    from app.api.routers import playback
+
+    heavy = b"GIF89a" + b"x" * 400_000
+    respx.get(f"{MANAGER}/player_api.php").mock(side_effect=catalog())
+    respx.get(POSTER).mock(return_value=httpx.Response(200, content=heavy, headers={"content-type": "image/gif"}))
+    await add_xtream(api, proxy="always")
+    calls: list[int] = []
+    real = playback.fit
+
+    def counting(body: bytes, media_type: str) -> tuple[bytes, str]:
+        calls.append(len(body))
+        return real(body, media_type)
+
+    monkeypatch.setattr(playback, "fit", counting)
+    tile = (await api.get("/browse/movies", params={"language": "all"})).json()["tiles"][0]
+    for _ in range(3):
+        served = await api.client.get(image_path(tile["poster"]))
+        assert served.status_code == 200 and served.content == heavy
+    assert len(calls) == 1
 
 
 def test_channel_artwork_has_one_url_whoever_asks() -> None:
@@ -208,8 +250,8 @@ async def test_image_cache_keeps_type_and_evicts_oldest_first(tmp_path: Path) ->
             stamp = path.stat().st_mtime - 10 * (3 - age)
             os.utime(path, (stamp, stamp))
     assert await cache.get("panel", "http://manager.example.test/a.jpg") is None  # oldest went first
-    assert await cache.get("panel", "http://manager.example.test/b.jpg") == (b"b" * 100, "image/b")
-    assert await cache.get("panel", "http://manager.example.test/c.jpg") == (b"c" * 100, "image/c")
+    assert await cache.get("panel", "http://manager.example.test/b.jpg") == (b"b" * 100, "image/b", False)
+    assert await cache.get("panel", "http://manager.example.test/c.jpg") == (b"c" * 100, "image/c", False)
     assert await cache.get("other", "http://manager.example.test/c.jpg") is None  # keyed per source
     assert sum(p.stat().st_size for p in (tmp_path / "images").iterdir()) <= 250
 
@@ -219,6 +261,21 @@ async def test_image_cache_keeps_type_and_evicts_oldest_first(tmp_path: Path) ->
     await disabled.put("panel", "http://manager.example.test/a.jpg", b"a", "image/jpeg")
     assert await disabled.get("panel", "http://manager.example.test/a.jpg") is None
     assert not (tmp_path / "off").exists()
+
+
+async def test_image_cache_evicts_the_least_recently_read(tmp_path: Path) -> None:
+    cache = ImageCache(tmp_path / "images", max_bytes=300)
+    for age, name in enumerate(("a", "b")):
+        await cache.put("panel", f"http://manager.example.test/{name}.jpg", name.encode() * 100, "image/jpeg")
+        for path in (tmp_path / "images").iterdir():
+            stamp = path.stat().st_mtime - 10 * (3 - age)
+            os.utime(path, (stamp, stamp))
+    # "a" was fetched first but is the one being looked at: "b" makes way for "c".
+    assert await cache.get("panel", "http://manager.example.test/a.jpg") is not None
+    await cache.put("panel", "http://manager.example.test/c.jpg", b"c" * 100, "image/jpeg", fitted=True)
+    assert await cache.get("panel", "http://manager.example.test/b.jpg") is None
+    assert await cache.get("panel", "http://manager.example.test/a.jpg") == (b"a" * 100, "image/jpeg", False)
+    assert await cache.get("panel", "http://manager.example.test/c.jpg") == (b"c" * 100, "image/jpeg", True)
 
 
 def test_image_cache_cap_is_a_setting(tmp_path: Path) -> None:

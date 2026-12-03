@@ -36,13 +36,15 @@ export function StillCard(p: {
   /** Over the picture's top-right corner, in place of the watched tick. */
   corner?: ReactNode
   testId?: string; className?: string; role?: string
+  /** On the first screen: the picture is fetched at once, ahead of the rest. */
+  priority?: boolean
 }) {
   const pct = p.progressPct ?? 0
   return (
     <Focusable focusKey={p.focusKey} href={p.href} className={cn('ds-still', p.className)} role={p.role ?? 'link'} aria-current={p.current ? 'page' : undefined}
       data-testid={p.testId} label={p.label} onEnter={p.onEnter} onFocus={p.onFocus ? () => p.onFocus!() : undefined}>
       <div className="ds-still-art">
-        <SafeImg className="art" src={p.image} alt="" loading="lazy" draggable={false}
+        <SafeImg className="art" src={p.image} alt="" loading="lazy" draggable={false} priority={p.priority}
           fallback={<span className="ds-art-fallback" style={{ background: nameGradient(p.fallbackName) }}>{p.fallbackName}</span>} />
         {p.badge && <span className="ds-still-badge">{p.badge}</span>}
         {pct > 0 && pct < 100 && <ProgressBar label={`Viewing progress · ${p.label}`} pct={pct} className="ds-still-bar" />}

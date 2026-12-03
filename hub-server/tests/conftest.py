@@ -60,6 +60,12 @@ def container(settings: AppSettings) -> Container:
     return build_container(settings, http_factory=http_factory, cache=MemoryCache())
 
 
+def proxied_image(api: Api, url: str) -> str:
+    """The provider URL behind a hub artwork URL (IPTV artwork is served by the hub, fitted)."""
+    assert "/api/v1/images/" in url, url
+    return str(api.c.crypto.verify_json(url.rsplit("/", 1)[1])["u"])
+
+
 class Api:
     """Thin helper around an AsyncClient with the admin logged in."""
 

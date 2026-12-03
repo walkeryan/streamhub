@@ -49,7 +49,12 @@ export const refreshMe = () => void queryClient.invalidateQueries({ queryKey: ME
 
 const refreshes = new Map<string, Promise<boolean>>()
 
-async function refreshTokens(): Promise<boolean> {
+/**
+ * `soft` is the refresh made ahead of time, for a token about to expire: a network failure or a
+ * server error then just leaves the old token in place (the request goes ahead and, if refused,
+ * takes the ordinary refresh-and-retry path). Only the server refusing the refresh token signs out.
+ */
+async function refreshTokens(soft = false): Promise<boolean> {
   const { refreshSession, clear, generation, profile } = useSession.getState()
   let { refresh } = useSession.getState()
   if (!refresh) return false
@@ -68,6 +73,7 @@ async function refreshTokens(): Promise<boolean> {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: refresh }),
       })
+      if (!res.ok && soft && (res.status >= 500 || res.status === 429)) return false
       if (!res.ok) {
         // A suspended user's refresh is refused too, and so is a device that was signed out elsewhere; they are told why.
         const why = await codeOf(res)
@@ -80,7 +86,9 @@ async function refreshTokens(): Promise<boolean> {
       if (useSession.getState().refresh !== refresh) return false
       if (!refreshSession(t.access_token, t.refresh_token, t.profile, refresh, generation)) throw new Error('Refresh session changed')
       return true
-    } catch {
+    } catch (error) {
+      // Offline, a launch must not sign out: the soft refresh never got an answer to act on.
+      if (soft && error instanceof TypeError) return false
       if (useSession.getState().refresh === refresh && useSession.getState().generation === generation) clear()
       return false
     } finally {
@@ -124,6 +132,10 @@ const NOT_A_TOKEN = new Set(['pin_required', 'pin_invalid'])
  * user who may not watch away from home is shown that instead of the app.
  */
 export const authenticatedFetch = async (input: Request): Promise<Response> => {
+  // A launch after a while away holds an expired access token. Refreshing it first saves every
+  // first request a refused round trip (Home, /auth/me and /profiles all start at once).
+  const stored = useSession.getState()
+  if (stored.access && stored.refresh && expiresSoon(stored.access, Date.now())) await refreshTokens(true)
   const initialProfile = useSession.getState().profile?.id
   const initialRefresh = useSession.getState().refresh
   const retry = input.clone()

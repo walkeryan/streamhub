@@ -67,6 +67,7 @@ class SourceService:
         self.language = language
         self._providers: dict[str, tuple[Any, SourceProvider]] = {}
         self._slot_configs: dict[str, tuple[str, SlotConfig]] = {}  # per call it would be a config decrypt
+        self._artwork_rows: dict[str, tuple[int, Source]] = {}
 
     # ------------------------------------------------------------------ config
     def decrypt_config(self, row: Source) -> dict[str, Any]:
@@ -90,8 +91,9 @@ class SourceService:
         self._providers[row.id] = (cache_key, prov)
         return prov
 
-    async def provider_for(self, source_id: str) -> tuple[Source, SourceProvider]:
-        row = await self.get(source_id)
+    async def provider_for(self, source_id: str, *, artwork: bool = False) -> tuple[Source, SourceProvider]:
+        """``artwork`` is for the artwork route alone: see ``get_for_artwork``."""
+        row = await (self.get_for_artwork(source_id) if artwork else self.get(source_id))
         return row, self.provider(row)
 
     async def rows_by_id(self) -> dict[str, Source]:
@@ -104,11 +106,16 @@ class SourceService:
     def proxied_image_headers(self, row: Source) -> dict[str, str] | None:
         """Request headers for fetching this source's artwork on a client's behalf.
 
-        ``None`` unless the source is ``proxy: "always"``: only then are clients assumed
-        unable to reach the provider's hosts, artwork included.
+        A ``proxy: "always"`` source's hosts are assumed unreachable from clients, artwork
+        included. An IPTV source's artwork goes through the hub too unless it is ``proxy:
+        "never"``: providers hand out full-size originals from hosts with no useful caching, and
+        the hub serves them fitted to the screen, from its disk cache, under one immutable URL per
+        image. ``None`` means clients fetch the provider's URL themselves.
         """
         cfg = self.decrypt_config(row)
-        if str(cfg.get("proxy") or "auto") != "always":
+        policy = str(cfg.get("proxy") or "auto").lower()
+        iptv = row.type in {t.value for t in IPTV_SOURCE_TYPES}
+        if not (policy == "always" or (iptv and policy != "never")):
             return None
         agent = cfg.get("user_agent")
         return {"Accept": "image/*", **({"User-Agent": str(agent)} if agent else {})}
@@ -148,6 +155,22 @@ class SourceService:
             row = await s.get(Source, source_id)
         if row is None:
             raise NotFound("source not found")
+        return row
+
+    async def get_for_artwork(self, source_id: str) -> Source:
+        """``get``, remembered until the next catalog commit (which every source change is).
+
+        Only for the artwork route, which serves one URL to anyone holding its grant: the row is
+        read for its config, never to decide what a viewer may see.
+        """
+        revision = self._db.catalog_revisions.catalog
+        hit = self._artwork_rows.get(source_id)
+        if hit is not None and hit[0] == revision:
+            return hit[1]
+        row = await self.get(source_id)
+        if len(self._artwork_rows) >= 64:
+            self._artwork_rows.clear()
+        self._artwork_rows[source_id] = (revision, row)
         return row
 
     async def to_api(self, row: Source) -> dict[str, Any]:

@@ -50,6 +50,8 @@ export const MediaTile = memo(function MediaTile(p: {
    */
   mark?: 'availability'; actions?: OverflowItem[]
   captionBelow?: boolean
+  /** On the first screen: its art is fetched at once, ahead of the rest. */
+  priority?: boolean
 }) {
   const open = useOpenTile()
   const layout = p.layout ?? 'poster'
@@ -71,7 +73,7 @@ export const MediaTile = memo(function MediaTile(p: {
     >
       {({ focused }) => (<>
         <div data-focused={focused} data-title={noArt || p.titleAlways ? 'always' : undefined} className={cn('tile', p.captionBelow && 'tile-poster')} style={p.captionBelow ? undefined : { position: 'absolute', inset: 0, borderRadius: 'inherit' }}>
-          <SafeImg className="art" src={art} alt="" loading="lazy" decoding="async" draggable={false} reveal fallback={<Fallback title={p.tile.title} />} />
+          <SafeImg className="art" src={art} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
           {!p.captionBelow && <div className="cap"><span className="clamp2">{p.tile.title}{p.tile.year ? ` (${p.tile.year})` : ''}</span></div>}
           {/* A request on its way says where it is, in place of where the title plays. */}
           {/* A request on its way says where it is. Otherwise the folded corner says "plays here", and a
@@ -90,7 +92,7 @@ export const MediaTile = memo(function MediaTile(p: {
 
 /** Live tile, 220x96 on a coloured block: the logo in its own box on the left, the channel and what is on
  *  beside it, now-playing progress along the bottom. Logo and words never share space, whatever the logo's shape. */
-export function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[] }) {
+export const ChannelTile = memo(function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
   const open = useOpenTile()
   const now = useNow()
   const t = p.tile
@@ -110,7 +112,7 @@ export function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: T
     >
       <div className="channel-card" style={{ background: `linear-gradient(135deg, hsl(${h} 45% 30%), hsl(${(h + 45) % 360} 50% 18%))` }}>
         {t.sources.some(s => s.playable_in_app) && <AvailabilityCorner />}
-        <div className="channel-logo"><SafeImg src={t.logo} alt="" loading="lazy" fallback={<Initials name={t.title} style={{ background: 'transparent' }} />} /></div>
+        <div className="channel-logo"><SafeImg src={t.logo} alt="" loading="lazy" priority={p.priority} fallback={<Initials name={t.title} style={{ background: 'transparent' }} />} /></div>
         <div className="channel-copy">
           <span className="channel-name truncate">{t.subtitle ? `${t.subtitle} · ` : ''}{t.title}</span>
           <span className="channel-now clamp2">{t.now_playing?.title ?? 'No programme data'}</span>
@@ -119,14 +121,14 @@ export function ChannelTile(p: { tile: TileT; scope: string; onFocusTile?: (t: T
       </div>
     </Focusable>
   </MediaCardActions>
-}
+})
 
 /**
  * A title in progress as a landscape still with its name and where it is under it (Continue Watching):
  * the backdrop (else the poster), the progress along its foot, a request's status or where it plays in
  * its corner.
  */
-export function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[] }) {
+export const LandscapeTile = memo(function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t: TileT) => void; actions?: OverflowItem[]; priority?: boolean }) {
   const open = useOpenTile()
   const t = p.tile
   const request = tileRequest(t)
@@ -134,12 +136,12 @@ export function LandscapeTile(p: { tile: TileT; scope: string; onFocusTile?: (t:
   const cardKey = `${p.scope}::${t.id}`
   return <MediaCardActions tile={t} className="media-card-landscape" cardKey={cardKey} menuKey={`${p.scope}:actions:${t.id}`} items={p.actions}>
     <StillCard focusKey={`${p.scope}::${t.id}`} href={openPath(t)} testId="tile" label={t.title} onEnter={() => open(t)} onFocus={() => p.onFocusTile?.(t)}
-      image={t.backdrop ?? t.poster} fallbackName={t.title} title={t.title} meta={t.subtitle ?? t.year ?? undefined}
+      image={t.backdrop ?? t.poster} priority={p.priority} fallbackName={t.title} title={t.title} meta={t.subtitle ?? t.year ?? undefined}
       progressPct={pct} watched={pct >= 100}
       available={!request && t.sources.some(s => s.playable_in_app)}
       corner={request ? <RequestTileStatus progress={request} of={t.title} /> : undefined} />
   </MediaCardActions>
-}
+})
 
 export function channelAsTile(c: Channel): TileT {
   return {
@@ -181,11 +183,20 @@ function SeeAllTile({ scope, title, to, count, layout }: { scope: string; title:
   )
 }
 
-export function TileRow(p: {
+/** Tiles of a first-screen row whose art is fetched eagerly; a row is never wider than this on a TV. */
+const PRIORITY_TILES = 8
+
+/**
+ * A row of tiles. Memoised, like its tiles: Home re-renders when a focused tile drives the billboard
+ * and on every turn of the featured rotation, and none of that changes a row.
+ */
+export const TileRow = memo(function TileRow(p: {
   id: string; title: string; tiles: TileT[]; layout?: 'poster' | 'landscape' | 'hero' | 'channel'
   onRemove?: (t: TileT) => void; onFocusTile?: (t: TileT) => void; empty?: string; presentation?: 'wide'
   /** route of the full listing; adds a "See all" tile after the last one */
   seeAll?: string | null; count?: number
+  /** The first row on screen: its first tiles' art is fetched at once, not lazily. */
+  priority?: boolean
 }) {
   const layout = p.layout ?? 'poster'
   const now = useNow(30_000) // one clock per row, not per media card
@@ -194,19 +205,20 @@ export function TileRow(p: {
     <section aria-label={p.title} data-testid="row" data-row={p.id} data-layout={layout} className="tile-row ds-section">
       <SectionHeader title={p.title} />
       <HRow focusKey={`row:${p.id}`} className={cn(p.presentation === 'wide' && 'feature-row')}>
-        {p.tiles.map((t) => {
+        {p.tiles.map((t, i) => {
           const actions = p.onRemove ? [{ key: 'remove-progress', icon: 'x' as const, label: 'Remove from Continue Watching', onEnter: () => p.onRemove?.(t) }] : undefined
+          const priority = p.priority && i < PRIORITY_TILES
           return p.presentation === 'wide' ? <FeatureTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} now={now} actions={actions} /> : layout === 'channel' || t.kind === 'channel' ? (
-            <ChannelTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} />
+            <ChannelTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} priority={priority} />
           ) : layout === 'landscape' ? (
             // artwork cut for a wide tile rarely carries the title, so it is always captioned (under it)
-            <LandscapeTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} actions={actions} />
+            <LandscapeTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} actions={actions} priority={priority} />
           ) : (
-            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} />
+            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} priority={priority} />
           )
         })}
         {p.seeAll && <SeeAllTile scope={p.id} title={p.title} to={p.seeAll} count={p.count} layout={layout === 'landscape' || layout === 'channel' ? layout : 'poster'} />}
       </HRow>
     </section>
   )
-}
+})

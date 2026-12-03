@@ -23,6 +23,10 @@
 .home-hero-dots i[data-on='true'] { width: 1.4rem; background: var(--t-accent); }
 /* The rows overlap the billboard's fade a little, so the page reads as one. */
 .home-rows { position: relative; z-index: 3; margin-top: 0; padding-bottom: 4rem; }
+/* Rows well below the first screen are laid out and painted only as they come near it: Home holds a
+   few hundred tiles and a TV builds the first screen faster without them. The size they last had
+   stands in for them meanwhile (and an estimate before they ever showed). */
+.home-rows > section.tile-row:nth-of-type(n + 4) { content-visibility: auto; contain-intrinsic-block-size: auto 18rem; }
 /* Banners above the billboard (notices, public rooms): one glass row each, open or dismiss. */
 .home-notices { position: relative; z-index: 4; display: flex; flex-direction: column; gap: .5rem; padding: 0.75rem var(--page-x) 0; }
 .home-notices + .home-notices { padding-top: 0.5rem; }

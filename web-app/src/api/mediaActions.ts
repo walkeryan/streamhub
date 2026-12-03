@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ok, unwrap } from './client'
+import { ME_KEY, api, ok, unwrap } from './client'
 import { useToggleWatchlist } from './hooks'
 import type { Tile } from './types'
-import { useMe } from './me'
+import type { Me } from './me'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 
@@ -12,8 +12,10 @@ type State = { id: string; vote: MediaVote; saved: boolean }
 export function useMediaActions(tile: Tile, enabled = true) {
   const profile = useSession(s => s.profile?.id)
   const generation = useSession(s => s.generation)
-  const me = useMe()
   const qc = useQueryClient()
+  // Who the caller is, as already known, read only once the menu is open: every card on a screen
+  // watching /auth/me re-rendered hundreds of cards whenever it was read again.
+  const me = enabled ? qc.getQueryData<Me | null>([...ME_KEY, profile ?? null, generation]) : undefined
   const toast = useUi(s => s.toast)
   const key = ['media-actions', profile, generation, tile.id] as const
   const state = useQuery({ queryKey: key, enabled: enabled && !!profile, staleTime: 30_000,
@@ -44,7 +46,7 @@ export function useMediaActions(tile: Tile, enabled = true) {
   return {
     vote: state.data?.vote ?? null, saved: state.data?.saved ?? false,
     // A channel is taken off screens in the channel lineup, never out of the library.
-    canRemove: me.data?.role?.id === 'owner' && tile.kind !== 'channel' && tile.sources.some(source => source.playable_in_app),
+    canRemove: me?.role?.id === 'owner' && tile.kind !== 'channel' && tile.sources.some(source => source.playable_in_app),
     ready: state.isSuccess, busy: perform.isPending, error: state.error, retry: () => void state.refetch(),
     rate: (vote: MediaVote) => run(async () => {
       const previous = state.data?.vote ?? null

@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 /** Up to two initials ("Demo Sport" -> "DS", "TF1" -> "TF"); never empty. */
 export function initialsOf(name: string): string {
@@ -19,21 +19,37 @@ export function Initials({ name, className, style }: { name: string; className?:
   )
 }
 
+/** An image that loads within this long came from a cache: it is shown at once, never faded in. */
+const CACHED_MS = 50
+
 /**
  * <img> that never shows the browser's broken-image glyph: if `src` is empty or fails to load, `fallback` renders
  * instead. The error state is keyed to the URL, so a new src gets a fresh attempt.
  */
-export function SafeImg({ src, fallback, reveal, ...img }: { src: string | null | undefined; fallback: ReactNode
-  /** Hidden until it has fully loaded, then faded in (`data-loaded`): a slow image never paints top to bottom. */
-  reveal?: boolean } & Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError' | 'onLoad'>) {
+export function SafeImg({ src, fallback, reveal, priority, ...img }: { src: string | null | undefined; fallback: ReactNode
+  /** Hidden until it has fully loaded, then faded in (`data-loaded`): a slow image never paints top to bottom.
+   *  An image the browser already has is shown at once (`data-loaded="instant"`): fading in what was
+   *  on screen at the last launch read as the whole screen reloading. */
+  reveal?: boolean
+  /** On the first screen (the hero, the first row): fetched at once and ahead of the rest, never lazily. */
+  priority?: boolean } & Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onError' | 'onLoad'>) {
   const [failed, setFailed] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{ src: string; instant: boolean } | null>(null)
+  const started = useRef<{ src: string; at: number } | null>(null)
   if (!src || failed === src) return <>{fallback}</>
-  return <img {...img} src={src} onError={() => setFailed(src)}
+  const shown = loaded?.src === src ? (loaded.instant ? 'instant' : 'true') : 'false'
+  return <img {...img} {...(priority ? { loading: 'eager', fetchPriority: 'high' } as const : {})} src={src} onError={() => setFailed(src)}
     {...(reveal ? {
-      'data-loaded': loaded === src,
-      onLoad: () => setLoaded(src),
-      // Already in the cache: complete before React could listen for load.
-      ref: (el: HTMLImageElement | null) => { if (el?.complete && el.naturalWidth > 0 && loaded !== src) setLoaded(src) },
+      'data-loaded': shown,
+      onLoad: () => {
+        if (loaded?.src !== src) setLoaded({ src, instant: started.current?.src === src && performance.now() - started.current.at < CACHED_MS })
+      },
+      ref: (el: HTMLImageElement | null) => {
+        if (!el) return
+        // Already decoded or in the memory cache: complete before React could listen for load. Set in
+        // the commit, before the first paint, so it never shows hidden for a frame.
+        if (el.complete && el.naturalWidth > 0) { if (loaded?.src !== src) setLoaded({ src, instant: true }) }
+        else if (started.current?.src !== src) started.current = { src, at: performance.now() }
+      },
     } : {})} />
 }

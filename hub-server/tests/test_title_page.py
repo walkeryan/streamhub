@@ -22,7 +22,7 @@ from app.infra.cache import MemoryCache
 from app.infra.models import Progress, Source, Title, Watchlist
 from app.services.ids import normalise_title
 from app.services.title_extras import ACTIVITY_LIMIT, similar_titles, title_activity
-from tests.conftest import Api, http_factory
+from tests.conftest import Api, http_factory, proxied_image
 from tests.people import member
 from tests.test_rating_ceiling import rated
 
@@ -89,8 +89,9 @@ async def seeded(api: Api) -> Api:
 # ------------------------------------------------------------------ parent links
 async def test_an_episode_names_its_show_season_and_place(seeded: Api) -> None:
     d = (await seeded.get("/titles/lib:catalog:hw-s2e1")).json()
+    assert proxied_image(seeded, d["parent"]["show"].pop("backdrop")) == "https://art.example.test/hw.jpg"
     assert d["parent"] == {
-        "show": {"id": "tmdb:tv:501", "title": SHOW, "backdrop": "https://art.example.test/hw.jpg"},
+        "show": {"id": "tmdb:tv:501", "title": SHOW},
         "season": {"id": "lib:catalog:hw-s2", "title": "Season 2", "number": 2},
         "episode_number": 1,
         "episode_count": 3,

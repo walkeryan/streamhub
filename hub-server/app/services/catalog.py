@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, String, case, cast, func, literal, or_, select, text, true
+from sqlalchemy import ColumnElement, Select, String, case, cast, func, literal, or_, select, text, true, tuple_
 
 from app.adapters.language.inferrer import normalise_code
 from app.domain.entities import CatalogItem, MediaKind, MetaTitle, SourceType
@@ -162,6 +162,12 @@ DISCOVERY_KEPT = 256
 # One-typo matches join a title search only when it found fewer than this, for a query at least this long.
 TYPO_BELOW = 5
 TYPO_MIN_LENGTH = 4
+
+
+def _chunks(values: list[Any], size: int = 400) -> Iterator[list[Any]]:
+    """Bounded IN lists: SQLite caps the bound parameters of one statement."""
+    for start in range(0, len(values), size):
+        yield values[start : start + size]
 
 
 def _escape_like(s: str) -> str:
@@ -319,23 +325,30 @@ class CatalogService:
                 ch_keys.append((h.a, h.b))
             elif h.scheme == "tmdb" and h.b.isdigit():
                 tmdb_keys.append((h.a, int(h.b)))
+        # One query per kind of id (in chunks), not one per id: a Home asks for a hundred or so.
+        tmdb_rows: dict[tuple[str, int], list[Title]] = {}
         async with self._db.session() as s:
+            found: dict[tuple[str, str], Title] = {}
+            for chunk in _chunks(list(dict.fromkeys(lib_keys))):
+                query = select(Title).where(tuple_(Title.source_id, Title.ext_id).in_(chunk))
+                found.update(((row.source_id, row.ext_id), row) for row in (await s.execute(query)).scalars())
             for sid, ext in lib_keys:
-                row = (
-                    await s.execute(select(Title).where(Title.source_id == sid, Title.ext_id == ext))
-                ).scalar_one_or_none()
+                row = found.get((sid, ext))
                 if row and row.source_id in ctx.sources and is_general_audience(row):
                     t = ctx.title_tile(row)
                     t["id"] = ids.lib_id(sid, ext)  # keep the id the client stored
                     out[t["id"]] = t
                     labels[t["id"]] = row
-            chans: list[Channel] = []
-            for sid, ext in ch_keys:
-                ch = (
-                    await s.execute(select(Channel).where(Channel.source_id == sid, Channel.ext_id == ext))
-                ).scalar_one_or_none()
-                if ch:
-                    chans.append(ch)
+            channels: dict[tuple[str, str], Channel] = {}
+            for chunk in _chunks(list(dict.fromkeys(ch_keys))):
+                channel_query = select(Channel).where(tuple_(Channel.source_id, Channel.ext_id).in_(chunk))
+                channels.update(((ch.source_id, ch.ext_id), ch) for ch in (await s.execute(channel_query)).scalars())
+            chans = [channels[key] for key in dict.fromkeys(ch_keys) if key in channels]
+            for chunk in _chunks(sorted({tid for _, tid in tmdb_keys})):
+                query = select(Title).where(Title.tmdb_id.in_(chunk), Title.kind.in_(ids.MOVIE_KINDS + ids.SHOW_KINDS))
+                for row in (await s.execute(query)).scalars():
+                    media_type = "movie" if row.kind in ids.MOVIE_KINDS else "tv"
+                    tmdb_rows.setdefault((media_type, row.tmdb_id or 0), []).append(row)
         if chans:
             from app.services.channels import now_next, present_now_next
             from app.services.event_slots import DEFAULT_SLOT_CONFIG, parse_event_slot
@@ -351,7 +364,7 @@ class CatalogService:
                 out[t["id"]] = t
         for media_type, tid in tmdb_keys:
             hub = ids.tmdb_id(media_type, tid)
-            rows = await self.rows_for_tmdb(media_type, tid)
+            rows = tmdb_rows.get(("movie" if media_type == "movie" else "tv", tid), [])
             # An id is adult if any row behind it is (as ``require_adult`` decides). Saved from an adult
             # title, it stays out of the list whole: neither another copy nor a metadata tile stands in.
             if not adult_included() and any(r.adult for r in rows):

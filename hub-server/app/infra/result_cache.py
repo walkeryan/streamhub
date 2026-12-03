@@ -12,7 +12,7 @@ from typing import Any
 
 
 class ResultCache:
-    def __init__(self, capacity: int = 128, max_bytes: int = 4 * 1024 * 1024) -> None:
+    def __init__(self, capacity: int = 128, max_bytes: int = 8 * 1024 * 1024) -> None:
         self.capacity = capacity
         self.max_bytes = max_bytes
         self.entries: OrderedDict[Hashable, tuple[float, int, Any]] = OrderedDict()
@@ -27,6 +27,7 @@ class ResultCache:
         ttl: float,
         valid: Callable[[], bool] = lambda: True,
         cacheable: Callable[[Any], bool] = lambda _value: True,
+        max_entry_bytes: int = 512 * 1024,
     ) -> Any:
         now = time.monotonic()
         for expired in [k for k, (until, _, _) in self.entries.items() if until <= now]:
@@ -42,7 +43,7 @@ class ResultCache:
             async def run() -> Any:
                 value = await load()
                 size = len(json.dumps(value, default=str).encode())
-                if valid() and cacheable(value) and size <= min(self.max_bytes, 512 * 1024):
+                if valid() and cacheable(value) and size <= min(self.max_bytes, max_entry_bytes):
                     while self.entries and (len(self.entries) >= self.capacity or self.bytes + size > self.max_bytes):
                         self.bytes -= self.entries.popitem(last=False)[1][1]
                     self.entries[key] = (time.monotonic() + ttl, size, copy.deepcopy(value))
@@ -62,6 +63,18 @@ class ResultCache:
                 self.waiters.pop(key, None)
                 if not task.done():
                     task.cancel()
+
+
+WATCHLIST_DERIVED = frozenset({"last_playable", "playable_since"})
+
+
+def derived_only(obj: Any, derived: frozenset[str]) -> bool:
+    """Whether the pending changes to ``obj`` touch only the ``derived`` attributes."""
+    from sqlalchemy import inspect
+
+    state = inspect(obj)
+    changed = {attr.key for attr in state.attrs if attr.history.has_changes()}
+    return changed <= derived
 
 
 class CatalogRevisions:
@@ -113,6 +126,12 @@ class CatalogRevisions:
                 table = obj.__table__.name
                 # Navigation snapshots are derived read state, not catalog preferences.
                 if table == "setting" and str(getattr(obj, "key", "")).startswith("chlist:"):
+                    continue
+                # Nor is a watchlist entry's availability history: Home's "Ready to watch" scan
+                # records it while it builds the very listing that shows it, and counting that
+                # write would throw away the Home it was building (and every other cached
+                # listing of the profile) whenever a title came or went.
+                if table == "watchlist" and obj in s.dirty and derived_only(obj, WATCHLIST_DERIVED):
                     continue
                 ident = getattr(obj, "id" if table == "profile" else "profile_id", None)
                 mark(table, {str(ident)} if ident is not None else set())

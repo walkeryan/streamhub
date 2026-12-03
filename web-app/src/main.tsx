@@ -6,6 +6,8 @@ import { BrowserRouter } from 'react-router'
 import './styles/base.css'
 import { App } from './App'
 import { queryClient } from './api/queryClient'
+import { restoreQueries } from './api/persistence'
+import { prefetchHome } from './api/hooks'
 import { startSpatialNavigation } from './nav/spatial'
 import { startGamepadNavigation } from './nav/gamepad'
 import { installShell } from './shell'
@@ -17,6 +19,9 @@ async function boot() {
     const { startMocks } = await import('./mocks/browser')
     await startMocks()
   }
+  // The last launch's Home and who the caller is, then Home asked for again straight away.
+  await restoreQueries(queryClient)
+  prefetchHome(queryClient)
   startSpatialNavigation()
   startGamepadNavigation()
   createRoot(document.getElementById('root')!).render(

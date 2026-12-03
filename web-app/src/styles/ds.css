@@ -252,6 +252,9 @@
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
 }
 /* Plays here ("In your library", "Available · …"): the dark pill with a green dot, quieter than the accent. */
+/* A TV blurs what is behind every badge of every tile on screen at great cost, and over artwork the
+   dark pill reads the same without it. */
+html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .badge-play { gap: 0.3rem; }
 .badge-play::before { content: ''; flex: none; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: #5fd47a; box-shadow: 0 0 0.35rem rgba(95, 212, 122, .7); }
 .badge-warn { background: color-mix(in srgb, var(--t-danger) 30%, var(--t-surface-alt)); color: var(--t-text); }
