@@ -24,6 +24,8 @@ object UpNextFlow {
     const val COUNTDOWN_MS = 10_000L
     /** Without a credits marker the card shows this long before the end. */
     const val NO_MARKER_LEAD_MS = 30_000L
+    /** How far short of its listed length a title may be when playback runs out and that still counts as its end. */
+    const val END_SLACK_MS = 120_000L
     /** A position this far before the card's start counts as "seeked back": the card is armed again. */
     const val REARM_SLACK_MS = 1_000L
     /** Episodes started by autoplay in a row, with no key press between, before "Still watching?". */
@@ -173,6 +175,14 @@ object UpNextFlow {
         val start = plan.credits?.startMs ?: (durationMs - NO_MARKER_LEAD_MS).takeIf { durationMs > NO_MARKER_LEAD_MS } ?: return false
         return positionMs >= start
     }
+
+    /**
+     * Playback ran out: does the player close? For a title nothing follows (a film, a last episode),
+     * so the last frame is not left up until Back is pressed; and only at its end, not where a cut
+     * stream stopped short of the listed length. Without a listed length, running out is the end.
+     */
+    fun closesAtEnd(plan: Plan, positionMs: Long, durationMs: Long, ended: Boolean): Boolean =
+        ended && plan.kind == Kind.EndsPlayback && (durationMs <= 0 || positionMs >= durationMs - END_SLACK_MS)
 
     /** Still watching? is asked instead of starting another episode after this many autoplays in a row. */
     fun asksStillWatching(unattendedAutoplays: Int): Boolean = unattendedAutoplays >= MAX_UNATTENDED_AUTOPLAYS

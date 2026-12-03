@@ -109,6 +109,17 @@ export function upNextReducer(state: UpNextState, event: UpNextEvent): UpNextSta
 }
 
 /** Seconds shown in the ring: 10 … 1 (never 0, which is when it plays). */
+/** How far short of its listed length a title may be when its picture runs out and that still counts as its end. */
+export const END_SLACK_MS = 120_000
+
+/**
+ * The picture ran out at `positionMs`: was that the title's end, or a stream that stopped short?
+ * Without a listed length there is nothing to compare with, and the picture running out is the end.
+ */
+export function reachedEnd(positionMs: number, durationMs: number | null | undefined): boolean {
+  return !durationMs || durationMs <= 0 || positionMs >= durationMs - END_SLACK_MS
+}
+
 export const countdownSeconds = (remainingMs: number): number => Math.max(1, Math.ceil(remainingMs / 1000))
 
 /**

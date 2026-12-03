@@ -51,7 +51,7 @@ import { GlassButton, MiniBar } from '../player/MiniBar'
 import { SkipButton, StillWatching, UpNextCard } from '../player/PlayerExtras'
 import {
   UP_NEXT_IDLE, asksStillWatching, creditsAt, episodeCode, episodeLine, introAt, streakAfterAutoplay, streakAfterInput,
-  thumbnailAt, upNextReducer, upNextStart,
+  reachedEnd, thumbnailAt, upNextReducer, upNextStart,
 } from '../player/upNext'
 import '../styles/player.css'
 
@@ -553,6 +553,20 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   useEffect(() => { if (card.fire) goNextRef.current('auto') }, [card.fire])
   // A film's (or a last episode's) Skip credits: it was watched to the end, and the player closes.
   const finish = () => { pb.markCompleted(); exit() }
+  // The same when its picture runs out: nothing follows it, so the screen goes back to the page it was
+  // played from instead of holding the last frame until Back is pressed. A stream cut short is not the end.
+  const finishRef = useRef(finish)
+  finishRef.current = finish
+  const endsPlayback = extras && !hasNext && !previewScene
+  const totalMsRef = useRef<number | null>(null)
+  totalMsRef.current = duration > 0 ? duration * 1000 : current?.duration_ms ?? null
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || !endsPlayback) return
+    const ended = () => { if (reachedEnd((offsetRef.current + v.currentTime) * 1000, totalMsRef.current)) finishRef.current() }
+    v.addEventListener('ended', ended)
+    return () => v.removeEventListener('ended', ended)
+  }, [endsPlayback, videoRef])
   const intro = extras ? introAt(markers, positionMs) : null
   const credits = extras && !nextEp ? creditsAt(markers, positionMs) : null
   const skip = still ? null
