@@ -112,9 +112,10 @@ object QualityPolicy {
         serverHevc && (tvHevc == HevcDecode.MAIN10 || (tvHevc == HevcDecode.MAIN && dynamicRange == "sdr"))
 
     /**
-     * The rows [source] offers, best first. [convertedOnly]: this TV cannot decode the file, so even
-     * its uncapped stream is the server's converted one, which is [CONVERTED_CEILING] and
-     * [CONVERTED_KBPS] at most: the rows are the ones below that. [fourK]: see the function of that name.
+     * The rows [source] offers, best first. [convertedOnly]: this TV cannot decode the file and is
+     * not sent HEVC either, so even its uncapped stream is the server's converted H.264 one, which is
+     * [CONVERTED_CEILING] and [CONVERTED_KBPS] at most: the rows are the ones below that. [fourK]:
+     * see the function of that name.
      */
     fun caps(source: QualitySource, convertedOnly: Boolean = false, fourK: Boolean = false): List<QualityChoice.Cap> {
         val sourceClass = sourceClass(source) ?: return emptyList()
@@ -140,6 +141,13 @@ object QualityPolicy {
         val cap = choice as? QualityChoice.Cap ?: return null
         return if (cap in caps) cap else caps.filter { it.kbps <= cap.kbps }.maxByOrNull { it.kbps }
     }
+
+    /**
+     * The row a choice that names none (Auto, Original) plays at: none, which is the uncapped
+     * stream, unless there is no such stream to have ([rowsOnly], see [rows]). The best row is then
+     * the best there is, since the server's own uncapped converted form stops at 1080p.
+     */
+    fun unrowed(caps: List<QualityChoice.Cap>, rowsOnly: Boolean): QualityChoice.Cap? = caps.firstOrNull().takeIf { rowsOnly }
 
     /**
      * What a converted stream is held to, from what the server says of it (`media_info.max_height`
@@ -175,9 +183,13 @@ object QualityPolicy {
      * The Quality section's rows; empty when the title offers no row. The tick is on what is in
      * force: Auto while Auto decides (with the row it lowered to at the row's end), else the row of
      * the stream that is playing ([inForce], null for the uncapped one), which is the viewer's
-     * choice unless the server could not give it.
+     * choice unless the server could not give it. [rowsOnly]: this TV's decoder refused the file
+     * but is still sent HEVC, so there is no uncapped stream to name: the best row is the best there is.
      */
-    fun rows(choice: QualityChoice, source: QualitySource, caps: List<QualityChoice.Cap>, inForce: QualityChoice.Cap?, convertedOnly: Boolean = false): List<QualityRow> {
+    fun rows(
+        choice: QualityChoice, source: QualitySource, caps: List<QualityChoice.Cap>, inForce: QualityChoice.Cap?,
+        convertedOnly: Boolean = false, rowsOnly: Boolean = false,
+    ): List<QualityRow> {
         if (caps.isEmpty()) return emptyList()
         val auto = choice is QualityChoice.Auto
         val uncapped = when {
@@ -186,7 +198,7 @@ object QualityPolicy {
         }
         return buildList {
             add(QualityRow(QualityChoice.Auto, "Auto", detail = inForce?.takeIf { auto }?.let { "${label(it)} now" }, checked = auto))
-            add(QualityRow(QualityChoice.Original, uncapped, checked = !auto && inForce == null))
+            if (!rowsOnly) add(QualityRow(QualityChoice.Original, uncapped, checked = !auto && inForce == null))
             caps.forEach { cap -> add(QualityRow(cap, label(cap), checked = !auto && inForce == cap)) }
         }
     }
@@ -256,8 +268,8 @@ object QualityRequests {
      * [heard] (the track playing now, counted as the server counts the file's audio streams), else
      * the one it chose before, else its own choice. [hevc] is what this TV decodes of HEVC at 4K
      * ([HevcDecode.device]), which lets the server send the 4K rows and keep an HDR picture HDR. It
-     * is named only while this TV can decode the file itself: a file its decoder refused is asked
-     * for without it, and comes as H.264.
+     * is left out for a title HEVC was refused on (the file's own HEVC, or a converted stream),
+     * which then comes as H.264.
      */
     fun converted(request: PlaybackRequest, d: PlaybackDescriptor, cap: QualityChoice.Cap?, heard: Int? = null, hevc: String? = null): PlaybackRequest =
         request.copy(id = d.id, variantId = d.variantId ?: request.variantId, preferHls = true, maxHeight = cap?.height, maxBitrateKbps = cap?.kbps,

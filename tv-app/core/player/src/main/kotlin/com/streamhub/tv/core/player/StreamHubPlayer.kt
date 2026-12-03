@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -13,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -64,6 +66,14 @@ data class PlayerUiState(
     val durationMs: Long = 0,
     val error: String? = null,
     val incompatibleVariant: String? = null,
+    /**
+     * With [incompatibleVariant]: what this TV refused may have been plain HEVC video, so the
+     * converted form is not to be HEVC either. False when it was something else of the file (its
+     * sound, a Dolby Vision or AV1 picture), which says nothing against the TV's HEVC decoder.
+     */
+    val incompatibleHevc: Boolean = true,
+    /** A stream stopped on a decoder or container fault that playing the same stream again would meet again. */
+    val codecFailure: Boolean = false,
     val reconnectAttempt: Int = 0,
     val audioTracks: List<TrackOption> = emptyList(),
     val textTracks: List<TrackOption> = emptyList(),
@@ -138,7 +148,11 @@ class StreamHubPlayer(
         .setReadTimeoutMs(LoadingPolicy.READ_TIMEOUT_MS)
         .setUserAgent(DEFAULT_UA)
 
-    private val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory, streamExtractors())
+    private val mediaSourceFactory = DefaultMediaSourceFactory(
+        httpFactory,
+        // A 4K Blu-ray's Dolby Vision this TV has no decoder for plays as the HDR10 picture it carries (DolbyVisionBaseLayer).
+        BaseLayerExtractorsFactory(streamExtractors()) { DolbyVisionBaseLayer.deviceDecodes(context, it) },
+    )
         .setLoadErrorHandlingPolicy(RefusalAwareLoadErrorPolicy(6))
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
@@ -172,7 +186,7 @@ class StreamHubPlayer(
             _state.value = _state.value.copy(buffering = playbackState == Player.STATE_BUFFERING, ended = playbackState == Player.STATE_ENDED && current?.live == false)
             if (playbackState == Player.STATE_READY) {
                 reconnectJob?.cancel()
-                _state.value = _state.value.copy(error = null, refusal = null, reconnectAttempt = 0)
+                _state.value = _state.value.copy(error = null, refusal = null, codecFailure = false, reconnectAttempt = 0)
                 enforceAudioLanguage()
             }
             if (playbackState == Player.STATE_ENDED) {
@@ -192,7 +206,10 @@ class StreamHubPlayer(
                 return
             }
             if (d?.tvCompatibleAvailable == true && allowLiveReconnect && isCodecFailure(error.errorCode)) {
-                _state.value = _state.value.copy(incompatibleVariant = d.variantId)
+                val failed = (error as? ExoPlaybackException)?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }?.rendererFormat?.sampleMimeType
+                // A fault with no track to its name (the container, a decoder that was never chosen) is not known to spare HEVC.
+                val hevc = failed == null || refusedHevc(MimeTypes.isVideo(failed), listOf(failed))
+                _state.value = _state.value.copy(incompatibleVariant = d.variantId, incompatibleHevc = hevc)
                 return
             }
             if(d?.bufferAvailable == true) {
@@ -204,7 +221,7 @@ class StreamHubPlayer(
             } else if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                 exoPlayer.seekToDefaultPosition(); exoPlayer.prepare()
             } else {
-                _state.value = _state.value.copy(error = friendly(error))
+                _state.value = _state.value.copy(error = friendly(error), codecFailure = isCodecFailure(error.errorCode))
             }
         }
 
@@ -212,7 +229,9 @@ class StreamHubPlayer(
             val descriptor = current
             if (!updatingMedia && descriptor?.tvCompatibleAvailable == true && allowLiveReconnect &&
                 listOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO).any { tracks.containsType(it) && !tracks.isTypeSupported(it) }) {
-                _state.value = _state.value.copy(incompatibleVariant = descriptor.variantId)
+                val videoRefused = tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
+                val videoMimes = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group -> (0 until group.length).map { group.getTrackFormat(it).sampleMimeType } }
+                _state.value = _state.value.copy(incompatibleVariant = descriptor.variantId, incompatibleHevc = refusedHevc(videoRefused, videoMimes))
                 return
             }
             trackRevision++
@@ -278,7 +297,7 @@ class StreamHubPlayer(
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setPreferredAudioLanguages(*d.preferredAudioLanguages.toTypedArray()).build()
         reconnectJob?.cancel()
-        _state.value = _state.value.copy(error = null, refusal = null, incompatibleVariant = null, reconnectAttempt = 0,audioBlocked=false,audioNotice=null,audioTracks=emptyList(),ended=false)
+        _state.value = _state.value.copy(error = null, refusal = null, incompatibleVariant = null, incompatibleHevc = true, codecFailure = false, reconnectAttempt = 0,audioBlocked=false,audioNotice=null,audioTracks=emptyList(),ended=false)
         httpFactory.setDefaultRequestProperties(d.headers.filterKeys { !it.equals("User-Agent", true) })
         httpFactory.setUserAgent(d.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: DEFAULT_UA)
         val item = MediaItemMapper.toMediaItem(d)
@@ -552,6 +571,15 @@ class StreamHubPlayer(
         const val DEFAULT_UA = "StreamHub-AndroidTV/1.0 (Media3)"
     }
 }
+
+/**
+ * Whether what this TV refused of a file may have been plain HEVC: the video was refused
+ * ([videoRefused]) and one of its tracks ([videoMimes], their sample MIME types) is HEVC, or of no
+ * known type. A Dolby Vision, AV1 or other picture refused, or the sound alone, leaves the TV's
+ * HEVC decoder unquestioned: the server can still convert the file to HEVC, 4K and HDR included.
+ */
+internal fun refusedHevc(videoRefused: Boolean, videoMimes: List<String?>): Boolean =
+    videoRefused && (videoMimes.isEmpty() || videoMimes.any { it == null || it.equals(MimeTypes.VIDEO_H265, ignoreCase = true) })
 
 /** Connectivity, authentication and policy errors keep their normal recovery paths. */
 internal fun isCodecFailure(code: Int): Boolean = when (code) {

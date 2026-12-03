@@ -176,6 +176,27 @@ class QualityPolicyTest {
         assertEquals("Best for this TV (720p)", QualityPolicy.rows(auto, small, QualityPolicy.caps(small, convertedOnly = true), null, convertedOnly = true)[1].label)
     }
 
+    @Test fun aRefusedFileOnATvStillSentHevcKeepsItsRowsAndPlaysAtTheBestOne() {
+        // A 4K Dolby Vision film whose picture the player refused, on a TV that decodes 4K HEVC: the
+        // file's own rows, 4K among them, and no uncapped stream to name. No row chosen is the best row.
+        assertEquals(cap(2160, 40_000), QualityPolicy.unrowed(ladder, rowsOnly = true))
+        assertEquals(cap(1080, 20_000), QualityPolicy.unrowed(below4k, rowsOnly = true))
+        assertNull(QualityPolicy.unrowed(emptyList(), rowsOnly = true))
+        // A file that plays, or one whose only form is the server's H.264: its uncapped stream.
+        assertNull(QualityPolicy.unrowed(ladder, rowsOnly = false))
+
+        val onAuto = QualityPolicy.rows(auto, film4k, ladder, cap(2160, 40_000), rowsOnly = true)
+        assertEquals(listOf("Auto") + labels(ladder), onAuto.map { it.label })
+        assertEquals(listOf("Auto"), ticked(onAuto))
+        assertEquals("4K · 40 Mbps now", onAuto.first().detail)
+        // "Original" remembered from another title: the tick is on the row that plays.
+        assertEquals(listOf("4K · 40 Mbps"), ticked(QualityPolicy.rows(original, film4k, ladder, cap(2160, 40_000), rowsOnly = true)))
+        assertEquals(listOf("1080p · 8 Mbps"), ticked(QualityPolicy.rows(cap(1080, 8_000), film4k, ladder, cap(1080, 8_000), rowsOnly = true)))
+        // Auto lowers from the row in force like on any other title.
+        val twice = QualityPolicy.stalled(QualityPolicy.stalled(AutoQuality(), 0), 1_000)
+        assertEquals(cap(1080, 20_000), QualityPolicy.stepDown(twice, 1_000, ladder, cap(2160, 40_000), film4k))
+    }
+
     // ---- Auto ----
 
     private fun stalls(vararg at: Long) = at.fold(AutoQuality()) { state, t -> QualityPolicy.stalled(state, t) }
