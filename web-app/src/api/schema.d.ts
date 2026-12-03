@@ -6300,6 +6300,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/mdblist_key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * MDBList API key for the title page's ratings (system.manage)
+         * @description Stored encrypted, like the TMDB key; write-only. An empty key turns ratings off (or falls back to MDBLIST_API_KEY). Saving a key lifts any pause a refused key or a rate limit caused.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        api_key?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description ok */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/classification/run": {
         parameters: {
             query?: never;
@@ -7743,7 +7786,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Version + TMDB/JustWatch attribution strings */
+        /** Version + TMDB/JustWatch/MDBList attribution strings */
         get: {
             parameters: {
                 query?: never;
@@ -8559,6 +8602,40 @@ export interface components {
             content_rating?: string | null;
             /** @description ISO date: the episode's air date, a film's release or a series' first air date, where known. */
             release_date?: string | null;
+            /** @description Picture and sound of the best copy that plays in the app (resolution first, then dynamic range, then sound), from stored rows: the library server's description, a Plex detail request, or a media probe. Null when nothing is known or nothing plays here. */
+            media_quality?: components["schemas"]["MediaQuality"] | null;
+            /** @description Critic and audience scores (MDBList) of a TMDB-identified film or series, in display order (Rotten Tomatoes critics, audience, IMDb, Metacritic, Letterboxd, Trakt, TMDB). Empty without an MDBList key, for seasons and episodes, and while a title asked about for the first time is still being looked up: the page waits about 1.5 s at most, a later visit has them. Cached a week (a day for titles out within 60 days). Never on tiles. */
+            ratings?: components["schemas"]["TitleRating"][];
+        };
+        /** @description Absent fields are unknown. */
+        MediaQuality: {
+            /**
+             * @description By whichever side of the picture says more: 3840x1600 is 4k, 1920x800 is 1080p, 1440x1080 is 1080p.
+             * @enum {string|null}
+             */
+            resolution?: "4k" | "1080p" | "720p" | "sd" | null;
+            width?: number | null;
+            height?: number | null;
+            /** @enum {string|null} */
+            dynamic_range?: "dolby_vision" | "hdr10_plus" | "hdr10" | "hlg" | "sdr" | null;
+            /** @description Channels of the track that plays by default: 6 is 5.1, 8 is 7.1. */
+            audio_channels?: number | null;
+            /** @description Present (true) when that track carries Dolby Atmos. */
+            atmos?: boolean | null;
+        };
+        TitleRating: {
+            /**
+             * @description rt_critics: Rotten Tomatoes Tomatometer; rt_audience: its audience (Popcornmeter) score.
+             * @enum {string}
+             */
+            source: "rt_critics" | "rt_audience" | "imdb" | "metacritic" | "letterboxd" | "trakt" | "tmdb";
+            /** @description On the source's own scale: out of max. */
+            value: number;
+            /** @description 10 (IMDb), 5 (Letterboxd) or 100 (the rest; percent for Rotten Tomatoes). */
+            max: number;
+            votes?: number | null;
+            /** @description The score's page on the source's own site, when known. */
+            url?: string | null;
         };
         /** @description A season or an episode as a title page lists it: a Tile with the numbers it is ordered by. */
         EpisodeTile: components["schemas"]["Tile"] & {
@@ -8901,6 +8978,8 @@ export interface components {
             audio_tracks?: components["schemas"]["AudioTrack"][];
             /** @description Index of the first track in a preferred language. */
             preferred_audio_track?: number | null;
+            /** @description This copy's picture and sound, when known. */
+            media_quality?: components["schemas"]["MediaQuality"] | null;
         };
         PlaybackOptions: {
             id: string;
@@ -9225,6 +9304,8 @@ export interface components {
         };
         Settings: {
             tmdb_api_key_set?: boolean;
+            /** @description An MDBList API key is stored (or MDBLIST_API_KEY is set): the title page shows critic and audience ratings. The key is never returned. */
+            mdblist_api_key_set?: boolean;
             /** @description A request manager URL and API key are stored. The key is never returned. */
             request_manager_configured?: boolean;
             region?: string;

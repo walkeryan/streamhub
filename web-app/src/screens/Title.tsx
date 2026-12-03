@@ -30,6 +30,7 @@ import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
 import { handOff, inShell } from '../shell'
 import { ActivityRow, CastRow, EpisodeCard, SimilarRow } from './title/Sections'
+import { QualityBadges, Scores, qualitySummary, shownRatings } from './title/Badges'
 
 /** Seasons shown as chips; a series with more gets one drop-down. */
 const MAX_SEASON_CHIPS = 8
@@ -312,9 +313,12 @@ function TitleDetails({ id }: { id: string }) {
   const showTitle = nested ? parent?.show?.title : undefined
   const episodeCount = parent?.episode_count
   const date = formatDate(t.release_date)
-  const quality = inApp.find((s) => s.quality)?.quality
+  // The best copy that plays here, as the server describes it; an older server only names it on a source badge.
+  const media = t.media_quality ?? null
+  const badgeQuality = media ? null : inApp.find((s) => s.quality)?.quality ?? null
+  const scores = shownRatings(t.ratings)
   const spec: Array<[string, string]> = []
-  if (quality) spec.push(['Video', quality])
+  if (media?.width && media.height) spec.push(['Video', `${media.width} × ${media.height}`])
   if (playing) spec.push(['Audio', trackLabel(playing)])
   if (t.genres?.length && !nested) spec.push(['Genre', t.genres.slice(0, 3).join(', ')])
   const cast = t.cast?.length ? t.cast : nested ? showQ.data?.cast ?? [] : []
@@ -357,12 +361,15 @@ function TitleDetails({ id }: { id: string }) {
                 {t.kind === 'season' && <span>{episodes.length} episode{episodes.length === 1 ? '' : 's'}</span>}
               </FocusGroup>
             )}
-            <p className="tp-meta ds-meta">
+            <p className="tp-meta ds-meta" data-testid="title-meta">
               {t.content_rating && <span className="tp-rating ds-rating" aria-label={`Rated ${t.content_rating}`}>{t.content_rating}</span>}
               {date ? <span>{date}</span> : t.year ? <span>{t.year}</span> : null}
               {t.runtime_min ? <span>{t.runtime_min} min</span> : null}
-              {t.rating ? <span className="ds-star"><b>★</b> {t.rating.toFixed(1)}</span> : null}
+              {/* TMDB's own score only when no critic or audience score is known. */}
+              {t.rating && !scores.length ? <span className="ds-star"><b>★</b> {t.rating.toFixed(1)}</span> : null}
+              <QualityBadges quality={media} fallback={badgeQuality} />
             </p>
+            <Scores ratings={scores} />
 
             <FocusGroup focusKey="title:actions" className="tp-actions" preferred="title:play">
               {(canPlay || handoff.length > 0) && (
@@ -455,7 +462,7 @@ function TitleDetails({ id }: { id: string }) {
                 label={`${option.source_name} · ${audioDescription(option)}${option.provider_label ? ` · ${option.provider_label}` : ''}`}>
                 <span className="truncate"><strong>{option.source_name}</strong>{option.provider_label && option.provider_label !== option.source_name ? ` · ${option.provider_label}` : ''}</span>
                 {option.edition_label && <span className="label truncate">{option.edition_label}{option.runtime_ms ? ` · ${fmtDuration(option.runtime_ms / 1000)}` : ''}{(audio.data?.options.filter(copy => copy.edition_id === option.edition_id).length ?? 0) > 1 ? ' · Same cut, alternate encode' : ''}</span>}
-                <span className="label truncate">{audioDescription(option)}{!option.audio_verified && option.language_hint ? ` · Listed as ${languageName(option.language_hint)}` : ''}</span>
+                <span className="label truncate">{qualitySummary(option.media_quality) ? `${qualitySummary(option.media_quality)} · ` : ''}{audioDescription(option)}{!option.audio_verified && option.language_hint ? ` · Listed as ${languageName(option.language_hint)}` : ''}</span>
               </Button></div>)}
             </section>
           )}

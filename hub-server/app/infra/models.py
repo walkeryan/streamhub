@@ -293,6 +293,23 @@ class Availability(Base):
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class TitleRatings(Base):
+    """Cached critic and audience scores (MDBList) per TMDB title.
+
+    ``ratings`` is the normalised list (``ExternalRating`` as dicts), ``[]`` when the provider has
+    none or does not know the title (``found`` false); either is kept until ``expires_at`` so the
+    daily request allowance goes to titles nobody has asked about yet (see services/ratings.py).
+    """
+
+    __tablename__ = "title_ratings"
+    media_type: Mapped[str] = mapped_column(String(8), primary_key=True)
+    tmdb_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ratings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    found: Mapped[bool] = mapped_column(Boolean, default=True)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class ChannelGroup(Base):
     __tablename__ = "channel_group"
     __table_args__ = (UniqueConstraint("source_id", "name", name="uq_group_source_name"),)

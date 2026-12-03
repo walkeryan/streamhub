@@ -69,6 +69,7 @@ from app.services.sources import SourceService
 from app.services.streams import requested_ref
 from app.services.tiles import hub_id_for_title, row_to_channel, row_to_item
 from app.services.user_state import ProgressService
+from app.services.video_quality import quality_of
 
 log = logging.getLogger(__name__)
 
@@ -748,6 +749,8 @@ class PlaybackResolver:
                     **info,
                     "audio_tracks": tracks,
                     "preferred_audio_track": wanted,
+                    # Its picture and sound (4K, HDR, Atmos), for the version picker; None when unknown.
+                    "media_quality": quality_of(extra, evidence_row.quality),
                     # A probed file's tracks can each be selected, so any of them may satisfy the profile.
                     # A file in the household's own library with no language tag on its audio is a file
                     # the household chose, not an unknown dub in a provider's catalog: it is not passed

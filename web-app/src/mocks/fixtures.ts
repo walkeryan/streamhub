@@ -1,4 +1,5 @@
 import type { Channel, Programme, SearchProgramme, Shelf, Source, SourceBadge, Tile, EpisodeTile, Profile, Row } from '../api/types'
+import type { components } from '../api/schema'
 import { backdrop, logo, poster } from './art'
 
 export const DISCLAIMER = {
@@ -50,6 +51,28 @@ const seeds: Seed[] = [
   { n: 205, title: 'Quarry', year: 2021, kind: 'show', overview: 'A rural detective reopens a cold case with the help of the quarry\'s oldest blaster.', genres: ['Crime'], runtime: 50, sources: [plex()], rating: 8.2, shelf: 'TV Shows' },
   { n: 206, title: 'Moss & Marrow', year: 2024, kind: 'show', overview: 'A forest ranger and a chef trade recipes for survival.', genres: ['Documentary'], runtime: 40, sources: [plex(), dp], rating: 7.6, shelf: 'Documentaries' },
 ]
+
+/** The picture and sound of the best copy, and the critics' scores, of a few titles (GET /titles/{id}).
+ *  Harbor Lights has every badge and fresh scores, Salt & Static rotten ones, Second Wind none at all. */
+type TitleDetailExtras = Pick<components['schemas']['TitleDetail'], 'media_quality' | 'ratings'>
+export const titleExtras: Record<string, TitleDetailExtras> = {
+  'tmdb:movie:101': {
+    media_quality: { resolution: '4k', width: 3840, height: 1600, dynamic_range: 'dolby_vision', audio_channels: 8, atmos: true },
+    ratings: [
+      { source: 'rt_critics', value: 93, max: 100 }, { source: 'rt_audience', value: 85, max: 100 },
+      { source: 'imdb', value: 7.8, max: 10 }, { source: 'metacritic', value: 72, max: 100 }, { source: 'letterboxd', value: 3.9, max: 5 },
+    ],
+  },
+  'tmdb:movie:104': {
+    media_quality: { resolution: '1080p', width: 1920, height: 804, dynamic_range: 'hdr10', audio_channels: 6 },
+    ratings: [{ source: 'rt_critics', value: 41, max: 100 }, { source: 'rt_audience', value: 52, max: 100 }, { source: 'imdb', value: 6.1, max: 10 }, { source: 'metacritic', value: 38, max: 100 }],
+  },
+  'tmdb:movie:107': { media_quality: { resolution: '720p', width: 1280, height: 720, dynamic_range: 'sdr', audio_channels: 2 }, ratings: [] },
+  'tmdb:tv:201': {
+    media_quality: { resolution: '1080p', width: 1920, height: 1080, audio_channels: 6 },
+    ratings: [{ source: 'rt_critics', value: 96, max: 100 }, { source: 'rt_audience', value: 91, max: 100 }, { source: 'imdb', value: 8.4, max: 10 }, { source: 'metacritic', value: 81, max: 100 }],
+  },
+}
 
 export const progress: Record<string, { pos: number; dur: number }> = {
   'tmdb:movie:101': { pos: 48 * 60_000, dur: 118 * 60_000 },

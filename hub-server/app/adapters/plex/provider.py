@@ -34,6 +34,7 @@ from app.domain.entities import (
 from app.domain.ports import AdapterContext, CatalogSink
 from app.infra.http import request_with_retry
 from app.services.audio_selection import provider_audio_extra
+from app.services.video_quality import plex_av, plex_av_streams
 
 log = logging.getLogger(__name__)
 
@@ -261,9 +262,16 @@ class PlexSource:
             pass
         audio_extra: dict[str, Any] = {}
         container = None
+        av: dict[str, Any] = {}
+        av_streams: dict[str, Any] | None = None
         for media in m.get("Media") or []:
             for part in media.get("Part") or []:
                 part_key = part.get("key")
+                # The picture and sound of the file that plays (see app/services/video_quality.py). The
+                # listing describes the media; only a detail request lists its streams (HDR, Atmos).
+                av = plex_av(media)
+                streams = part.get("Stream") or []
+                av_streams = plex_av_streams(media, streams) if streams else None
                 if any(part.get(flag) in (False, 0, "0", "false") for flag in ("exists", "accessible")):
                     part_available = False
                 audio_extra = provider_audio_extra(
@@ -298,6 +306,8 @@ class PlexSource:
             added_at=datetime.fromtimestamp(int(added), UTC) if added else None,
             extra={
                 **audio_extra,
+                "av": av or None,
+                "av_streams": av_streams or None,
                 "edition_title": m.get("editionTitle"),
                 "part_key": part_key,
                 "part_available": part_available,

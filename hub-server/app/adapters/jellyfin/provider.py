@@ -20,6 +20,7 @@ import httpx
 from app.domain.entities import CatalogItem, MediaKind, SourceRef, StreamTarget, TestResult
 from app.domain.ports import AdapterContext, CatalogSink
 from app.infra.http import request_with_retry
+from app.services.video_quality import jellyfin_av
 
 log = logging.getLogger(__name__)
 
@@ -193,8 +194,11 @@ class JellyfinSource:
         ticks = d.get("RunTimeTicks")
         ud = d.get("UserData") or {}
         container = None
+        av: dict[str, Any] = {}
         for ms in d.get("MediaSources") or []:
             container = ms.get("Container")
+            # The first version is the one that plays; its streams say its picture and sound.
+            av = jellyfin_av(ms)
             break
         return CatalogItem(
             ext_id=str(iid),
@@ -216,6 +220,7 @@ class JellyfinSource:
             extra={
                 "originally_available_at": (d.get("PremiereDate") or "")[:10] or None,
                 "container": container,
+                "av": av or None,
                 "resume_ms": int(ud.get("PlaybackPositionTicks") or 0) // TICKS_PER_MS,
                 "series_name": d.get("SeriesName"),
             },

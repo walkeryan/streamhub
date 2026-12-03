@@ -253,7 +253,22 @@ async def title(id: str, c: C, p: P) -> dict[str, Any]:
         *(f"lib:{row.source_id}:{row.ext_id}" for row in rows),
     )
     detail["resume_position_ms"] = progress.position_ms if progress and not progress.completed else 0
+    detail["ratings"] = await _ratings(c, detail)
     return await c.requests.annotate_detail(p, detail)
+
+
+async def _ratings(c: C, detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """Critic and audience scores of a TMDB-identified film or series; an episode or season has none of its own.
+
+    Asked here alone, never for a tile. A title asked about for the first time waits briefly; see
+    ``RatingsService`` for the cache and why the page never waits long or fails for them.
+    """
+    parts = str(detail.get("id") or "").split(":")
+    if len(parts) != 3 or parts[0] != "tmdb" or parts[1] not in ("movie", "tv") or not parts[2].isdigit():
+        return []
+    if detail.get("kind") not in ("movie", "vod", "show", "series"):
+        return []
+    return await c.ratings.for_title(parts[1], int(parts[2]), detail.get("release_date"))
 
 
 @router.get("/titles/{id}/activity", response_model=S.TitleActivity, tags=["catalog"])

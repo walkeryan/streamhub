@@ -1047,6 +1047,28 @@ components:
             parent: { oneOf: [{ $ref: '#/components/schemas/TitleParent' }, { type: 'null' }], description: "Seasons and episodes: the show and season they belong to, read from stored rows. Null for everything else, and when nothing above the row is known." }
             content_rating: {type: string, nullable: true, description: "The US classification the stored evidence settles on (PG-13, TV-14); an episode or season shows its series'. Null when unknown or conflicting."}
             release_date: {type: string, nullable: true, description: "ISO date: the episode's air date, a film's release or a series' first air date, where known."}
+            media_quality: { oneOf: [{ $ref: '#/components/schemas/MediaQuality' }, { type: 'null' }], description: "Picture and sound of the best copy that plays in the app (resolution first, then dynamic range, then sound), from stored rows: the library server's description, a Plex detail request, or a media probe. Null when nothing is known or nothing plays here." }
+            ratings: { type: array, items: { $ref: '#/components/schemas/TitleRating' }, description: "Critic and audience scores (MDBList) of a TMDB-identified film or series, in display order (Rotten Tomatoes critics, audience, IMDb, Metacritic, Letterboxd, Trakt, TMDB). Empty without an MDBList key, for seasons and episodes, and while a title asked about for the first time is still being looked up: the page waits about 1.5 s at most, a later visit has them. Cached a week (a day for titles out within 60 days). Never on tiles." }
+
+    MediaQuality:
+      type: object
+      description: "Absent fields are unknown."
+      properties:
+        resolution: {type: string, nullable: true, enum: [4k, 1080p, 720p, sd], description: "By whichever side of the picture says more: 3840x1600 is 4k, 1920x800 is 1080p, 1440x1080 is 1080p."}
+        width: {type: integer, nullable: true}
+        height: {type: integer, nullable: true}
+        dynamic_range: {type: string, nullable: true, enum: [dolby_vision, hdr10_plus, hdr10, hlg, sdr]}
+        audio_channels: {type: integer, nullable: true, description: "Channels of the track that plays by default: 6 is 5.1, 8 is 7.1."}
+        atmos: {type: boolean, nullable: true, description: "Present (true) when that track carries Dolby Atmos."}
+    TitleRating:
+      type: object
+      required: [source, value, max]
+      properties:
+        source: {type: string, enum: [rt_critics, rt_audience, imdb, metacritic, letterboxd, trakt, tmdb], description: "rt_critics: Rotten Tomatoes Tomatometer; rt_audience: its audience (Popcornmeter) score."}
+        value: {type: number, description: "On the source's own scale: out of max."}
+        max: {type: number, description: "10 (IMDb), 5 (Letterboxd) or 100 (the rest; percent for Rotten Tomatoes)."}
+        votes: {type: integer, nullable: true}
+        url: {type: string, nullable: true, description: "The score's page on the source's own site, when known."}
 
     EpisodeTile:
       description: "A season or an episode as a title page lists it: a Tile with the numbers it is ordered by."
@@ -1375,6 +1397,7 @@ components:
         preferred_audio_available: {type: boolean, description: True when the default track, or any selectable track of a probed file, is in a preferred language.}
         audio_tracks: {type: array, items: {$ref: '#/components/schemas/AudioTrack'}, description: Tracks of a probed file; empty when the source reported its own audio or the file has not been probed.}
         preferred_audio_track: {type: integer, nullable: true, description: Index of the first track in a preferred language.}
+        media_quality: { oneOf: [{ $ref: '#/components/schemas/MediaQuality' }, { type: 'null' }], description: "This copy's picture and sound, when known." }
     PlaybackOptions:
       type: object
       required: [id, preferred_languages, options, selection_required]
@@ -1644,6 +1667,7 @@ components:
       type: object
       properties:
         tmdb_api_key_set: {type: boolean}
+        mdblist_api_key_set: {type: boolean, description: "An MDBList API key is stored (or MDBLIST_API_KEY is set): the title page shows critic and audience ratings. The key is never returned."}
         request_manager_configured: {type: boolean, description: "A request manager URL and API key are stored. The key is never returned."}
         region: {type: string}
         sleep_timer_min: {type: integer, nullable: true}
@@ -3413,6 +3437,12 @@ paths:
     patch: { requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }, responses: { '200': { description: ok } } }
   /settings/tmdb_key:
     put: { requestBody: { content: { application/json: { schema: { type: object, properties: { api_key: {type: string} } } } } }, responses: { '204': { description: ok } } }
+  /settings/mdblist_key:
+    put:
+      summary: MDBList API key for the title page's ratings (system.manage)
+      description: Stored encrypted, like the TMDB key; write-only. An empty key turns ratings off (or falls back to MDBLIST_API_KEY). Saving a key lifts any pause a refused key or a rate limit caused.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { api_key: {type: string, maxLength: 128} } } } } }
+      responses: { '204': { description: ok } }
   /settings/classification/run:
     post:
       summary: Run one batch of rating lookups now (system.manage)
@@ -3617,7 +3647,7 @@ paths:
   /health:
     get: { security: [], responses: { '200': { description: ok } } }
   /about:
-    get: { security: [], summary: Version + TMDB/JustWatch attribution strings, responses: { '200': { description: ok } } }
+    get: { security: [], summary: Version + TMDB/JustWatch/MDBList attribution strings, responses: { '200': { description: ok } } }
   /qr:
     get:
       security: []

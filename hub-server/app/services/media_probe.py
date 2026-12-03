@@ -95,6 +95,8 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
                     video["transfer"] = transfer[:24]
         elif stream.get("codec_type") == "audio" and codec:
             title = str(tags.get("title") or "").strip()[:80]
+            # The codec profile names Dolby Atmos ("Dolby TrueHD + Dolby Atmos"); kept for the title page's badge.
+            profile = str(stream.get("profile") or "").strip()[:48]
             audio.append(
                 {
                     # Position among the file's audio streams: the value ``audio_track`` selects.
@@ -104,6 +106,7 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
                     "channels": _int(stream.get("channels")),
                     "title": title or None,
                     "default": disposition.get("default") in (1, True),
+                    **({"profile": profile} if profile else {}),
                 }
             )
     if video is None and not audio:
