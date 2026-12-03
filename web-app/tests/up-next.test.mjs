@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   COUNTDOWN_MS, UP_NEXT_IDLE, asksStillWatching, countdownSeconds, creditsAt, episodeCode, episodeLine, introAt, lastCredits,
-  streakAfterAutoplay, streakAfterInput, thumbnailAt, upNextReducer, upNextStart,
+  reachedEnd, streakAfterAutoplay, streakAfterInput, thumbnailAt, upNextReducer, upNextStart,
 } from '../src/player/upNext.ts'
 
 const MIN = 60_000
@@ -104,4 +104,12 @@ test('episode lines and preview addresses', () => {
   assert.equal(episodeCode(null, 3), 'E3')
   assert.equal(thumbnailAt('/api/v1/thumbnails/t', 2000, 61_999), '/api/v1/thumbnails/t?ms=60000')
   assert.equal(thumbnailAt('/x?a=1', 0, 5_000), '/x?a=1&ms=4000')
+})
+
+test('a picture that runs out near the listed length is the end of the title; one cut short is not', () => {
+  assert.equal(reachedEnd(98 * MIN, 98 * MIN), true)
+  assert.equal(reachedEnd(96 * MIN + 30_000, 98 * MIN), true) // credits trimmed by the source
+  assert.equal(reachedEnd(40 * MIN, 98 * MIN), false) // the stream stopped: the film did not
+  assert.equal(reachedEnd(40 * MIN, null), true) // no listed length: the picture ending is all there is
+  assert.equal(reachedEnd(40 * MIN, 0), true)
 })

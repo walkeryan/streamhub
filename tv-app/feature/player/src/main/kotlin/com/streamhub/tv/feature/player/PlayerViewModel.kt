@@ -320,6 +320,8 @@ class PlayerViewModel @Inject constructor(
     val watchTogether: StateFlow<WatchTogether?> = together.state
     /** Where this episode's Up next card is (see UpNextFlow); reset with every title. */
     private var flow = UpNextFlow.State()
+    /** Set once the title is being closed as finished: the end is looked at four times a second, and closes once. */
+    private var finishing = false
     /** Episodes started by autoplay since the last key press (or mini-player command): Still watching? at three. */
     private var unattendedAutoplays = 0
 
@@ -881,6 +883,10 @@ class PlayerViewModel @Inject constructor(
         val ps = player.state.value
         val position = s.scrubTargetMs ?: s.titlePositionMs(ps.positionMs)
         val duration = s.titleDurationMs(ps.durationMs).takeIf { it > 0 } ?: s.descriptor?.durationMs ?: 0L
+        if (UpNextFlow.closesAtEnd(plan, position, duration, ps.ended)) {
+            viewModelScope.launch { finishTitle() }
+            return
+        }
         val look = UpNextFlow.Look(SystemClock.elapsedRealtime(), position, duration, ps.isPlaying, ps.ended)
         val (next, effect) = UpNextFlow.observe(flow, plan, look, s.autoplayNext)
         flow = next
@@ -964,8 +970,10 @@ class PlayerViewModel @Inject constructor(
         _exit.tryEmit(Unit)
     }
 
-    /** The title is done (Skip credits on a film): reported watched, and the player closes. */
+    /** The title is done (Skip credits on a film, or its picture ran out): reported watched, and the player closes. */
     private suspend fun finishTitle() {
+        if (finishing) return
+        finishing = true
         attachJob?.cancel()
         player.stop(completed = true); currentStopped = true
         withContext(NonCancellable) { buffer.close() }

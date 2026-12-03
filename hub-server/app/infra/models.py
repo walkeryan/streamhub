@@ -368,7 +368,9 @@ class AgeClassification(Base):
     subject_key: Mapped[str] = mapped_column(String(256), primary_key=True)
     provider: Mapped[str] = mapped_column(String(32), primary_key=True)
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # Indexed: a restricted profile asks for the row count and the newest observation on every
+    # request, and without the index that reads each evidence document to answer.
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
 class Favorite(Base):

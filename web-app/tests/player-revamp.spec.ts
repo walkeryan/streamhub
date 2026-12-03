@@ -140,6 +140,17 @@ test('a film\'s Skip credits ends it and returns', async ({ page }) => {
   await expect(page.getByTestId('home')).toBeVisible()
 })
 
+test('a film that runs out closes the player and returns to where it was played from', async ({ page }) => {
+  await signIn(page)
+  await page.getByTestId('hero-play').first().click()
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3)
+  // The film's clip is served whole (it cannot be seeked): it is played through, fast.
+  await page.getByTestId('video').evaluate((v: HTMLVideoElement) => { v.playbackRate = 16 })
+  // No next episode and no credits marker: the last frame is not left on screen for Back to clear.
+  await expect(page.getByTestId('player')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.getByTestId('home')).toBeVisible()
+})
+
 test('minimised, the same playback carries on as a bar while browsing; expand and close', async ({ page }) => {
   await open(page, EP(1, 2))
   await seekTo(page, 8)
