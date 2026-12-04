@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import '../styles/picker.css'
+import { Clock } from '../ds/Clock'
+import { PickerSkeleton } from '../ds/Skeleton'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ok, unwrap, ApiError } from '../api/client'
 import { useDisclaimer, useProfiles } from '../api/hooks'
@@ -138,10 +141,11 @@ export function ProfilePicker({ embedded }: { embedded?: boolean } = {}) {
 
   return (
     <main className={embedded ? 'picker-embedded' : 'picker-screen'} data-testid="profile-picker">
+      {!embedded && <Clock />}
       <FocusGroup focusKey="picker" className="who-col">
-        {embedded ? <h2 className="who-title">At home? Pick a profile</h2> : <h1 className="who-title">Who is watching?</h1>}
+        {embedded ? <h2 className="who-title">At home? Pick a profile</h2> : <h1 className="who-title">Who's watching?</h1>}
         {err && !pending && <p role="alert" data-testid="profile-refused" className="acct-error" style={{ textAlign: 'center' }}>{err}</p>}
-        {error ? <ErrorState error={error} onRetry={() => void refetch()} /> : !profiles ? <p className="acct-note">Loading profiles…</p> : (
+        {error ? <ErrorState error={error} onRetry={() => void refetch()} /> : !profiles ? <PickerSkeleton /> : (
           <div className="who-grid">
             {profiles.map((p) => (
               <FocusGroup key={p.id} className="">

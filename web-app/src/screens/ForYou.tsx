@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { HomeTabs } from '../ds/HomeTabs'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { authenticatedFetch, API_BASE } from '../api/client'
 import { useCreateRequest } from '../api/hooks'
@@ -64,6 +65,7 @@ function PersonalFeed({ profile }: { profile: string }) {
   // Each kind is one row to walk sideways: the page is two or three rows, not walls of posters.
   const personal = (tiles: Tile[], scope: string) => <RecommendationGrid tiles={tiles.filter(t => feedback[t.id] !== 'down')} scope={scope} row />
   return <div className="page-pad lib-page" data-testid="for-you">
+    <div className="page-tabs"><HomeTabs /></div>
     <PageHeader title={joint ? 'Together' : 'For You'} className="lib-head">
       <GlassIconButton focusKey="foryou:joint" icon="people" size="sm" disabled={busy} label={joint ? 'Leave group' : 'Find something together'}
         tip={joint ? 'Leave group' : 'Find something together'} onEnter={() => { if (joint) void leave(); else { setError(''); setInvite(true) } }} />
