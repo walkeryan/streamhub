@@ -156,10 +156,17 @@ internal class BaseLayerExtractor(delegate: Extractor, private val decodes: (For
  * A video track on its way to the player: its format as [DolbyVisionBaseLayer.playable] has it, and
  * when that made it HEVC, each frame without its Dolby Vision units. A frame is held here until the
  * extractor says where it ends ([sampleMetadata]), since only a whole frame can be taken apart.
+ *
+ * An HDR10 track the file gave no brightness for ([HdrStaticInfo]) is told to the player as the file
+ * has it, and again, with the brightness its first frame carries, just before that frame: the
+ * player then reads the tracks as soon as before, and the decoder starts with the brightness.
  */
 @OptIn(UnstableApi::class)
 internal class BaseLayerTrackOutput(private val output: TrackOutput, private val decodes: (Format) -> Boolean) : TrackOutput {
     private var baseLayer = false
+    /** The format to give again, with the HDR brightness, once the first frame has said it. */
+    private var pending: Format? = null
+    private val holding get() = baseLayer || pending != null
     private var held = ByteArray(0)
     private var length = 0
     /** Bytes held that are not picture data (encryption or supplemental): a frame with any is passed on whole. */
@@ -174,11 +181,12 @@ internal class BaseLayerTrackOutput(private val output: TrackOutput, private val
         val shown = DolbyVisionBaseLayer.playable(format, decodes)
         baseLayer = shown !== format
         reset()
+        pending = shown.takeIf(HdrStaticInfo::missing)
         output.format(shown)
     }
 
     override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
-        if (!baseLayer) return output.sampleData(input, length, allowEndOfInput, sampleDataPart)
+        if (!holding) return output.sampleData(input, length, allowEndOfInput, sampleDataPart)
         room(length)
         val read = input.read(held, this.length, length)
         if (read == C.RESULT_END_OF_INPUT) {
@@ -191,7 +199,7 @@ internal class BaseLayerTrackOutput(private val output: TrackOutput, private val
     }
 
     override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
-        if (!baseLayer) return output.sampleData(data, length, sampleDataPart)
+        if (!holding) return output.sampleData(data, length, sampleDataPart)
         room(length)
         data.readBytes(held, this.length, length)
         this.length += length
@@ -199,17 +207,31 @@ internal class BaseLayerTrackOutput(private val output: TrackOutput, private val
     }
 
     override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
-        if (!baseLayer) return output.sampleMetadata(timeUs, flags, size, offset, cryptoData)
+        if (!holding) return output.sampleMetadata(timeUs, flags, size, offset, cryptoData)
         // Held: this frame's [size] bytes, then [offset] bytes of what follows it.
         val start = length - offset - size
         if (start < 0) { reset(); return }
-        val kept = if (other == 0) DolbyVisionBaseLayer.withoutDolbyVisionUnits(held, start, size) else size
+        pending?.let { format ->
+            // Read before the Dolby Vision units go: they are not where the brightness is, but the frame is the file's.
+            val info = if (other == 0) HdrStaticInfo.fromFrame(held, start, size) else null
+            if (info != null) output.format(HdrStaticInfo.withInfo(format, info))
+            pending = null
+        }
+        val kept = if (baseLayer && other == 0) DolbyVisionBaseLayer.withoutDolbyVisionUnits(held, start, size) else size
         scratch.reset(held, start + kept)
         scratch.setPosition(start)
         output.sampleData(scratch, kept)
         output.sampleMetadata(timeUs, flags, kept, 0, cryptoData)
-        System.arraycopy(held, length - offset, held, 0, offset)
-        length = offset
+        if (!holding && offset > 0) {
+            // Frames pass straight through from here: what is held of the next one goes ahead of it.
+            scratch.reset(held, length)
+            scratch.setPosition(length - offset)
+            output.sampleData(scratch, offset)
+            length = 0
+        } else {
+            System.arraycopy(held, length - offset, held, 0, offset)
+            length = offset
+        }
         other = 0
     }
 
