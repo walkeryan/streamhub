@@ -128,11 +128,12 @@ class QualityAndAboutUiTest {
         rule.onNodeWithContentDescription("About this title").assertIsFocused()
         press(Key.DirectionCenter)
         assertEquals(1, opened)
-        // Settings is still beside it, and Up still goes to the timeline.
-        press(Key.DirectionRight); rule.onNodeWithContentDescription("Settings").assertIsFocused()
+        // The other round buttons sit beside it, and Down goes to the timeline.
+        press(Key.DirectionRight); rule.onNodeWithContentDescription("Audio · English").assertIsFocused()
+        press(Key.DirectionDown); rule.onNodeWithContentDescription("Timeline", substring = true).assertIsFocused()
     }
 
-    @Test fun withoutAnAboutActionTheControlsOpenOnPlayAsBefore() {
+    @Test fun withoutAnAboutActionTheControlsOpenOnTheTimeline() {
         val model = ControlsModel(
             kicker = null, title = "The Long Film", positionMs = 60_000, bufferedMs = 90_000, durationMs = 6_000_000, seeking = false, thumbnailUrl = null,
             markers = emptyList(), playing = true, seekable = true, episodeButtons = false, hasPrevious = false, hasNext = false, audioLabel = "English", subtitleLabel = "Off",
@@ -140,7 +141,34 @@ class QualityAndAboutUiTest {
         val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = null, onMinimise = null, onSettings = {})
         tv { VodControls(model, actions, ControlsFocus.About, ControlsLinks(), remember { FocusRequester() }) }
         rule.onNodeWithContentDescription("About this title").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Pause").assertIsFocused()
+        rule.onNodeWithContentDescription("Timeline", substring = true).assertIsFocused()
+        // Up reaches the round buttons, on subtitles.
+        press(Key.DirectionUp); rule.onNodeWithContentDescription("Subtitles · Off").assertIsFocused()
+    }
+
+    @Test fun downOpensTheChaptersOnTheOnePlayingAndOkJumpsThere() {
+        var jumped = -1L
+        val model = ControlsModel(
+            kicker = null, title = "The Long Film", positionMs = 700_000, bufferedMs = 90_000, durationMs = 6_000_000, seeking = false, thumbnailUrl = null,
+            markers = emptyList(), playing = true, seekable = true, episodeButtons = false, hasPrevious = false, hasNext = false, audioLabel = "English", subtitleLabel = "Off",
+            chapters = listOf(ChapterItem("Chapter 1", 0, null), ChapterItem("Chapter 2", 340_000, null), ChapterItem("Chapter 3", 635_000, null), ChapterItem("Chapter 4", 854_000, null)),
+        )
+        val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = null, onMinimise = null, onSettings = {}, onSeekTo = { jumped = it })
+        tv { VodControls(model, actions, ControlsFocus.Timeline, ControlsLinks(), remember { FocusRequester() }) }
+        rule.onNodeWithContentDescription("Down for chapters").assertExists()
+        press(Key.DirectionDown); rule.onNodeWithContentDescription("Chapter 3, 10:35").assertIsFocused()
+        press(Key.DirectionUp); rule.onNodeWithContentDescription("Timeline", substring = true).assertIsFocused()
+        press(Key.DirectionDown); press(Key.DirectionRight); rule.onNodeWithContentDescription("Chapter 4, 14:14").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(854_000L, jumped)
+        rule.onNodeWithContentDescription("Timeline", substring = true).assertIsFocused()
+    }
+
+    @Test fun theSkipAmountReadsAsSecondsThenAsAClock() {
+        assertEquals("+10s", skipAmount(10_000))
+        assertEquals("−50s", skipAmount(-50_000))
+        assertEquals("+1:30", skipAmount(90_000))
+        assertEquals("−1:02:00", skipAmount(-3_720_000))
     }
 
     @Test fun theCardSaysWhatItKnowsAndLeavesOutWhatItDoesNot() {

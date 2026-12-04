@@ -172,6 +172,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     var shortcutsOpen by remember { mutableStateOf(false) }
     /** The settings drawer's answer to Back (a page returns to its menu); see [DrawerBack]. */
     val drawerBack = remember { DrawerBack() }
+    /** The control overlay's Chapters row: Back closes it before it closes the controls. */
+    val chapters = remember { ChaptersState() }
     val ok = remember { OkPress() }
     val room = s.room
     val inRoom = s.roomCode != null
@@ -243,7 +245,11 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                         BackAction.CloseAbout -> vm.closeAbout()
                         BackAction.DismissUpNext -> { vm.dismissUpNext(); if (controls) vm.hideOverlay() }
                         // On one of the drawer's pages Back returns to its menu; on the menu it closes the drawer.
-                        BackAction.HideOverlay -> if (!(s.overlay == Overlay.Menu && drawerBack.handler?.invoke() == true)) vm.hideOverlay()
+                        BackAction.HideOverlay -> when {
+                            controls && chapters.open -> chapters.open = false
+                            s.overlay == Overlay.Menu && drawerBack.handler?.invoke() == true -> Unit
+                            else -> vm.hideOverlay()
+                        }
                         BackAction.AskLeaveRoom -> vm.askLeaveRoom()
                         BackAction.CommitNumber -> vm.commitNumber()
                         BackAction.LastChannelWindow -> {
@@ -363,7 +369,15 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown)
+            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+        }
+        // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
+        val origin = s.scrubOriginMs
+        val target = s.scrubTargetMs
+        AnimatedVisibility(origin != null && target != null && !s.live, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.Center)) {
+            var last by remember { mutableStateOf(0L to 0) }
+            if (origin != null && target != null) last = (target - origin) to s.scrubPresses
+            SkipIndicator(last.first, last.second)
         }
         // "About this title": bottom-left over the picture, clear of the skip buttons and the Up next card on the right.
         AnimatedVisibility(s.overlay == Overlay.About, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomStart)) {
@@ -508,6 +522,13 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
         audioLabel = audio,
         subtitleLabel = subtitles,
         notes = notes,
+        meta = d?.let { titleMeta(it, duration) },
+        badges = d?.let(::pictureBadges).orEmpty(),
+        clock = timeOfDay(System.currentTimeMillis()),
+        endsAt = if (duration > 0 && !s.live) "Ends at " + timeOfDay(System.currentTimeMillis() + (duration - position).coerceAtLeast(0)) else null,
+        chapters = d?.chapters.orEmpty().map { c ->
+            ChapterItem(c.title, c.startMs, chapterImage(c.thumb, vm.serverUrl) ?: thumbnailUrl(d?.thumbnails, c.startMs, vm.serverUrl))
+        },
     )
 }
 
@@ -528,6 +549,7 @@ private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: (
     onMinimise = onMinimise?.takeIf { s.roomCode == null },
     onSettings = vm::openMenu,
     onAbout = { vm.openAbout(AboutOpener.Controls) },
+    onSeekTo = vm::jumpTo,
 )
 
 /**

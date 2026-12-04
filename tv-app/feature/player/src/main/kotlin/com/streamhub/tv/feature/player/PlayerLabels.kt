@@ -143,3 +143,37 @@ internal fun sourceChoices(options: com.streamhub.tv.core.data.model.PlaybackOpt
 
 /** Hand-off sources the Source page offers: streaming apps, not a store's rent or buy page. */
 internal val OTHER_APP_KINDS = setOf("flatrate", "free", "ads")
+
+/** Under the player's title: "1 hour 26 minutes" (a film's length; nothing for a live channel). */
+fun titleMeta(d: PlaybackDescriptor, durationMs: Long): String? {
+    if (d.live || durationMs <= 0) return null
+    val minutes = (durationMs / 60_000).toInt()
+    val h = minutes / 60
+    val m = minutes % 60
+    fun unit(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"
+    return when {
+        h == 0 -> unit(m, "minute")
+        m == 0 -> unit(h, "hour")
+        else -> unit(h, "hour") + " " + unit(m, "minute")
+    }
+}
+
+/** The tags after it: "HDR" for an HDR10 or HLG picture, "4K" from 2160 lines (what the file is, not the delivery). */
+fun pictureBadges(d: PlaybackDescriptor): List<String> {
+    val v = d.mediaInfo?.video ?: return emptyList()
+    return listOfNotNull(
+        "HDR".takeIf { v.dynamicRange == "hdr10" || v.dynamicRange == "hlg" },
+        "4K".takeIf { (v.height ?: 0) >= 2000 || (v.width ?: 0) >= 3800 },
+    )
+}
+
+/** "5:31 PM" (or "17:31", as the locale writes the time). */
+fun timeOfDay(epochMs: Long): String = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(epochMs))
+
+/** A chapter's own picture as a URL the TV can load: absolute as is, a hub path against [serverUrl]. */
+fun chapterImage(thumb: String?, serverUrl: String?): String? = when {
+    thumb.isNullOrBlank() -> null
+    thumb.startsWith("http://") || thumb.startsWith("https://") -> thumb
+    thumb.startsWith("/") && serverUrl != null -> serverUrl.trimEnd('/') + thumb
+    else -> null
+}

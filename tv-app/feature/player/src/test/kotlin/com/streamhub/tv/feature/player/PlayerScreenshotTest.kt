@@ -77,6 +77,11 @@ class PlayerScreenshotTest {
         hasNext = true,
         audioLabel = "English 5.1",
         subtitleLabel = "Off",
+        meta = "50 minutes",
+        badges = listOf("HDR", "4K"),
+        clock = "5:31 PM",
+        endsAt = "Ends at 5:49 PM",
+        chapters = (0 until 6).map { ChapterItem("Chapter ${it + 1}", it * 500_000L, "art://thumb") },
     )
 
     private val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = {}, onMinimise = {}, onSettings = {}, onAbout = {})
@@ -142,6 +147,19 @@ class PlayerScreenshotTest {
         Box(Modifier.fillMaxSize()) {
             UpNextCard(UpNextCardModel(next, secondsLeft = null, progress = 0f), onPlay = {}, Modifier.align(Alignment.BottomEnd).padding(end = Tokens.Canvas.SafeMarginX, bottom = 33.dp))
         }
+    }
+
+    /** Down from the timeline: the Chapters row, on the chapter playing now. */
+    @Test fun chapters() = shoot("chapters") {
+        val timeline = remember { FocusRequester() }
+        val state = remember { ChaptersState() }
+        androidx.compose.runtime.LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; state.open = true }
+        VodControls(model, actions, ControlsFocus.Timeline, ControlsLinks(), timeline, chapters = state)
+    }
+
+    /** Holding Right: the turning arrow and the run's total, mid-picture. */
+    @Test fun skipIndicator() = shoot("skip-indicator") {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SkipIndicator(90_000, 6) }
     }
 
     @Test fun stillWatching() = shoot("still-watching") {

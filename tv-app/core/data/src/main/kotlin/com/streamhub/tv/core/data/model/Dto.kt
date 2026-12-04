@@ -605,6 +605,8 @@ data class PlaybackDescriptor(
     @Serializable(with = UpNextOrNull::class) val previous: UpNext? = null,
     /** Scrub previews; null when the source has none. */
     @Serializable(with = PlaybackThumbnailsOrNull::class) val thumbnails: PlaybackThumbnails? = null,
+    /** Chapters for the player's Chapters row (Down from the timeline); empty when the source has none. */
+    @Serializable(with = PlaybackChaptersSerializer::class) val chapters: List<PlaybackChapter> = emptyList(),
 )
 
 /**

@@ -25,6 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import com.streamhub.tv.core.ui.components.LocalPillRows
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +76,9 @@ import com.streamhub.tv.core.ui.theme.glass
  * itself is named by its [id], the playback option's variant; a copy in another app (Netflix and the
  * like) by its source id, and choosing it leaves StreamHub for that app.
  */
+/** The side panel's card: near-black, a little see-through so the picture is still felt behind it. */
+private val PanelInk = Color(0xF20D0E12)
+
 internal data class SourceChoice(
     val id: String,
     /** The source's name: "Plex", "Living room Jellyfin", "Netflix". */
@@ -208,10 +216,14 @@ internal fun SettingsDrawer(
     }
     back.handler = ::backToMenu
 
-    GlassPanel(
-        modifier.fillMaxHeight().width(460.dp).padding(top = 14.dp, bottom = 14.dp, end = 14.dp),
-        shape = RoundedCornerShape(20.dp),
-        padding = PaddingValues(0.dp),
+    // The side panel: a plain near-black card on the right, rows as white pills on focus (LocalPillRows).
+    CompositionLocalProvider(LocalPillRows provides true) {
+    Column(
+        modifier.fillMaxHeight().width(440.dp).padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
+            .shadow(24.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(PanelInk)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
         verticalArrangement = Arrangement.Top,
     ) {
         // Shared axis: a page slides in from the right and back out to it, the menu the other way.
@@ -250,6 +262,7 @@ internal fun SettingsDrawer(
                 runCatching { openers.getValue(from).requestFocus() }.onFailure { runCatching { first.requestFocus() } }
             }
         }
+    }
     }
     if (shortcutsOpen) {
         RemoteShortcutDialog(m.channel, m.roomCode != null) {
@@ -356,7 +369,7 @@ private fun Menu(
 private fun NowPlaying(title: String, facts: String?) {
     val g = glass
     Column(Modifier.padding(start = 10.dp, end = 8.dp, bottom = 10.dp)) {
-        Text(title, color = g.text, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, color = g.text, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         facts?.let { Text(it, color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
     }
 }
@@ -381,16 +394,17 @@ private fun PageHeading(title: String, onBack: () -> Boolean) {
     FocusSurface(
         onClick = { onBack() },
         modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(28.dp),
         containerColor = Color.Transparent,
-        focusedContainerColor = g.rowFocus,
+        focusedContainerColor = Color.White,
         scaleOnFocus = false,
         glow = false,
-        ringColor = t.accent,
+        ringColor = Color.Transparent,
     ) { focused ->
-        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(GlassIcons.ChevronLeft, null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(if (focused) g.text else g.muted))
-            Text(title, color = g.text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        val ink = if (focused) PlayerPalette.Ink else g.text
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(GlassIcons.ChevronLeft, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(if (focused) ink else g.muted))
+            Text(title, color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
         }
     }
     Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(1.dp).background(g.line))
