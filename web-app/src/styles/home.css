@@ -78,3 +78,5 @@
 }
 /* the hero names the focused title, so a poster does not caption itself on focus (one with no art still does) */
 .home .tile[data-focused='true']:not([data-title='always']) .cap { opacity: 0; }
+@media (min-width: 721px) { .main .page-pad > .page-tabs:first-child { margin-top: -1rem; } }
+@media (max-width: 720px) { .home-rows { margin-top: 1rem; } }

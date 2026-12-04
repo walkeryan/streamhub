@@ -67,3 +67,5 @@
 @keyframes nr-sub { from { opacity: 0; transform: translateX(-0.75rem); } }
 @media (prefers-reduced-motion: reduce) { .nr[data-open='true'] .nr-panel, .nr-sub { animation: none; } }
 @media (min-width: 721px) { .nr-profile[aria-expanded='true']:not([data-focused='true']) { background: rgb(255 255 255 / 0.14); } }
+/* A backdrop that should run under the slim rail to the left edge (as .under-bar does for the top): it gives back the rail's width. */
+@media (min-width: 721px) { .under-rail { margin-left: calc(-1 * var(--nr-w)); } }
