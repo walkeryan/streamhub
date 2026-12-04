@@ -1,0 +1,122 @@
+/* Live TV's ten-foot look (Guide, What's On, Channels): imported by screens/LiveTV.tsx after live.css, so it
+   reshapes those classes in place. Pills, the clock and the hero come from ds/plex.css. */
+
+/* ---------- the screen: pills and tools, the hero, then the groups column beside the view ---------- */
+.px-live.live-screen { position: relative; padding: 0.6rem var(--page-x) 0.5rem; }
+.px-live.live-screen[data-view] { display: flex; flex-direction: column; height: calc(100dvh - var(--bar-h)); overflow: hidden; }
+.px-live .live-head { flex: none; display: block; min-height: 0; margin-bottom: 0.7rem; }
+.px-live .live-bar .live-note { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-live .live-tools { gap: 0.45rem; }
+.px-live .live-tools .ds-glass { width: 1.9rem; height: 1.9rem; min-width: 1.9rem; min-height: 1.9rem; background: color-mix(in srgb, var(--t-bg) 45%, var(--px-glass)); border: 0; box-shadow: none; }
+.px-live .live-tools .ds-glass svg { width: 1rem; height: 1rem; }
+.px-live .live-tools .ds-glass.fx[data-focused='true'] { transform: none; background: var(--px-fill); color: var(--px-on-fill); outline: none; }
+.px-live .live-search .field { min-height: 1.9rem; }
+.live-hero-slot { flex: none; height: 9.4rem; margin-bottom: 0.8rem; min-width: 0; }
+.live-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.1rem; }
+.live-body[data-view='whatson'] { display: flex; flex-direction: column; }
+.live-cats { min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0.35rem; margin: -0.35rem; align-content: start; }
+.live-cats::-webkit-scrollbar { display: none; }
+.live-cats > * { flex: none; }
+/* A group with sub-groups is the shared ChipMenu, and More groups the CatalogPicker: drawn as rows of the column. */
+.live-cats .chip, .live-cats .btn.btn-chip {
+  justify-content: flex-start; width: 100%; height: auto; min-height: 2.35rem; padding: 0.3rem 0.9rem; border: 0; border-radius: 999px;
+  background: transparent; box-shadow: none; font-size: 0.95rem; font-weight: 650; color: color-mix(in srgb, var(--t-text) 90%, transparent);
+}
+.live-cats .chip[aria-pressed='true'] { background: var(--px-glass); color: var(--t-text); }
+.live-cats .chip.fx[data-focused='true'], .live-cats .btn.btn-chip.fx[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .35); }
+.live-cats .px-row-item { min-height: 2.35rem; }
+.live-skel { margin-top: 1rem; max-width: 11rem; }
+
+/* ---------- the guide's hero ---------- */
+.px-guide-hero.epg-details { display: block; height: 100%; padding: 0; border: 0; }
+.epg-hero { height: 100%; }
+.epg-hero .px-hero-copy { max-width: 46rem; justify-content: flex-start; }
+.epg-hero .epg-details-title { font-size: inherit; font-weight: inherit; letter-spacing: inherit; line-height: inherit; }
+.epg-hero .epg-details-text { line-height: inherit; }
+.epg-hero .epg-details-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; }
+.epg-hero .btn.epg-watch { min-height: 1.9rem; padding: 0 0.9rem; border-radius: 999px; font-size: 0.82rem; }
+.epg-hero .epg-details-actions .ds-glass { width: 1.9rem; height: 1.9rem; min-width: 1.9rem; min-height: 1.9rem; }
+.epg-hero .epg-details-actions .fx[data-focused='true'] { transform: none; }
+.epg-hero-art { display: grid; place-items: center; width: 16rem; aspect-ratio: 16 / 9; border-radius: var(--px-radius-lg); overflow: hidden; background: color-mix(in srgb, var(--t-bg) 40%, transparent); box-shadow: 0 0.8rem 2rem rgb(0 0 0 / .4); }
+.epg-hero-art > img { width: 100%; height: 100%; object-fit: cover; }
+.epg-hero-art .logo-block { width: 55%; height: 55%; background: transparent; font-size: 1.2rem; }
+.epg-hero-art .logo-block img { object-fit: contain; }
+.px-guide-hero .epg-details-hint { align-self: center; max-width: 40rem; }
+
+/* ---------- the grid: glass cells on the page, the focused one white, the now line in the accent ---------- */
+.px-live .epg {
+  --epg-bg: var(--t-bg); --epg-ch: 11.5rem; --epg-row: 3rem; --epg-head: 2rem;
+  background: transparent; border: 0; box-shadow: none; border-radius: 0;
+}
+.px-live .epg-head { background: transparent; box-shadow: none; gap: 0; }
+.px-live .epg-head::before { content: ''; position: absolute; inset: 0; background: var(--epg-bg); z-index: -1; }
+.px-live .epg-corner { background: var(--epg-bg); padding: 0.2rem 0.4rem 0.2rem 0; }
+.px-live .epg-now { height: 100%; border-radius: 0.4rem; padding: 0 0.7rem; background: color-mix(in srgb, var(--t-text) 12%, transparent); border: 0; box-shadow: none; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.72rem; }
+.px-live .epg-now.fx[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); }
+.px-live .epg-tick { position: relative; margin: 0.2rem 0.15rem; padding-left: 0.6rem; border: 0; border-radius: 0.4rem; background: color-mix(in srgb, var(--t-text) 10%, transparent); line-height: 1.6rem; font-size: 0.75rem; font-weight: 750; color: var(--t-text); }
+.px-live .epg-chan { background: var(--epg-bg); box-shadow: none; padding: 0.15rem 0.5rem 0.15rem 0; }
+.px-live .epg-chan > .fx { gap: 0.55rem; padding: 0 0.5rem; border-radius: 0.45rem; }
+.px-live .epg-chan > .fx[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); }
+.px-live .epg-chan > .fx[data-focused='true'] .label { color: inherit; }
+.px-live .epg-chan .logo-block { width: 3.6rem; height: 2.2rem; background: transparent; }
+.px-live .epg-num { min-width: 1.4rem; font-size: 0.72rem; }
+.px-live .epg-name { font-size: 0.75rem; }
+.px-live .epg-cell {
+  top: 0.15rem; bottom: 0.15rem; padding: 0.1rem 0.7rem; border: 0; border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--t-text) 11%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-text) 7%, transparent);
+  font-size: 0.8rem;
+}
+.px-live .epg-cell[data-now='true'] { background: color-mix(in srgb, var(--t-text) 17%, transparent); border: 0; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-text) 12%, transparent); }
+.px-live .epg-cell[data-past='true'] { background: color-mix(in srgb, var(--t-text) 5%, transparent); color: var(--px-dim); }
+.px-live .epg-cell .label { font-size: 0.7rem; font-weight: 600; color: color-mix(in srgb, var(--t-text) 78%, transparent); }
+.px-live .epg-cell.fx[data-focused='true'] {
+  transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill);
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .4);
+}
+.px-live .epg-cell.fx[data-focused='true'] .label, .px-live .epg-cell.fx[data-focused='true'] .badge { color: color-mix(in srgb, var(--px-on-fill) 75%, transparent); }
+@media (hover: hover) { .px-live .epg-cell:not([data-focused='true']):hover { background-color: color-mix(in srgb, var(--t-text) 20%, transparent); } }
+.px-live .epg-nowline { width: 0.15rem; background: var(--t-accent); box-shadow: 0 0 0.5rem color-mix(in srgb, var(--t-accent) 60%, transparent); }
+.px-live .epg-nowline::before { content: ''; position: absolute; top: 0.2rem; left: 50%; width: 0.55rem; height: 0.55rem; border-radius: 999px; transform: translateX(-50%); background: var(--t-accent); }
+.px-live .epg-foot > span { color: var(--px-dim); }
+
+/* The guide while it loads. */
+.epg-skel-grid { display: flex; flex-direction: column; gap: 0.3rem; overflow: hidden; }
+.epg-skel-head { display: flex; gap: 0.3rem; margin-left: 11.5rem; }
+.epg-skel-tick { flex: 1; height: 1.6rem; border-radius: 0.4rem; }
+.epg-skel-row { display: flex; gap: 0.3rem; height: 2.7rem; }
+.epg-skel-chan { flex: 0 0 11.2rem; border-radius: 0.45rem; }
+.epg-skel-cell { flex-basis: 0; border-radius: 0.4rem; }
+.epg-skel-grid .skel { background: linear-gradient(90deg, color-mix(in srgb, var(--t-text) 6%, transparent) 25%, color-mix(in srgb, var(--t-text) 13%, transparent) 50%, color-mix(in srgb, var(--t-text) 6%, transparent) 75%); background-size: 200% 100%; }
+
+/* ---------- What's On ---------- */
+.whatson { --px-card-w: 17rem; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1rem; }
+.whatson-hero { flex: none; height: 8.2rem; }
+/* The hero stays; the rows scroll under it, out to the window's edges, with room for a focused card's ring. */
+.whatson-rows {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.4rem; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+  margin-inline: calc(-1 * var(--page-x)); padding: 0.4rem var(--page-x) 2rem; scroll-padding-block: 0.6rem 1rem;
+}
+.whatson-rows::-webkit-scrollbar { display: none; }
+.whatson > .px-skel-rows, .whatson > .ds-empty { flex: 1; min-height: 0; }
+.whatson-fav { display: inline-flex; align-items: center; height: 1.15rem; padding: 0 0.35rem; border-radius: 0.25rem; background: rgb(0 0 0 / .55); color: var(--t-accent); font-size: 0.75rem; }
+
+/* ---------- Channels: the list and the preview, glass on the tinted page ---------- */
+.px-live .live-catalog-layout { grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); gap: 1.1rem; }
+.px-live .chan-row { border: 0; box-shadow: none; background: color-mix(in srgb, var(--t-text) 8%, transparent); border-radius: 0.6rem; }
+.px-live .chan-row[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .4); }
+.px-live .chan-row[data-focused='true'] :is(.label, .chan-row-num, .chan-row-next) { color: color-mix(in srgb, var(--px-on-fill) 75%, transparent); }
+.px-live .live-catalog-info { background: color-mix(in srgb, var(--t-bg) 50%, transparent); border: 0; box-shadow: none; }
+
+@media (max-width: 1100px) {
+  .live-body { grid-template-columns: 9rem minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .px-live.live-screen { padding: 0.75rem 1rem 1rem; }
+  .px-live.live-screen[data-view] { height: calc(100dvh - 4rem - env(safe-area-inset-bottom)); }
+  .live-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0.5rem; }
+  .live-cats { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .live-cats .px-row-item, .live-cats .chip { width: auto; white-space: nowrap; }
+  .px-live .live-bar .live-note { display: none; }
+  .whatson { --px-card-w: 13rem; }
+  .px-live .epg { --epg-ch: 6rem; }
+}
