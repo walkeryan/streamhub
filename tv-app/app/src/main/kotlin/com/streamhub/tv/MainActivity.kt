@@ -42,7 +42,6 @@ import com.streamhub.tv.core.data.repo.PlayEvent
 import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.player.PlayerFactory
 import com.streamhub.tv.shell.preloadPlayer
-import com.streamhub.tv.shell.ShellPlay
 import com.streamhub.tv.core.ui.components.AudioSourceDialog
 import com.streamhub.tv.core.ui.components.ErrorDialog
 import com.streamhub.tv.core.ui.components.HandoffQrDialog

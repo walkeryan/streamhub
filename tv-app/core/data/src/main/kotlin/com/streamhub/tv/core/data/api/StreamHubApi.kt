@@ -196,9 +196,6 @@ class StreamHubApi @Inject constructor(
     suspend fun castReceiverDecision(body: CastDecision) =
         client.post(url("/cast/receiver/decision")) { setBody(body) }.unit()
 
-    /** More like this: the metadata provider's recommendations (a series' for an episode), with what plays here ticked. */
-    suspend fun similar(titleId: String): SimilarTitles = get("/titles/${id(titleId)}/similar")
-
     suspend fun browse(
         section: String,
         sourceId: String? = null,

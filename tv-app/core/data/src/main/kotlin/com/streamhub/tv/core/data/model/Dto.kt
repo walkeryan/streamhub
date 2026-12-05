@@ -281,10 +281,6 @@ data class TitleParent(
     @SerialName("episode_number") val episodeNumber: Int? = null,
 )
 
-/** GET /titles/{id}/similar. */
-@Serializable
-data class SimilarTitles(val id: String = "", val tiles: List<Tile> = emptyList())
-
 /** One credit of a person (GET /people/{id}). */
 @Serializable
 data class PersonCredit(
