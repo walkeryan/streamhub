@@ -100,6 +100,8 @@ internal fun CardRow(
     onFocus: (Tile) -> Unit,
     onOpen: (Tile) -> Unit,
     modifier: Modifier = Modifier,
+    /** After the last card (a "See all" card). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val d = LocalDensity.current
@@ -128,6 +130,7 @@ internal fun CardRow(
                         CardLayout.Landscape -> LandscapeCard(t, onOpen, focus, card)
                     }
                 }
+                if (trailing != null) item("trailing") { trailing() }
             }
         }
     }

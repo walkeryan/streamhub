@@ -40,8 +40,8 @@ object Fixtures {
     val home = HomeResponse(
         hero = continueRow.take(3),
         rows = listOf(
-            Row("continue", "Continue Watching", RowLayout.POSTER, continueRow),
-            Row("recent-movies", "Recently Added in Movies", RowLayout.POSTER, recentRow),
+            Row("continue_watching", "Continue Watching", RowLayout.POSTER, continueRow),
+            Row("recent-movies", "Recently Added in Movies", RowLayout.POSTER, recentRow, browsePath = "/browse/movies?category=Recently%20Added"),
             Row("recent-shows", "Recently Added in TV Shows", RowLayout.POSTER, showsRow),
         ),
     )
@@ -111,10 +111,12 @@ class FakePreview : LivePreviewBackend {
     @Composable override fun Surface(modifier: Modifier) {}
 }
 
-class FakeSource : BrowseSource {
+class FakeSource : BrowseSource, ListsSource {
     val titleCalls = mutableListOf<String>()
-    override suspend fun home() = Fixtures.home
-    override suspend fun forYou() = ForYouFeed(movies = Fixtures.recentRow)
+    var homeResponse = Fixtures.home
+    override suspend fun home() = homeResponse
+    var feed = ForYouFeed(movies = Fixtures.recentRow)
+    override suspend fun forYou() = feed
     override suspend fun popular() = listOf("Popular movies" to Fixtures.recentRow)
     override suspend fun title(id: String): TitleDetail { titleCalls += id; return Fixtures.detail(id) }
     override suspend fun similar(id: String) = Fixtures.recentRow.take(6)
@@ -163,3 +165,31 @@ class FakeSource : BrowseSource {
     override suspend fun canRecord() = recordable
     override suspend fun record(p: Programme): String? { recorded += p.id; return "scheduled" }
 }
+
+/** Home's extras, For You's groups, My List and Requests, in memory: what was asked for is kept for the tests. */
+class FakeLists {
+    var prefs = RowPrefs()
+    var paused = false
+    val pausedSaves = mutableListOf<Boolean>()
+    var notices = mutableListOf<Notice>()
+    val read = mutableListOf<String>()
+    var rooms = listOf<Room>()
+    val hidden = mutableListOf<Pair<String, Boolean>>()
+    var group: TogetherPicks? = null
+    var saved: String? = null
+    val joined = mutableListOf<String>()
+    var left = 0
+    var favorites = Fixtures.recentRow.take(5)
+    var watchlist = Fixtures.showsRow.take(3)
+    var history = Fixtures.continueRow
+    val votes = mutableListOf<Pair<String, String?>>()
+    val savedIds = mutableListOf<Pair<String, Boolean>>()
+    var mine = listOf<MediaRequest>()
+    var everyone = listOf<MediaRequest>()
+    var canApprove = false
+    val calls = mutableListOf<String>()
+}
+
+private val listsOf = java.util.WeakHashMap<FakeSource, FakeLists>()
+/** The fake's lists (one per source). */
+val FakeSource.lists: FakeLists get() = synchronized(listsOf) { listsOf.getOrPut(this) { FakeLists() } }

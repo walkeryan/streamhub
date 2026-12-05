@@ -479,6 +479,25 @@ class StreamHubApi @Inject constructor(
     suspend fun removeFromWatchlist(itemId: String) =
         client.delete(url("/watchlist")) { parameter("id", itemId) }.unit()
     suspend fun history(): List<Tile> = get("/history")
+    /** Hides a title from Continue Watching ([hidden] true) or brings it back; history and position are kept. */
+    suspend fun setContinueWatchingHidden(itemId: String, hidden: Boolean) =
+        client.put(url("/history/continue-watching")) { parameter("id", itemId); parameter("hidden", hidden) }.unit()
+
+    // ---- For You extras / card state -----------------------------------------------------------
+
+    /** This profile's thumb for [itemId] and whether it is on My List. */
+    suspend fun titleFeedback(itemId: String): TitleFeedback = get("/for-you/feedback") { parameter("id", itemId) }
+    /** Thumbs up or down ("up", "down"), or null to take the thumb back. */
+    suspend fun rateTitle(itemId: String, vote: String?): RecommendationRating =
+        client.put(url("/for-you/feedback")) { setBody(buildJsonObject { put("id", itemId); put("vote", vote) }) }.ok()
+    /** A new group with an invitation code; this profile is its first member. */
+    suspend fun createTogether(): TogetherPicks = client.post(url("/for-you/together")) { setBody(TogetherFilters()) }.ok()
+    /** 403/404 when the code is unknown or has expired. */
+    suspend fun joinTogether(code: String): TogetherPicks = client.post(url("/for-you/together/${id(code)}/join")) { setBody(buildJsonObject { }) }.ok()
+    suspend fun together(code: String): TogetherPicks = get("/for-you/together/${id(code)}")
+    suspend fun leaveTogether(code: String) = client.delete(url("/for-you/together/${id(code)}")).unit()
+    /** Public rooms this profile could join now; empty without rooms.join. */
+    suspend fun publicRooms(): RoomList = get("/rooms")
 
     // ---- Themes / settings ---------------------------------------------------------------------
 

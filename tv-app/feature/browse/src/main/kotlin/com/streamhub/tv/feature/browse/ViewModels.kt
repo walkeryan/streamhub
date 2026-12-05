@@ -34,14 +34,21 @@ abstract class BrowseModule {
 /** Home's sections, as the pills at its top. */
 enum class HomeTab(val label: String) { Home("Home"), ForYou("For You"), Popular("Popular") }
 
-data class RowModel(val id: String, val title: String, val layout: CardLayout, val tiles: List<Tile>)
+data class RowModel(val id: String, val title: String, val layout: CardLayout, val tiles: List<Tile>, val browsePath: String? = null)
 
 data class HomeState(
     val tab: HomeTab = HomeTab.Home,
     val rows: List<RowModel> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
+    /** Home's featured titles (the hub's hero), for the carousel while the hero's buttons have focus. */
+    val featured: List<Tile> = emptyList(),
+    /** For You: the line over the rows (why these picks). */
+    val note: String? = null,
 )
+
+/** What a tab shows once loaded. */
+data class TabContent(val rows: List<RowModel>, val featured: List<Tile> = emptyList(), val note: String? = null)
 
 /** The hero: the focused title once focus has rested on it, and its detail once that has loaded. */
 data class HeroState(val tile: Tile? = null, val detail: TitleDetail? = null)
@@ -50,16 +57,16 @@ data class HeroState(val tile: Tile? = null, val detail: TitleDetail? = null)
 fun homeRows(home: com.streamhub.tv.core.data.model.HomeResponse): List<RowModel> =
     home.rows.filter { it.tiles.isNotEmpty() }.map { r ->
         val layout = if (r.layout == RowLayout.LANDSCAPE || r.layout == RowLayout.CHANNEL || r.tiles.all { it.kind == MediaKind.CHANNEL }) CardLayout.Landscape else CardLayout.Poster
-        RowModel(r.id, r.title, layout, r.tiles)
+        RowModel(r.id, r.title, layout, r.tiles, r.browsePath)
     }
 
 @HiltViewModel
-class HomeViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
-    private val _state = MutableStateFlow(HomeState(rows = (source as? BrowseRepository)?.cachedHome()?.let(::homeRows).orEmpty()))
+class HomeViewModel @Inject constructor(private val source: BrowseSource, private val lists: ListsSource) : ViewModel() {
+    private val _state = MutableStateFlow((source as? BrowseRepository)?.cachedHome().let { h -> HomeState(rows = h?.let(::homeRows).orEmpty(), featured = h?.hero.orEmpty()) })
     val state: StateFlow<HomeState> = _state.asStateFlow()
     private val _hero = MutableStateFlow(HeroState())
     val hero: StateFlow<HeroState> = _hero.asStateFlow()
-    private val cache = HashMap<HomeTab, List<RowModel>>()
+    private val cache = HashMap<HomeTab, TabContent>()
     private var loadJob: Job? = null
     private var heroJob: Job? = null
 
@@ -67,24 +74,23 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource) : View
 
     fun select(tab: HomeTab, force: Boolean = false) {
         val cached = cache[tab]
-        _state.update { it.copy(tab = tab, rows = cached ?: if (tab == it.tab) it.rows else emptyList(), loading = cached == null, error = null) }
+        _state.update { it.copy(tab = tab, rows = cached?.rows ?: if (tab == it.tab) it.rows else emptyList(), featured = cached?.featured ?: if (tab == it.tab) it.featured else emptyList(), note = cached?.note ?: if (tab == it.tab) it.note else null, loading = cached == null, error = null) }
         if (cached != null && !force) return
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val rows = when (tab) {
-                    HomeTab.Home -> homeRows(source.home())
-                    HomeTab.ForYou -> source.forYou().let { f ->
-                        listOfNotNull(
-                            f.newEpisodes.takeIf { it.isNotEmpty() }?.let { RowModel("fy-episodes", "New episodes", CardLayout.Poster, it) },
-                            f.movies.takeIf { it.isNotEmpty() }?.let { RowModel("fy-movies", "Movies for you", CardLayout.Poster, it) },
-                            f.series.takeIf { it.isNotEmpty() }?.let { RowModel("fy-series", "Series for you", CardLayout.Poster, it) },
-                        )
-                    }
+                val content = when (tab) {
+                    // Rows as the person arranged them on the web (homeRows.v1); the hub does not apply that choice itself.
+                    HomeTab.Home -> source.home().let { h -> TabContent(applyRowPrefs(homeRows(h), runCatching { lists.homeRowPrefs() }.getOrDefault(RowPrefs())), h.hero) }
+                    HomeTab.ForYou -> source.forYou().let { f -> TabContent(forYouRows(f), note = forYouNote(f)) }
+                    else -> TabContent(when (tab) {
                     HomeTab.Popular -> source.popular().mapIndexed { i, (title, tiles) -> RowModel("popular-$i", title, CardLayout.Poster, tiles) }
+                    else -> emptyList()
+                    })
                 }
-                cache[tab] = rows
-                if (_state.value.tab == tab) _state.update { it.copy(rows = rows, loading = false, error = null) }
+                val rows = content.rows
+                cache[tab] = content
+                if (_state.value.tab == tab) _state.update { it.copy(rows = rows, featured = content.featured, note = content.note, loading = false, error = null) }
                 if (_hero.value.tile == null) rows.firstOrNull()?.tiles?.firstOrNull()?.let { focus(it, settleMs = 0) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (_state.value.tab == tab) _state.update { it.copy(loading = false, error = ApiErrors.describe(e).body) } }
