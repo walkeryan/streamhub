@@ -13,7 +13,6 @@ import { HomeSkeleton } from '../ds/Skeleton'
 import { HomeTabs } from '../ds/HomeTabs'
 import { useSettled } from '../ds/Plex'
 import { seedTitle } from './title/seed'
-import { SafeImg } from '../components/SafeImg'
 import { TileBadge, TileRow, namesSource } from '../components/Tile'
 import { FocusGroup } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
@@ -24,7 +23,15 @@ import { useLayout } from '../lib/layout'
 
 export const isPlayable = (t: Tile) => t.kind === 'channel' || t.sources.some((s) => s.playable_in_app)
 
-/** Fetch the art (and read the colours) of the titles beside the focused one, so the hero is ready when focus gets there. */
+/** Fetch a hero's clear logo ahead, so the hero switches straight to it instead of showing the name in type first. */
+function warmLogo(t: Tile | undefined) {
+  if (!t?.logo || t.kind === 'channel') return
+  const img = new Image()
+  img.decoding = 'async'
+  img.src = t.logo
+}
+
+/** Fetch the art and logo (and read the colours) of the titles beside the focused one, so the hero is ready when focus gets there. */
 function warmNeighbours(rows: { tiles: Tile[] }[], t: Tile) {
   const row = rows.find((r) => r.tiles.includes(t))
   if (!row) return
@@ -33,6 +40,7 @@ function warmNeighbours(rows: { tiles: Tile[] }[], t: Tile) {
     if (!n) continue
     const art = n.backdrop ?? n.poster
     if (art) new Image().src = art
+    warmLogo(n)
     const tint = n.poster ?? n.backdrop
     if (tint) void artTint(tint)
   }
@@ -96,6 +104,17 @@ export function Home() {
   const detail = useTitle(settledId).data
   const facts = detail && detail.id === active?.id ? detail : undefined
 
+  // The featured title the carousel shows next: its art and logo are fetched now, before it is due.
+  const nextHero = hero.length > 1 ? hero[(idx + 1) % hero.length] : undefined
+  useEffect(() => {
+    const art = nextHero?.backdrop ?? nextHero?.poster
+    if (art) new Image().src = art
+    warmLogo(nextHero)
+  }, [nextHero])
+
+  // A clear logo that failed to load: the name in type instead.
+  const [logoBroken, setLogoBroken] = useState<string | null>(null)
+
   // Auto-advance every 8 s; paused while a hero button is focused or a row tile is driving the hero.
   useEffect(() => {
     if (!rotating || hero.length < 2 || heroFocused || driver) return
@@ -138,6 +157,10 @@ export function Home() {
   const genres = channel ? null : facts?.genres?.length ? facts.genres.slice(0, 2).map(titleCase).join(', ') : active.subtitle
   const synopsis = channel ? active.now_playing?.title : facts?.overview
   const cast = facts?.cast?.map((c) => c.name).filter(Boolean).slice(0, 3).join(', ')
+  // The title's clear logo, as its page shows it (the tile's, else the page's once fetched); a channel's logo is its
+  // badge, not a title treatment, so a channel is named in type.
+  const heroLogo = channel ? null : active.logo ?? facts?.logo ?? null
+  const showLogo = !!heroLogo && logoBroken !== heroLogo
   return (
     <div data-testid="home" className={stacked ? 'home home-stacked' : 'home home-tv'}>
       <ArtBackdrop art={active.backdrop ?? active.poster} tintFrom={active.poster ?? active.backdrop} />
@@ -146,9 +169,10 @@ export function Home() {
       <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite" data-art={active.backdrop || active.poster ? undefined : 'none'}>
         <HomeTabs />
         <div className="home-hero-body">
-          <h1 className="home-hero-title" data-testid="hero-title" data-logo={!!active.logo && !channel}>
-            {/* a channel's logo is its badge, not a title treatment: a channel is named in type */}
-            {channel ? <span>{active.title}</span> : <SafeImg key={active.id} src={active.logo} alt={active.title} fallback={<span>{active.title}</span>} priority />}
+          <h1 className="home-hero-title" data-testid="hero-title" data-logo={showLogo}>
+            {showLogo
+              ? <><img key={heroLogo} src={heroLogo} alt="" data-testid="hero-logo" loading="eager" fetchPriority="high" onError={() => setLogoBroken(heroLogo)} /><span className="sr-only">{active.title}</span></>
+              : <span>{active.title}</span>}
           </h1>
           <p className="home-hero-facts" data-testid="hero-facts">
             {channel && active.subtitle ? <span>Channel {active.subtitle}</span> : null}

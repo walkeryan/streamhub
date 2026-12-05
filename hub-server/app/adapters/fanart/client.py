@@ -61,6 +61,10 @@ def pick(data: dict[str, Any], names: tuple[str, ...]) -> str | None:
     return None
 
 
+class FanartUnavailable(Exception):
+    """fanart.tv could not answer (network, rate limit, server error): not the same as "no artwork"."""
+
+
 class FanartClient:
     def __init__(self, ctx: AdapterContext, key_getter: Callable[[], str | None]) -> None:
         self._ctx = ctx
@@ -70,8 +74,12 @@ class FanartClient:
     def enabled(self) -> bool:
         return bool(self._key_getter())
 
-    async def artwork(self, media_type: str, ext_id: int) -> dict[str, str | None]:
-        """``{"logo": url | None, "background": url | None}`` for a film (TMDB id) or a series (TVDB id)."""
+    async def artwork(self, media_type: str, ext_id: int, *, strict: bool = False) -> dict[str, str | None]:
+        """``{"logo": url | None, "background": url | None}`` for a film (TMDB id) or a series (TVDB id).
+
+        ``strict`` raises ``FanartUnavailable`` when fanart.tv could not answer, instead of answering
+        empty, so a background job does not remember a failed request as "no logo".
+        """
         empty: dict[str, str | None] = {"logo": None, "background": None}
         key = self._key_getter()
         if not key or media_type not in KINDS or ext_id <= 0:
@@ -87,11 +95,15 @@ class FanartClient:
                     resp = await request_with_retry(client, "GET", f"{API}{path}", retries=2)
             except httpx.HTTPError as exc:
                 log.info("fanart request failed", extra={"path": path, "err": type(exc).__name__})
+                if strict:
+                    raise FanartUnavailable(type(exc).__name__) from exc
                 return empty
             if resp.status_code == 404:
                 data = {}
             elif resp.status_code >= 400:
                 log.info("fanart error", extra={"path": path, "status": resp.status_code})
+                if strict:
+                    raise FanartUnavailable(str(resp.status_code))
                 return empty
             else:
                 try:

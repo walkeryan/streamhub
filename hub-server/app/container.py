@@ -76,6 +76,7 @@ from app.services.sync import SyncScheduler, SyncService
 from app.services.themes import ThemeService
 from app.services.throttle import RateLimiter
 from app.services.thumbnails import ThumbnailService
+from app.services.title_logos import TitleLogos
 from app.services.user_state import (
     ClientPrefsService,
     FavoritesService,
@@ -117,6 +118,7 @@ class Container:
     content_policy: ContentPolicy
     classifier: ClassificationJob
     catalog: CatalogService
+    logos: TitleLogos
     channels: ChannelService
     favorites: FavoritesService
     watchlist: WatchlistService
@@ -189,6 +191,9 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     catalog = CatalogService(db, crypto, sources, availability, tmdb)
     # Clear logos for titles TMDB has none for, while a fanart.tv key is set.
     catalog.fanart = FanartClient(ctx, app_settings.fanart_key)
+    # The logo a title page chose, kept for its tiles; missing ones are looked up in the background.
+    logos = TitleLogos(db, catalog)
+    catalog.logos = logos
     catalog.content_policy = content_policy
     channels = ChannelService(db, sources)
     channels.image_fn = catalog.image_fn
@@ -355,6 +360,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         sources=sources,
         availability=availability,
         catalog=catalog,
+        logos=logos,
         content_policy=content_policy,
         classifier=classifier,
         owner_reauth=OwnerReauthService(auth, google_auth),
@@ -421,6 +427,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         c.public_address.start()
         if c.settings.enable_scheduler:
             c.analysis.start()
+            c.logos.start()
         if c.settings.enable_scheduler:
             c.scheduler.start()
 
@@ -428,6 +435,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
 async def shutdown(c: Container) -> None:
     c.scheduler.shutdown()
     await c.analysis.shutdown()
+    await c.logos.shutdown()
     await c.rooms.shutdown()
     await c.sports_facts.shutdown()
     await c.matchup_art.shutdown()

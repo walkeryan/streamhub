@@ -22,6 +22,7 @@ from app.services.matchup_art import validate_art_grant
 from app.services.search import MIN_QUERY_LENGTH, TITLE_CAP, empty_search
 from app.services.sports import sports_channels, sports_events, sports_on_now
 from app.services.sports_recordings import sports_recordings
+from app.services.title_logos import featured_ids
 from app.services.visibility import require_watch
 
 router = APIRouter(route_class=PolicyCatalogRoute)
@@ -64,7 +65,8 @@ async def home(c: C, p: P, include_adult: IncludeAdult = False) -> dict[str, Any
             tolerate_change=True,
             max_entry_bytes=HOME_MAX_BYTES,
         )
-        # Request state is per user and changes outside the catalog, so it is added after the cache.
+        # Kept logos and request state change outside the catalog, so they are added after the cache.
+        await c.logos.annotate(result, wait_for=featured_ids(result))
         return await c.requests.annotate(p, result)
 
 
@@ -399,7 +401,7 @@ async def browse(
     response.headers["Cache-Control"] = "private, no-store"
     q = normalized_query(q)
     with listing_scope(p, include_adult):
-        return await listing_cached(
+        page_result = await listing_cached(
             c.db,
             p.profile_id,
             "browse",
@@ -418,6 +420,8 @@ async def browse(
             ),
             ttl=60,
         )
+        # Kept logos change outside the catalog, so they are added after the cache.
+        return await c.logos.annotate(page_result)
 
 
 @router.get("/browse/{section}/jumps", response_model=S.BrowseJumps, tags=["catalog"])
@@ -487,7 +491,7 @@ async def browse_shelves(
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
     with listing_scope(p, include_adult):
-        return await listing_cached(
+        shelves = await listing_cached(
             c.db,
             p.profile_id,
             "shelves",
@@ -502,6 +506,7 @@ async def browse_shelves(
             ),
             ttl=60,
         )
+        return await c.logos.annotate(shelves)
 
 
 @router.get("/browse/{section}/languages", response_model=list[S.LanguageCount], tags=["catalog"])

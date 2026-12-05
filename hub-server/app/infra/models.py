@@ -328,6 +328,25 @@ class TitleRecap(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class TitleLogo(Base):
+    """The clear logo a TMDB title's page shows, kept so Home, browse and their heroes show it too.
+
+    ``logo`` is TMDB's (English or text-less first) or, when TMDB has none, fanart.tv's; ``None``
+    remembers that neither had one until ``expires_at``. ``fanart_asked`` is false when fanart.tv
+    was not asked (no key then), so the title is looked at again once a key is set
+    (``services/title_logos.py``).
+    """
+
+    __tablename__ = "title_logo"
+    media_type: Mapped[str] = mapped_column(String(8), primary_key=True)
+    tmdb_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    logo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    fanart_asked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class ChannelGroup(Base):
     __tablename__ = "channel_group"
     __table_args__ = (UniqueConstraint("source_id", "name", name="uq_group_source_name"),)

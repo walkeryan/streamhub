@@ -217,14 +217,23 @@ class CatalogService:
     # fanart.tv (app/adapters/fanart): asked on a title page only when TMDB has no clear logo.
     fanart: Any = None
 
-    async def _fanart_fill(self, meta: MetaTitle, detail: dict[str, Any]) -> None:
-        """A clear logo (and a background, when there is none) from fanart.tv for a title TMDB has none for."""
+    # Kept logos (services/title_logos.py): a title page stores the one it chose, so tiles show it too.
+    logos: Any = None
+
+    async def _fanart_fill(self, meta: MetaTitle, detail: dict[str, Any]) -> str:
+        """A clear logo (and a background, when there is none) from fanart.tv for a title TMDB has none for.
+
+        Returns what happened: ``off`` (no key), ``no_ext`` (nothing to ask by), ``not_needed``,
+        ``answered``, or ``failed`` (an error, or slower than ``FANART_TIMEOUT_S``).
+        """
         fanart = self.fanart
-        if fanart is None or not fanart.enabled or (detail.get("logo") and detail.get("backdrop")):
-            return
+        if fanart is None or not fanart.enabled:
+            return "off"
+        if detail.get("logo") and detail.get("backdrop"):
+            return "not_needed"
         ext = meta.tmdb_id if meta.media_type == "movie" else meta.tvdb_id
         if not ext:
-            return
+            return "no_ext"
         task = asyncio.ensure_future(fanart.artwork(meta.media_type, ext))
         try:
             # Shielded: a slow answer still finishes and lands in the cache for the next visit.
@@ -232,14 +241,40 @@ class CatalogService:
         except TimeoutError:
             self._late.add(task)
             task.add_done_callback(self._finished_late)
-            return
+            return "failed"
         except Exception as exc:
             log.info("fanart unavailable", extra={"err": type(exc).__name__})
-            return
+            return "failed"
         if not detail.get("logo") and art.get("logo"):
             detail["logo"] = art["logo"]
         if not detail.get("backdrop") and art.get("background"):
             detail["backdrop"] = art["background"]
+        return "answered"
+
+    async def _choose_logo(self, meta: MetaTitle, detail: dict[str, Any]) -> None:
+        """The page's clear logo: TMDB's, else the fanart.tv one kept or fetched now; stored for its tiles."""
+        logos = self.logos
+        kept = None
+        if logos is not None and not meta.logo:
+            try:
+                kept = await logos.fanart_logo(meta.media_type, meta.tmdb_id)
+            except Exception as exc:
+                log.info("stored logo unavailable", extra={"err": type(exc).__name__})
+            if kept:
+                detail["logo"] = kept
+        outcome = await self._fanart_fill(meta, detail)
+        if logos is None:
+            return
+        logo = detail.get("logo")
+        try:
+            if meta.logo:
+                await logos.record(meta.media_type, meta.tmdb_id, meta.logo, "tmdb", fanart_asked=False)
+            elif outcome == "answered":
+                await logos.record(meta.media_type, meta.tmdb_id, logo, "fanart" if logo else None, fanart_asked=True)
+            elif not kept and outcome in ("off", "no_ext"):
+                await logos.record(meta.media_type, meta.tmdb_id, None, None, fanart_asked=outcome == "no_ext")
+        except Exception as exc:
+            log.info("logo not stored", extra={"err": type(exc).__name__})
 
     # ------------------------------------------------------------------ context
     def image_fn(self, srcs: dict[str, Source]) -> Callable[[Source | None, str | None, str | None], str | None]:
@@ -806,7 +841,7 @@ class CatalogService:
                 "content_rating": rating_code(meta.age_evidence),
                 "release_date": meta.release_date,
             }
-            await self._fanart_fill(meta, detail)
+            await self._choose_logo(meta, detail)
         else:
             primary = matches[0]
             tile = ctx.title_tile(primary)
