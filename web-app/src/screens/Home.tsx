@@ -1,12 +1,13 @@
 import { HomeNotices } from '../components/Notices'
 import { useContinueVisibility } from '../components/ContinueVisibility'
 import { WatchingNow } from '../components/WatchingNow'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHome, useTitle } from '../api/hooks'
 import type { Tile } from '../api/types'
 import { Button, Empty, ErrorState } from '../components/ui'
 import { GlassIconButton, Icon } from '../ds'
 import { ArtBackdrop } from '../ds/ArtBackdrop'
+import { artTint } from '../ds/artTint'
 import { Clock } from '../ds/Clock'
 import { HomeSkeleton } from '../ds/Skeleton'
 import { HomeTabs } from '../ds/HomeTabs'
@@ -21,14 +22,28 @@ import { usePhone } from '../lib/layout'
 
 export const isPlayable = (t: Tile) => t.kind === 'channel' || t.sources.some((s) => s.playable_in_app)
 
-/** The id of the title whose details the hero shows: the one in focus once focus has rested on it a moment. */
-function useSettled(id: string | undefined, ms = 280): string | undefined {
-  const [settled, setSettled] = useState(id)
+/** A value once it has rested for `ms`: the hero follows focus without redrawing for every tile a fast run of presses passes. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value)
   useEffect(() => {
-    const t = window.setTimeout(() => setSettled(id), ms)
+    const t = window.setTimeout(() => setSettled(value), ms)
     return () => window.clearTimeout(t)
-  }, [id, ms])
+  }, [value, ms])
   return settled
+}
+
+/** Fetch the art (and read the colours) of the titles beside the focused one, so the hero is ready when focus gets there. */
+function warmNeighbours(rows: { tiles: Tile[] }[], t: Tile) {
+  const row = rows.find((r) => r.tiles.includes(t))
+  if (!row) return
+  const i = row.tiles.indexOf(t)
+  for (const n of [row.tiles[i + 1], row.tiles[i - 1], row.tiles[i + 2]]) {
+    if (!n) continue
+    const art = n.backdrop ?? n.poster
+    if (art) new Image().src = art
+    const tint = n.poster ?? n.backdrop
+    if (tint) void artTint(tint)
+  }
 }
 
 const runtime = (min: number | null | undefined) => (min ? (min >= 100 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${min}m`) : null)
@@ -41,7 +56,17 @@ export function Home() {
   const go = useGo()
   const phone = usePhone()
   const [idx, setIdx] = useState(0)
-  const [driver, setDriver] = useState<Tile | null>(null)
+  // The tile the hero shows: the one in focus once focus has rested on it for 120 ms. Focus moving along a row
+  // re-renders nothing here until then (a ref and a timer, not state), so a key press costs only the tiles' own change.
+  const [driver, setDriverNow] = useState<Tile | null>(null)
+  const settle = useRef<number | undefined>(undefined)
+  const rowsNow = useRef<{ tiles: Tile[] }[]>([])
+  const setDriver = useCallback((t: Tile | null) => {
+    window.clearTimeout(settle.current)
+    if (!t) { setDriverNow(null); return }
+    settle.current = window.setTimeout(() => { setDriverNow(t); warmNeighbours(rowsNow.current, t) }, 120)
+  }, [])
+  useEffect(() => () => window.clearTimeout(settle.current), [])
   const [heroFocused, setHeroFocused] = useState(false)
 
   const [reduceMotion, setReduceMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -65,10 +90,13 @@ export function Home() {
     return [...list].sort((a, b) => pos(a.id) - pos(b.id))
   }, [data, prefs])
 
-  const active = driver ?? hero[idx % Math.max(1, hero.length)] ?? rows[0]?.tiles[0] ?? null
+  // Before focus first lands (a TV opens on the first poster), the hero already shows that poster's title.
+  const opening = !phone && !heroFocused && !driver ? rows[0]?.tiles[0] : undefined
+  const active = driver ?? opening ?? hero[idx % Math.max(1, hero.length)] ?? rows[0]?.tiles[0] ?? null
   useAdaptiveAccent(active?.backdrop ?? active?.poster)
   // The facts a tile does not carry (runtime, genres, rating, synopsis, cast), once focus rests on it.
-  const settledId = useSettled(active && active.kind !== 'channel' ? active.id : undefined)
+  const settledId = useSettled(active && active.kind !== 'channel' ? active.id : undefined, 200)
+  useEffect(() => { rowsNow.current = rows }, [rows])
   const detail = useTitle(settledId).data
   const facts = detail && detail.id === active?.id ? detail : undefined
 
@@ -118,7 +146,7 @@ export function Home() {
       <ArtBackdrop art={active.backdrop ?? active.poster} tintFrom={active.poster ?? active.backdrop} />
       {!phone && <Clock />}
       {/* The hero: the title in focus, as its logo (else its name in large type), one line of facts, the synopsis and the cast. */}
-      <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite">
+      <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite" data-art={active.backdrop || active.poster ? undefined : 'none'}>
         <HomeTabs />
         <div className="home-hero-body">
           <h1 className="home-hero-title" data-testid="hero-title" data-logo={!!active.logo && !channel}>

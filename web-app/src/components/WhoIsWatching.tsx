@@ -92,7 +92,7 @@ export function WhoIsWatching({ users, mandatory, error, onRetry }: { users: Swi
               <Focusable key={u.id} focusKey={`who:${u.id}`} className="who-card" label={`${u.display_name}${kindOf(u) ? `, ${NOUN[kindOf(u)!]} needed` : ''}${u.current ? ', watching now' : ''}`}
                 data-testid="who-card" data={{ current: u.current, locked: u.has_pin }} onEnter={() => void choose(u)}>
                 <span className="who-face">
-                  <Avatar name={u.display_name} avatar={u.avatar} picture={u.picture} size={7} />
+                  <Avatar name={u.display_name} avatar={u.avatar} picture={u.picture} size={13.4} />
                   {u.has_pin && <span className="who-lock" aria-hidden="true" data-testid="who-lock"><Icon name="lock" size={16} /></span>}
                 </span>
                 <span className="who-name">{u.display_name}</span>

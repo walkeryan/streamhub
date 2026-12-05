@@ -149,7 +149,7 @@ export function ProfilePicker({ embedded }: { embedded?: boolean } = {}) {
           <div className="who-grid">
             {profiles.map((p) => (
               <FocusGroup key={p.id} className="">
-                <ProfileCard p={p} size={embedded ? 4.5 : 7} onEnter={() => choose(p)} />
+                <ProfileCard p={p} size={embedded ? 4.5 : 13.4} onEnter={() => choose(p)} />
               </FocusGroup>
             ))}
           </div>
