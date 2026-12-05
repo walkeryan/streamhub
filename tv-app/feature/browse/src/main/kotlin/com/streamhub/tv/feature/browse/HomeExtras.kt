@@ -65,7 +65,7 @@ class HomeExtrasViewModel @Inject constructor(private val source: BrowseSource, 
     fun load() {
         viewModelScope.launch {
             val code = runCatching { lists.savedTogether() }.getOrNull()
-            _state.update { s -> if (s.together?.code == code) s else s.copy(together = code?.let { TogetherState(it) }, removed = null) }
+            _state.update { s -> if (s.together?.code == code) s else s.copy(together = code?.let { TogetherState(it) }) }
             code?.let { pollTogether() }
         }
         viewModelScope.launch {

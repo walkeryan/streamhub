@@ -31,6 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -161,7 +166,7 @@ internal fun HomeContent(
                 index = featuredIndex.takeIf { carousel },
                 paused = more.paused,
                 pausedReady = more.pausedReady,
-                inGroup = together != null,
+                group = together,
                 memory = memory,
                 busy = more.busy,
                 onPlay = { t -> if (playable(t)) callbacks.onPlay(t) else callbacks.onOpen(t) },
@@ -169,6 +174,8 @@ internal fun HomeContent(
                 onTogglePause = { extras?.togglePaused() },
                 onGroup = { if (together != null) extras?.leaveGroup() else sheet = HomeSheet.Group },
                 modifier = Modifier.padding(start = Look.ContentStart + 6.dp, top = 6.dp).onFocusChanged {
+                    // Up to the hero brings the top of the list (banners, the note) back into view.
+                    if (it.hasFocus && !heroFocused) scope.launch { listState.animateScrollToItem(0) }
                     heroFocused = it.hasFocus
                     if (it.hasFocus && featured.isNotEmpty() && !carousel) { carousel = true; showFeatured(featuredIndex) }
                 },
@@ -177,6 +184,18 @@ internal fun HomeContent(
             when {
                 rows.isEmpty() && state.error != null && together == null -> Text(state.error, style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart, top = 12.dp))
                 else -> PivotScroll(28.dp) {
+                    // The banners and the Undo bar are short and sit at the top: with one focused the list
+                    // shows from its start, so none is left half under the hero.
+                    val toTop = Modifier.onFocusChanged { if (it.hasFocus) scope.launch { withFrameNanos { }; listState.animateScrollToItem(0) } }
+                    val rowOf: @Composable (RowModel, Int) -> Unit = { row, i ->
+                        CardRow(
+                            row.title, row.id, row.tiles, row.layout, memory,
+                            onFocus = { focusedRow = i; carousel = false; vm?.focus(it) },
+                            onOpen = callbacks.onOpen,
+                            onMenu = { t -> menuRow = row.id; menu.open(t) },
+                            onSeeAll = row.browsePath?.let { path -> { callbacks.onRoute(path) } },
+                        )
+                    }
                     LazyColumn(state = listState, contentPadding = PaddingValues(top = 10.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth().weight(1f).testTag("rows")) {
                         rooms.forEach { room ->
                             item("room:${room.code}") {
@@ -184,7 +203,7 @@ internal fun HomeContent(
                                 Banner(
                                     "${room.hostName} is watching ${roomTitle(room)}", if (who > 0) "$who in the room" else null, Icons.People, "Join", Icons.Play,
                                     onOpen = { callbacks.onJoinRoom(room.code) }, onAction = { callbacks.onJoinRoom(room.code) },
-                                    modifier = Modifier.testTag("room:${room.code}"),
+                                    modifier = toTop.testTag("room:${room.code}"),
                                     openModifier = Modifier.remembered(memory, "room:${room.code}"),
                                     actionModifier = Modifier.remembered(memory, "room:${room.code}:join"),
                                 )
@@ -200,7 +219,7 @@ internal fun HomeContent(
                                         extras?.readNotice(n)
                                         scope.launch { withFrameNanos { }; withFrameNanos { }; if (!(next != null && memory.request("notice:${next.id}"))) firstCard?.let(memory::request) }
                                     },
-                                    modifier = Modifier.testTag("notice:${n.id}"),
+                                    modifier = toTop.testTag("notice:${n.id}"),
                                     openModifier = Modifier.remembered(memory, "notice:${n.id}"),
                                     actionModifier = Modifier.remembered(memory, "notice:${n.id}:dismiss"),
                                 )
@@ -208,17 +227,22 @@ internal fun HomeContent(
                         }
                         more.removed?.takeIf { onHome }?.let { gone ->
                             item("undo") {
-                                Row(Modifier.padding(start = Look.ContentStart).testTag("undo-bar"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(toTop.padding(start = Look.ContentStart).testTag("undo-bar"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("Removed ${gone.title} from Continue Watching.", style = Look.Body.copy(color = Look.Text))
-                                    PillButton("Undo", { extras?.undoRemove(refreshRows) }, Modifier.remembered(memory, "undo"), icon = Icons.Restart)
+                                    PillButton("Undo", { extras?.undoRemove(refreshRows) }, Modifier.remembered(memory, "undo").testTag("undo"), icon = Icons.Restart)
                                 }
                             }
                         }
-                        if (state.tab == HomeTab.ForYou && together == null && state.note != null && state.rows.isNotEmpty()) {
-                            item("note") { Text(state.note, style = Look.Body, maxLines = 2, overflow = Look.Ellipsis, modifier = Modifier.padding(start = Look.ContentStart, end = 80.dp).testTag("for-you-note")) }
+                        // The note and the group's card go in the first row's item: a list item that cannot take
+                        // focus, above the first row, would keep Up from reaching the hero's buttons.
+                        val note = state.note?.takeIf { state.tab == HomeTab.ForYou && together == null && state.rows.isNotEmpty() }
+                        val header: (@Composable () -> Unit)? = when {
+                            together != null && rows.isEmpty() -> { { GroupCard(together) } }
+                            note != null -> { { Text(note, style = Look.Body, maxLines = 2, overflow = Look.Ellipsis, modifier = Modifier.padding(start = Look.ContentStart, end = 80.dp).testTag("for-you-note")) } }
+                            else -> null
                         }
-                        if (together != null) item("group") { GroupCard(together) }
-                        if (showEmpty) item("empty") {
+                        if (header != null && rows.isEmpty()) item("header") { header() }
+                        if (showEmpty) item("empty") { Box(toTop) {
                             if (state.tab == HomeTab.ForYou) EmptyState(
                                 "Start finding your favorites", "Browse the library and watch a title to build your recommendations.", "Browse movies",
                                 onAction = { callbacks.onRoute("/browse/movies") }, actionModifier = Modifier.remembered(memory, "empty"),
@@ -226,15 +250,16 @@ internal fun HomeContent(
                                 "Nothing to watch yet", "Connect Plex, Jellyfin, an IPTV provider or your streaming services and your library shows up here.", "Add a source",
                                 onAction = { callbacks.onRoute("/sources") }, actionModifier = Modifier.remembered(memory, "empty"),
                             ) else Text("Nothing here yet.", style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart))
-                        }
+                        }}
                         itemsIndexed(rows, key = { _, r -> r.id }, contentType = { _, r -> r.layout }) { i, row ->
-                            CardRow(
-                                row.title, row.id, row.tiles, row.layout, memory,
-                                onFocus = { focusedRow = i; carousel = false; vm?.focus(it) },
-                                onOpen = callbacks.onOpen,
-                                onMenu = { t -> menuRow = row.id; menu.open(t) },
-                                onSeeAll = row.browsePath?.let { path -> { callbacks.onRoute(path) } },
-                            )
+                            if (i == 0 && header != null) Column(
+                                // Nothing above the first row's cards takes focus: Up goes to the hero's buttons.
+                                Modifier.onPreviewKeyEvent { e ->
+                                    e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp &&
+                                        (memory.request("hero:play") || memory.request("hero:group"))
+                                },
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) { header(); rowOf(row, i) } else rowOf(row, i)
                         }
                     }
                 }
@@ -264,16 +289,43 @@ internal fun HomeContent(
         }
     }
     // First focus: the last card focused, else the first card of the first row (or the empty state's button).
-    LaunchedEffect(rows.isNotEmpty(), active, state.loading) {
+    val nothing = rows.isEmpty() && !state.loading
+    LaunchedEffect(rows.firstOrNull()?.id, state.tab, active, nothing) {
         if (!active) return@LaunchedEffect
         withFrameNanos { }
         if (memory.restore()) return@LaunchedEffect
-        if (firstCard != null) memory.request(firstCard) else if (!state.loading) memory.request("empty")
+        val target = firstCard ?: if (nothing) "empty" else return@LaunchedEffect
+        // A row that has just come in may not take focus on its first frame: asked again for a few.
+        repeat(20) {
+            memory.request(target)
+            withFrameNanos { }
+            if (memory.last == target) return@LaunchedEffect
+        }
     }
     // The Undo takes focus when the card goes; after Undo focus goes back to the row.
+    var undone by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(removedId) {
-        withFrameNanos { }; withFrameNanos { }
-        if (removedId != null) memory.request("undo")
+        withFrameNanos { }
+        if (removedId == null) {
+            // Undo: focus goes back to the title in Continue Watching (the row, once the hub lists it again).
+            val back = undone ?: return@LaunchedEffect
+            undone = null
+            repeat(45) {
+                withFrameNanos { }
+                if (memory.last?.startsWith("$CONTINUE/") == true) return@LaunchedEffect
+                if (!memory.request("$CONTINUE/$back")) rows.firstOrNull { it.id == CONTINUE }?.tiles?.firstOrNull()?.let { memory.request("$CONTINUE/${it.id}") }
+            }
+            return@LaunchedEffect
+        }
+        undone = removedId
+        // The bar sits above the rows, scrolled out of sight while a row has focus: bring it in first.
+        listState.scrollToItem(rooms.size + notices.size)
+        // Asked again for a few frames: while the card menu slides away, focus cannot leave it.
+        repeat(45) {
+            withFrameNanos { }
+            if (memory.last == "undo") return@LaunchedEffect
+            memory.request("undo")
+        }
     }
     // A carousel that is not paused turns every 8 s while focus is not on its buttons.
     LaunchedEffect(carousel, heroFocused, more.paused, featured.size) {
@@ -311,7 +363,7 @@ private fun HeroActions(
     index: Int?,
     paused: Boolean,
     pausedReady: Boolean,
-    inGroup: Boolean,
+    group: TogetherState?,
     memory: FocusMemory,
     busy: Boolean,
     onPlay: (Tile) -> Unit,
@@ -329,7 +381,8 @@ private fun HeroActions(
             }
         }
         if (tab == HomeTab.ForYou) {
-            RoundButton(Icons.People, if (inGroup) "Leave group" else "Find something together", { if (!busy) onGroup() }, Modifier.remembered(memory, "hero:group"), alwaysLabel = tile == null)
+            RoundButton(Icons.People, if (group != null) "Leave group" else "Find something together", { if (!busy) onGroup() }, Modifier.remembered(memory, "hero:group"), alwaysLabel = tile == null)
+            group?.let { GroupBadge(it) }
         }
         if (index != null && featured > 1) Dots(featured, index, Modifier.padding(start = 6.dp))
     }
@@ -338,22 +391,27 @@ private fun HeroActions(
 /** The group's invitation, who joined, and why there are no picks yet. */
 @Composable
 private fun GroupCard(t: TogetherState) {
-    Column(Modifier.padding(start = Look.ContentStart, end = 80.dp).testTag("group"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.34f)).padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text("Invitation code", style = Look.Small.copy(color = Look.Muted))
-            Text(t.code, style = Look.Heading.copy(letterSpacing = Look.Heading.fontSize * 0.12f), modifier = Modifier.testTag("group-code"))
-            t.picks?.let { p -> Text("${p.memberCount} ${if (p.memberCount == 1) "viewer" else "viewers"} joined", style = Look.Info) }
-        }
-        val picks = t.picks
-        when {
-            t.error != null -> Text(t.error, style = Look.Body)
-            picks == null -> Text("Loading the group's picks…", style = Look.Body)
-            picks.tiles.isEmpty() && picks.memberCount < 2 -> Text("Waiting for another viewer. Share this code with someone who wants to join.", style = Look.Body)
-            picks.tiles.isEmpty() -> Text("No shared picks available. There are no playable titles that meet the group's viewing preferences.", style = Look.Body)
-        }
+    val picks = t.picks
+    val line = when {
+        t.error != null -> t.error
+        picks == null -> "Loading the group's picks…"
+        picks.tiles.isEmpty() && picks.memberCount < 2 -> "Waiting for another viewer. Share this code with someone who wants to join."
+        picks.tiles.isEmpty() -> "No shared picks available. There are no playable titles that meet the group's viewing preferences."
+        else -> return
+    }
+    Text(line, style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart, end = 80.dp).testTag("group"))
+}
+
+/** Beside the hero's buttons while in a group: its invitation code and who joined. */
+@Composable
+private fun GroupBadge(t: TogetherState) {
+    Row(
+        Modifier.padding(start = 6.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.34f)).padding(horizontal = 14.dp, vertical = 6.dp).testTag("group-badge"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Invitation code", style = Look.Small.copy(color = Look.Muted))
+        Text(t.code, style = Look.RowTitle.copy(letterSpacing = Look.RowTitle.fontSize * 0.12f), modifier = Modifier.testTag("group-code"))
+        t.picks?.let { p -> Text("${p.memberCount} ${if (p.memberCount == 1) "viewer" else "viewers"} joined", style = Look.Info) }
     }
 }
 

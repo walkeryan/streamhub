@@ -279,7 +279,9 @@ internal fun MyListContent(
     LaunchedEffect(active, state.loading, state.tab) {
         if (!active) return@LaunchedEffect
         withFrameNanos { }
-        if (!memory.restore()) memory.request("tab:${state.tab.id}")
+        // Focus left on another tab's button (the screen opened on one tab, then showed another) follows the tab shown.
+        val stale = memory.last?.let { it.startsWith("tab:") && it != "tab:${state.tab.id}" } ?: false
+        if (stale || !memory.restore()) memory.request("tab:${state.tab.id}")
     }
 }
 
