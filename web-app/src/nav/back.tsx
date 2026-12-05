@@ -93,7 +93,11 @@ export function useGo() {
     // Inside the Android TV app its own player plays: this screen stays as it is, focus included.
     if (dispatchCastPlay(to)) return
     if (to.startsWith('/play/') && handOffUrl(to)) return
-    memory.set(loc.key, getCurrentFocusKey())
+    // Leaving by the left rail's menu: Back returns to the screen's own focus, not to the rail (focus there
+    // would open the menu again over the screen).
+    const from = getCurrentFocusKey()
+    if (from?.startsWith('rail:') || from === 'RAIL') memory.delete(loc.key)
+    else memory.set(loc.key, from)
     const session = useSession.getState()
     const index = window.history.state?.idx
     if (to.startsWith('/play/') && !loc.pathname.startsWith('/play/') && !opts?.replace && session.profile && Number.isInteger(index)) {

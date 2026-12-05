@@ -694,7 +694,8 @@ test.describe('review of the first pass', () => {
     await page.reload()
     await expect(entry.locator('img')).toHaveAttribute('src', picture)
     const face = (await entry.locator('img').boundingBox())!
-    expect([Math.round(face.width), Math.round(face.height)]).toEqual([28, 28])
+    // (the left rail's profile disc at 1280 px)
+    expect([Math.round(face.width), Math.round(face.height)]).toEqual([34, 34])
     // A picture that will not load falls back quietly.
     await withPicture('/api/v1/images/refused-token')
     await page.reload()
