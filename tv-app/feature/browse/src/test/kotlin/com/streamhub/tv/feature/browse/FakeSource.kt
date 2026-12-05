@@ -25,6 +25,11 @@ import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
 import com.streamhub.tv.core.data.model.TitleRecap
+import com.streamhub.tv.core.data.model.MediaRequest
+import com.streamhub.tv.core.data.model.MediaState
+import com.streamhub.tv.core.data.model.Notice
+import com.streamhub.tv.core.data.model.Room
+import com.streamhub.tv.core.data.model.TogetherPicks
 
 /** Fictional catalogue for the browsing tests and screenshots: no real titles, people or brands. */
 object Fixtures {
@@ -164,13 +169,49 @@ class FakeSource : BrowseSource, ListsSource {
     val recorded = mutableListOf<String>()
     override suspend fun canRecord() = recordable
     override suspend fun record(p: Programme): String? { recorded += p.id; return "scheduled" }
+
+    // Profile prefs and a card's state.
+    val lists = FakeLists()
+    override suspend fun preference(key: String) = lists.prefs[key]
+    override suspend fun savePreference(key: String, value: kotlinx.serialization.json.JsonElement) { lists.prefSaves += key to value; lists.prefs[key] = value }
+    override suspend fun mediaState(id: String) = lists.states[id] ?: MediaState(id)
+    override suspend fun rate(id: String, vote: String?) { lists.votes += id to vote; lists.states[id] = mediaState(id).copy(vote = vote) }
+    override suspend fun setSaved(id: String, saved: Boolean) { lists.savedIds += id to saved; lists.states[id] = mediaState(id).copy(saved = saved) }
+
+    // Home's extras, For You's groups, My List, Requests.
+    override suspend fun notices() = lists.notices.filter { it.readAt == null }
+    override suspend fun readNotice(id: String) { lists.read += id; lists.notices.removeAll { it.id == id } }
+    override suspend fun publicRooms() = lists.rooms
+    override suspend fun setContinueHidden(id: String, hidden: Boolean) {
+        lists.hidden += id to hidden
+        val cw = Fixtures.continueRow.filter { t -> lists.hidden.lastOrNull { it.first == t.id }?.second != true }
+        homeResponse = homeResponse.copy(rows = homeResponse.rows.map { if (it.id == "continue_watching") it.copy(tiles = cw) else it })
+    }
+    override suspend fun createTogether(): TogetherPicks { lists.calls += "create"; return (lists.group ?: TogetherPicks("K7Q2PZ", 1)).also { lists.group = it } }
+    override suspend fun joinTogether(code: String): TogetherPicks {
+        lists.joined += code
+        if (code != "AB12CD") throw com.streamhub.tv.core.data.api.ApiException(404, null, "not found")
+        return TogetherPicks(code, 2, tiles = Fixtures.recentRow.take(4)).also { lists.group = it }
+    }
+    override suspend fun together(code: String) = lists.group ?: throw com.streamhub.tv.core.data.api.ApiException(404, null, "gone")
+    override suspend fun leaveTogether(code: String) { lists.left++; lists.group = null }
+    override suspend fun savedTogether() = lists.saved
+    override suspend fun saveTogether(code: String?) { lists.saved = code }
+    override suspend fun favorites() = lists.favorites
+    override suspend fun watchlist() = lists.watchlist
+    override suspend fun history() = lists.history
+    override suspend fun requests(all: Boolean) = com.streamhub.tv.core.data.repo.RequestList(if (all) lists.everyone else lists.mine, lists.canApprove)
+    override suspend fun request(titleId: String, seasons: List<Int>?): MediaRequest { lists.calls += "request:$titleId"; return MediaRequest("new", titleId = titleId, title = titleId, state = "pending_approval") }
+    override suspend fun refreshRequest(id: String): MediaRequest { lists.calls += "refresh:$id"; return (lists.mine + lists.everyone).first { it.id == id } }
+    override suspend fun approve(id: String): MediaRequest { lists.calls += "approve:$id"; return (lists.everyone.first { it.id == id }).copy(state = "sent") }
+    override suspend fun decline(id: String, note: String?): MediaRequest { lists.calls += "decline:$id:${note.orEmpty()}"; return lists.everyone.first { it.id == id }.copy(state = "declined") }
 }
 
 /** Home's extras, For You's groups, My List and Requests, in memory: what was asked for is kept for the tests. */
 class FakeLists {
-    var prefs = RowPrefs()
-    var paused = false
-    val pausedSaves = mutableListOf<Boolean>()
+    /** Profile prefs (homeRows.v1, featuredPaused.v1, …) and what was saved. */
+    val prefs = mutableMapOf<String, kotlinx.serialization.json.JsonElement>()
+    val prefSaves = mutableListOf<Pair<String, kotlinx.serialization.json.JsonElement>>()
     var notices = mutableListOf<Notice>()
     val read = mutableListOf<String>()
     var rooms = listOf<Room>()
@@ -179,6 +220,7 @@ class FakeLists {
     var saved: String? = null
     val joined = mutableListOf<String>()
     var left = 0
+    val states = mutableMapOf<String, MediaState>()
     var favorites = Fixtures.recentRow.take(5)
     var watchlist = Fixtures.showsRow.take(3)
     var history = Fixtures.continueRow
@@ -189,7 +231,3 @@ class FakeLists {
     var canApprove = false
     val calls = mutableListOf<String>()
 }
-
-private val listsOf = java.util.WeakHashMap<FakeSource, FakeLists>()
-/** The fake's lists (one per source). */
-val FakeSource.lists: FakeLists get() = synchronized(listsOf) { listsOf.getOrPut(this) { FakeLists() } }

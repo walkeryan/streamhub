@@ -57,7 +57,7 @@ import coil3.compose.AsyncImage
 import com.streamhub.tv.core.data.api.ApiErrors
 import com.streamhub.tv.core.data.model.MediaKind
 import com.streamhub.tv.core.data.model.Tile
-import com.streamhub.tv.core.data.model.TitleFeedback
+import com.streamhub.tv.core.data.model.MediaState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -97,7 +97,7 @@ data class MyListState(
     val page: Int = 0,
     /** History: the card last focused and its thumb and My List state, once read. */
     val current: Tile? = null,
-    val feedback: TitleFeedback? = null,
+    val feedback: MediaState? = null,
     val toast: Toast? = null,
 ) {
     /** The kinds this list holds; chips only when there are two or more. */
@@ -122,7 +122,7 @@ fun happened(t: Tile): Happened {
 }
 
 @HiltViewModel
-class MyListViewModel @Inject constructor(private val lists: ListsSource) : ViewModel() {
+class MyListViewModel @Inject constructor(private val source: BrowseSource, private val lists: ListsSource) : ViewModel() {
     private val _state = MutableStateFlow(MyListState())
     val state: StateFlow<MyListState> = _state.asStateFlow()
     private var loaded: MyListTab? = null
@@ -154,6 +154,13 @@ class MyListViewModel @Inject constructor(private val lists: ListsSource) : View
         }
     }
 
+    /** The card menu changed a title: off the Watchlist when it leaves My List, off any list it leaves the library from. */
+    fun changed(c: CardChange) {
+        val tab = _state.value.tab
+        if (c is CardChange.Removed || c is CardChange.Saved && !c.saved && tab == MyListTab.Watchlist) _state.update { s -> s.copy(items = s.items.filter { it.id != c.id }) }
+        if (c is CardChange.Restored || c is CardChange.Saved && c.saved && tab == MyListTab.Watchlist) reload()
+    }
+
     fun pickKind(k: KindFilter) = _state.update { it.copy(kind = k, page = 0) }
     fun search(q: String) = _state.update { it.copy(query = q, page = 0) }
     fun page(delta: Int) = _state.update { it.copy(page = (it.pageIndex + delta).coerceIn(0, it.pages - 1)) }
@@ -165,8 +172,8 @@ class MyListViewModel @Inject constructor(private val lists: ListsSource) : View
         feedbackJob?.cancel()
         feedbackJob = viewModelScope.launch {
             kotlinx.coroutines.delay(150)
-            val f = runCatching { lists.feedback(t.id) }.getOrNull()
-            _state.update { if (it.current?.id == t.id) it.copy(feedback = f ?: TitleFeedback(t.id)) else it }
+            val f = runCatching { source.mediaState(t.id) }.getOrNull()
+            _state.update { if (it.current?.id == t.id) it.copy(feedback = f ?: MediaState(t.id)) else it }
         }
     }
 
@@ -178,7 +185,7 @@ class MyListViewModel @Inject constructor(private val lists: ListsSource) : View
         val next = if (f.vote == vote) null else vote
         _state.update { it.copy(feedback = f.copy(vote = next)) }
         viewModelScope.launch {
-            try { lists.rate(t.id, next) }
+            try { source.rate(t.id, next) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { _state.update { it.copy(feedback = f, toast = Toast(ApiErrors.describe(e).body, ++toastSeq)) } }
         }
@@ -192,7 +199,7 @@ class MyListViewModel @Inject constructor(private val lists: ListsSource) : View
         _state.update { it.copy(feedback = f.copy(saved = !f.saved)) }
         viewModelScope.launch {
             try {
-                lists.setSaved(t.id, !f.saved)
+                source.setSaved(t.id, !f.saved)
                 _state.update { it.copy(toast = Toast(if (f.saved) "Removed ${t.title} from My List" else "Added ${t.title} to My List", ++toastSeq)) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _state.update { it.copy(feedback = f, toast = Toast(ApiErrors.describe(e).body, ++toastSeq)) } }
@@ -206,19 +213,22 @@ class MyListViewModel @Inject constructor(private val lists: ListsSource) : View
  * My List for the card in focus.
  */
 @Composable
-fun MyListScreen(vm: MyListViewModel, tab: MyListTab, memory: FocusMemory, onOpen: (Tile) -> Unit, onTab: (MyListTab) -> Unit, onBrowse: () -> Unit, refreshKey: Int = 0, active: Boolean = true) {
+fun MyListScreen(vm: MyListViewModel, tab: MyListTab, source: BrowseSource, access: BrowseAccess, memory: FocusMemory, onOpen: (Tile) -> Unit, onTab: (MyListTab) -> Unit, onBrowse: () -> Unit, refreshKey: Int = 0, active: Boolean = true) {
     LaunchedEffect(tab) { vm.open(tab) }
     var lastRefresh by remember { androidx.compose.runtime.mutableIntStateOf(refreshKey) }
     LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.reload() } }
     val state by vm.state.collectAsStateWithLifecycle()
-    MyListContent(state, memory, onOpen, onTab = { onTab(it); vm.select(it) }, onKind = vm::pickKind, onSearch = vm::search, onPage = vm::page, onCurrent = vm::current, onRate = vm::rate, onSave = vm::toggleSaved, onBrowse = onBrowse, active = active)
+    MyListContent(state, source, access, memory, onOpen, onChanged = vm::changed, onTab = { onTab(it); vm.select(it) }, onKind = vm::pickKind, onSearch = vm::search, onPage = vm::page, onCurrent = vm::current, onRate = vm::rate, onSave = vm::toggleSaved, onBrowse = onBrowse, active = active)
 }
 
 @Composable
 internal fun MyListContent(
     state: MyListState,
+    source: BrowseSource?,
+    access: BrowseAccess,
     memory: FocusMemory,
     onOpen: (Tile) -> Unit,
+    onChanged: (CardChange) -> Unit,
     onTab: (MyListTab) -> Unit,
     onKind: (KindFilter) -> Unit,
     onSearch: (String) -> Unit,
@@ -231,6 +241,7 @@ internal fun MyListContent(
 ) {
     val noun = state.tab.label.lowercase()
     val history = state.tab == MyListTab.History
+    val menu = rememberCardMenuState()
     Box(Modifier.fillMaxSize().background(Brush2.page).testTag("my-list")) {
         Clock()
         Column(Modifier.fillMaxSize()) {
@@ -257,11 +268,12 @@ internal fun MyListContent(
                 state.loading -> Text("Loading…", style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart, top = 16.dp))
                 state.items.isEmpty() -> EmptyState(state.tab.empty, state.tab.hint, "Browse movies", onBrowse, Modifier.padding(top = 16.dp), Modifier.remembered(memory, "empty"))
                 state.filtered.isEmpty() -> EmptyState("No matching $noun", "Try a shorter name, or All. Everything on this list is still saved.", null, {}, Modifier.padding(top = 16.dp))
-                history -> Activity(state, memory, onOpen, onCurrent, onRate, onSave)
-                else -> Grid(state, noun, memory, onOpen, onPage)
+                history -> Activity(state, memory, onOpen, onCurrent, onRate, onSave, menu::open)
+                else -> Grid(state, noun, memory, onOpen, onPage, menu::open)
             }
         }
         ToastHost(state.toast)
+        if (source != null) CardMenu(menu, source, access, onChange = onChanged, onClosed = { memory.restore() })
     }
     // First focus: where it was, else the current tab (as the web's).
     LaunchedEffect(active, state.loading, state.tab) {
@@ -272,7 +284,7 @@ internal fun MyListContent(
 }
 
 @Composable
-private fun Grid(state: MyListState, noun: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onPage: (Int) -> Unit) {
+private fun Grid(state: MyListState, noun: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onPage: (Int) -> Unit, onMenu: (Tile) -> Unit) {
     val channels = state.visible.filter { it.kind == MediaKind.CHANNEL }
     val rest = state.visible.filter { it.kind != MediaKind.CHANNEL }
     LazyVerticalGrid(
@@ -286,12 +298,12 @@ private fun Grid(state: MyListState, noun: String, memory: FocusMemory, onOpen: 
             item("ch-head", span = { GridItemSpan(maxLineSpan) }) { SectionHead("Channels", channels.size) }
             item("channels", span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Look.CardGap)) {
-                    items(channels, key = { it.id }) { t -> LandscapeCard(t, onOpen, {}, Modifier.remembered(memory, "fav/${t.id}")) }
+                    items(channels, key = { it.id }) { t -> LandscapeCard(t, onOpen, {}, Modifier.remembered(memory, "fav/${t.id}"), onMenu = onMenu) }
                 }
             }
             if (rest.isNotEmpty()) item("titles-head", span = { GridItemSpan(maxLineSpan) }) { SectionHead("Movies and shows", rest.size) }
         }
-        items(rest, key = { it.id }) { t -> PosterCard(t, onOpen, {}, Modifier.remembered(memory, "fav/${t.id}"), captioned = true) }
+        items(rest, key = { it.id }) { t -> PosterCard(t, onOpen, {}, Modifier.remembered(memory, "fav/${t.id}"), captioned = true, onMenu = onMenu) }
         if (state.filtered.size > MY_LIST_PAGE) item("pager", span = { GridItemSpan(maxLineSpan) }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("pager")) {
                 PillButton("Previous page", { onPage(-1) }, Modifier.remembered(memory, "prev"), enabled = state.pageIndex > 0)
@@ -312,12 +324,12 @@ private fun SectionHead(title: String, count: Int) {
 
 /** History as activity: large cards, "You watched · title" over the art, and the focused card's actions below. */
 @Composable
-private fun Activity(state: MyListState, memory: FocusMemory, onOpen: (Tile) -> Unit, onCurrent: (Tile) -> Unit, onRate: (String) -> Unit, onSave: () -> Unit) {
+private fun Activity(state: MyListState, memory: FocusMemory, onOpen: (Tile) -> Unit, onCurrent: (Tile) -> Unit, onRate: (String) -> Unit, onSave: () -> Unit, onMenu: (Tile) -> Unit) {
     val shown = state.current?.takeIf { c -> state.visible.any { it.id == c.id } } ?: state.visible.first()
     LaunchedEffect(shown.id) { onCurrent(shown) }
     Column(Modifier.padding(top = 18.dp)) {
         LazyRow(contentPadding = PaddingValues(start = Look.ContentStart, end = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("activity")) {
-            items(state.visible, key = { it.id }) { t -> ActivityCard(t, { onOpen(t) }, Modifier.remembered(memory, "act/${t.id}").onFocusChanged { if (it.isFocused) onCurrent(t) }) }
+            items(state.visible, key = { it.id }) { t -> ActivityCard(t, { onOpen(t) }, Modifier.remembered(memory, "act/${t.id}").onFocusChanged { if (it.isFocused) onCurrent(t) }.cardMenuKeys(onMenu = { onMenu(t) }, onClick = { onOpen(t) })) }
         }
         val f = state.feedback?.takeIf { it.id == shown.id || it.id.isEmpty() }
         Row(Modifier.padding(start = Look.ContentStart, top = 16.dp).testTag("activity-actions"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

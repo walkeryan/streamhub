@@ -207,14 +207,40 @@ class StreamHubApi @Inject constructor(
         language: String? = null,
         category: String? = null,
         q: String? = null,
+        order: String? = null,
+        includeAdult: Boolean = false,
     ): BrowsePage = get("/browse/${id(section)}") {
-        browseParameters(sourceId, genre, sort, page, language, category, q).forEach { (key, value) -> parameter(key, value) }
+        browseParameters(sourceId, genre, sort, page, language, category, q, order, includeAdult).forEach { (key, value) -> parameter(key, value) }
     }
 
+    /** The same listing's jump points (A-Z, years, ratings, months), for the grid's side rail. */
+    suspend fun browseJumps(
+        section: String, sourceId: String? = null, genre: String? = null, sort: String? = null, language: String? = null,
+        category: String? = null, q: String? = null, order: String? = null, includeAdult: Boolean = false,
+    ): BrowseJumps = get("/browse/${id(section)}/jumps") {
+        browseParameters(sourceId, genre, sort, null, language, category, q, order, includeAdult).forEach { (key, value) -> parameter(key, value) }
+    }
+
+    suspend fun browseShelves(section: String, sourceId: String? = null, language: String? = null, limitRows: Int = 24, limitItems: Int = 12, includeAdult: Boolean = false): ShelfList =
+        get("/browse/${id(section)}/shelves") {
+            browseFacetParameters(sourceId, language, includeAdult = includeAdult).forEach { (key, value) -> parameter(key, value) }
+            parameter("limit_rows", limitRows.coerceIn(1, 40)); parameter("limit_items", limitItems.coerceIn(1, 40))
+        }
+
+    // ---- A card's actions (the web app's card menu) ----
+    suspend fun mediaState(itemId: String): MediaState = get("/for-you/feedback") { parameter("id", itemId) }
+    /** [vote] up | down, or null to clear: the hub requires the key, so null is sent as JSON null. */
+    suspend fun rate(itemId: String, vote: String?): MediaRating = client.put(url("/for-you/feedback")) { setBody(mediaRatingBody(itemId, vote)) }.ok()
+    /** Owner only: the title leaves the household library (across provider refreshes); [restoreToLibrary] undoes it. */
+    suspend fun removeFromLibrary(itemId: String) = client.delete(url("/library/media")) { parameter("id", itemId) }.unit()
+    suspend fun restoreToLibrary(itemId: String) = client.put(url("/library/media")) { parameter("id", itemId) }.unit()
+    suspend fun adultUnlock(pin: String) = client.post(url("/auth/adult-unlock")) { setBody(AdultUnlock(pin)) }.unit()
+    suspend fun adultLock() = client.post(url("/auth/adult-lock")).unit()
+
     /** Provider categories in server order, with scoped title counts: the shelves of Movies and Shows. */
-    suspend fun browseCategories(section: String, sourceId: String? = null, language: String? = null, q: String? = null): List<CatalogFacet> =
+    suspend fun browseCategories(section: String, sourceId: String? = null, language: String? = null, q: String? = null, includeAdult: Boolean = false): List<CatalogFacet> =
         get("/browse/${id(section)}/categories") {
-            browseFacetParameters(sourceId, language, q = q).forEach { (key, value) -> parameter(key, value) }
+            browseFacetParameters(sourceId, language, q = q, includeAdult = includeAdult).forEach { (key, value) -> parameter(key, value) }
         }
 
     suspend fun discover(
@@ -228,12 +254,12 @@ class StreamHubApi @Inject constructor(
         }
     }
 
-    suspend fun browseGenres(section: String, sourceId: String? = null, language: String? = null, category: String? = null, q: String? = null): List<CatalogFacet> =
+    suspend fun browseGenres(section: String, sourceId: String? = null, language: String? = null, category: String? = null, q: String? = null, includeAdult: Boolean = false): List<CatalogFacet> =
         get("/browse/${id(section)}/genres") {
-            browseFacetParameters(sourceId, language, category, q).forEach { (key, value) -> parameter(key, value) }
+            browseFacetParameters(sourceId, language, category, q, includeAdult).forEach { (key, value) -> parameter(key, value) }
         }
-    suspend fun browseLanguages(section: String, sourceId: String? = null): List<LanguageCount> =
-        get("/browse/${id(section)}/languages") { sourceId?.let { parameter("source_id", it) } }
+    suspend fun browseLanguages(section: String, sourceId: String? = null, includeAdult: Boolean = false): List<LanguageCount> =
+        get("/browse/${id(section)}/languages") { sourceId?.let { parameter("source_id", it) }; if (includeAdult) parameter("include_adult", true) }
     suspend fun sportsRecordings(filters: NativeSportsFilters, offset: Int = 0, limit: Int = 40): SportsRecordingsPage = get("/sports/recordings") {
         sportsRecordingParameters(filters,offset,limit).forEach { (key,value) -> parameter(key,value) }
     }
@@ -483,13 +509,8 @@ class StreamHubApi @Inject constructor(
     suspend fun setContinueWatchingHidden(itemId: String, hidden: Boolean) =
         client.put(url("/history/continue-watching")) { parameter("id", itemId); parameter("hidden", hidden) }.unit()
 
-    // ---- For You extras / card state -----------------------------------------------------------
+    // ---- For You extras -----------------------------------------------------------
 
-    /** This profile's thumb for [itemId] and whether it is on My List. */
-    suspend fun titleFeedback(itemId: String): TitleFeedback = get("/for-you/feedback") { parameter("id", itemId) }
-    /** Thumbs up or down ("up", "down"), or null to take the thumb back. */
-    suspend fun rateTitle(itemId: String, vote: String?): RecommendationRating =
-        client.put(url("/for-you/feedback")) { setBody(buildJsonObject { put("id", itemId); put("vote", vote) }) }.ok()
     /** A new group with an invitation code; this profile is its first member. */
     suspend fun createTogether(): TogetherPicks = client.post(url("/for-you/together")) { setBody(TogetherFilters()) }.ok()
     /** 403/404 when the code is unknown or has expired. */

@@ -10,7 +10,6 @@ import com.streamhub.tv.core.data.model.Notice
 import com.streamhub.tv.core.data.model.RequestCreate
 import com.streamhub.tv.core.data.model.Room
 import com.streamhub.tv.core.data.model.Tile
-import com.streamhub.tv.core.data.model.TitleFeedback
 import com.streamhub.tv.core.data.model.TogetherPicks
 import com.streamhub.tv.core.data.repo.RequestList
 import com.streamhub.tv.core.data.repo.requestTarget
@@ -22,10 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.put
 import java.net.URLDecoder
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -35,15 +31,15 @@ import javax.inject.Singleton
  * through the same hub endpoints and profile prefs keys as the web app.
  */
 
+/** Profile prefs keys the web app keeps and native Home honours. */
+const val HOME_ROWS_PREF = "homeRows.v1"
+const val FEATURED_PAUSED_PREF = "featuredPaused.v1"
+
 /** The web app's Home row choices (profile prefs `homeRows.v1`): an order of row ids and the rows hidden. */
 data class RowPrefs(val order: List<String> = emptyList(), val hidden: List<String> = emptyList())
 
 /** Implemented over the hub API; faked in tests. Every call has a harmless default so a fake fills in only what it needs. */
 interface ListsSource {
-    suspend fun homeRowPrefs(): RowPrefs = RowPrefs()
-    /** `featuredPaused.v1`: the person paused Home's featured rotation. */
-    suspend fun featuredPaused(): Boolean = false
-    suspend fun setFeaturedPaused(paused: Boolean) {}
     /** Unread notices for this profile. */
     suspend fun notices(): List<Notice> = emptyList()
     suspend fun readNotice(id: String) {}
@@ -64,10 +60,6 @@ interface ListsSource {
     suspend fun favorites(): List<Tile> = emptyList()
     suspend fun watchlist(): List<Tile> = emptyList()
     suspend fun history(): List<Tile> = emptyList()
-    suspend fun feedback(id: String): TitleFeedback = TitleFeedback(id)
-    /** "up", "down" or null. */
-    suspend fun rate(id: String, vote: String?) {}
-    suspend fun setSaved(id: String, saved: Boolean) {}
 
     // ---- Requests ----
     suspend fun requests(all: Boolean): RequestList = RequestList(emptyList(), false)
@@ -90,15 +82,6 @@ class ListsRepository @Inject constructor(
 ) : ListsSource {
     private val groups = HashMap<String, String>()
     private suspend fun profile(): String? = sessions.current().profile?.id
-
-    private suspend fun prefs(): JsonObject? = profile()?.let { runCatching { api.profilePrefs(it) }.getOrNull() }
-
-    override suspend fun homeRowPrefs(): RowPrefs = rowPrefsOf(prefs()?.get("homeRows.v1"))
-    override suspend fun featuredPaused(): Boolean = (prefs()?.get("featuredPaused.v1") as? JsonPrimitive)?.booleanOrNull ?: false
-    override suspend fun setFeaturedPaused(paused: Boolean) {
-        val id = profile() ?: return
-        api.patchProfilePrefs(id, buildJsonObject { put("featuredPaused.v1", paused) })
-    }
     override suspend fun notices(): List<Notice> =
         try { api.notices().notices.filter { it.readAt == null } }
         catch (e: CancellationException) { throw e }
@@ -121,9 +104,6 @@ class ListsRepository @Inject constructor(
     override suspend fun favorites(): List<Tile> = api.favorites()
     override suspend fun watchlist(): List<Tile> = api.watchlist()
     override suspend fun history(): List<Tile> = api.history()
-    override suspend fun feedback(id: String): TitleFeedback = api.titleFeedback(id)
-    override suspend fun rate(id: String, vote: String?) { api.rateTitle(id, vote) }
-    override suspend fun setSaved(id: String, saved: Boolean) = if (saved) api.addToWatchlist(id) else api.removeFromWatchlist(id)
 
     override suspend fun requests(all: Boolean): RequestList = api.requests(all).let { RequestList(it.requests, it.canApprove ?: false) }
     override suspend fun request(titleId: String, seasons: List<Int>?): MediaRequest {

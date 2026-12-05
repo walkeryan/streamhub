@@ -198,10 +198,11 @@ internal fun RequestsContent(
         declining?.let { r ->
             var note by remember(r.id) { mutableStateOf("") }
             val close = { declining = null; memory.request("req:${r.id}:open"); Unit }
-            SidePanel("Decline ${r.title}?", close, subtitle = r.profileName?.let { "$it is told, with your note if you add one." } ?: "The requester is told, with your note if you add one.") { first ->
-                PanelItem("Keep request", close, Modifier.focusRequester(first), icon = GlassIcons.Close)
+            SidePanel("Decline ${r.title}?", close, Modifier.align(Alignment.CenterEnd), tag = "decline-panel", width = 340.dp) { first ->
+                PanelNote(r.profileName?.let { "$it is told, with your note if you add one." } ?: "The requester is told, with your note if you add one.", color = Look.Muted)
+                PanelRow("Keep request", close, Modifier.focusRequester(first), icon = GlassIcons.Close)
                 ShTextField(note, { note = it.take(500) }, "Note for the requester (optional)", Modifier.fillMaxWidth().testTag("decline-note"), imeAction = ImeAction.Done)
-                PanelItem("Decline request", { onDecline(r, note); close() }, icon = GlassIcons.Close)
+                PanelRow("Decline request", { onDecline(r, note); close() }, icon = GlassIcons.Close, danger = true)
             }
         }
     }

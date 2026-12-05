@@ -65,8 +65,6 @@ class HomeCallbacks(
 
 /** Which side panel Home shows. */
 private sealed interface HomeSheet {
-    data class Continue(val tile: Tile) : HomeSheet
-    data class Actions(val tile: Tile) : HomeSheet
     data object Group : HomeSheet
 }
 
@@ -81,6 +79,8 @@ private sealed interface HomeSheet {
 fun HomeScreen(
     vm: HomeViewModel,
     extras: HomeExtrasViewModel,
+    source: BrowseSource,
+    access: BrowseAccess,
     memory: FocusMemory,
     tab: HomeTab,
     callbacks: HomeCallbacks,
@@ -97,7 +97,7 @@ fun HomeScreen(
     // A group's picks and who joined, every 5 s while For You shows it.
     LaunchedEffect(tab, more.together?.code) { while (tab == HomeTab.ForYou && more.together != null) { delay(5_000); extras.pollTogether() } }
     HomeContent(
-        state, more, vm, extras, memory,
+        state, more, vm, extras, source, access, memory,
         HomeCallbacks({ callbacks.onTab(it); vm.select(it) }, callbacks.onOpen, callbacks.onPlay, callbacks.onRoute, callbacks.onJoinRoom, callbacks.canRequest),
         active = active,
     )
@@ -109,6 +109,8 @@ internal fun HomeContent(
     more: HomeExtrasState,
     vm: HomeViewModel?,
     extras: HomeExtrasViewModel?,
+    source: BrowseSource?,
+    access: BrowseAccess,
     memory: FocusMemory,
     callbacks: HomeCallbacks,
     active: Boolean = true,
@@ -118,8 +120,10 @@ internal fun HomeContent(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var focusedRow by remember { mutableIntStateOf(0) }
-    var focusedTile by remember { mutableStateOf<Pair<String, Tile>?>(null) }
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    val menu = rememberCardMenuState()
+    // The row whose card's menu is open: Continue Watching and For You add their own items.
+    var menuRow by remember { mutableStateOf<String?>(null) }
     // The hero shows the featured titles while its buttons have focus (and after, until a card takes it).
     var carousel by remember { mutableStateOf(false) }
     var heroFocused by remember { mutableStateOf(false) }
@@ -226,21 +230,10 @@ internal fun HomeContent(
                         itemsIndexed(rows, key = { _, r -> r.id }, contentType = { _, r -> r.layout }) { i, row ->
                             CardRow(
                                 row.title, row.id, row.tiles, row.layout, memory,
-                                onFocus = { focusedRow = i; focusedTile = row.id to it; carousel = false; vm?.focus(it) },
+                                onFocus = { focusedRow = i; carousel = false; vm?.focus(it) },
                                 onOpen = callbacks.onOpen,
-                                modifier = Modifier.cardMenuKeys {
-                                    val (rowId, t) = focusedTile?.takeIf { it.first == row.id } ?: return@cardMenuKeys false
-                                    when {
-                                        rowId == CONTINUE -> { sheet = HomeSheet.Continue(t); true }
-                                        state.tab == HomeTab.ForYou && t.kind != MediaKind.CHANNEL -> { sheet = HomeSheet.Actions(t); true }
-                                        else -> false
-                                    }
-                                },
-                                trailing = row.browsePath?.let { path ->
-                                    {
-                                        SeeAllCard(row.layout, { callbacks.onRoute(path) }, Modifier.remembered(memory, "${row.id}/see-all").onFocusChanged { if (it.isFocused) { focusedRow = i; focusedTile = null } })
-                                    }
-                                },
+                                onMenu = { t -> menuRow = row.id; menu.open(t) },
+                                onSeeAll = row.browsePath?.let { path -> { callbacks.onRoute(path) } },
                             )
                         }
                     }
@@ -248,30 +241,21 @@ internal fun HomeContent(
             }
         }
         ToastHost(more.toast)
-        when (val s = sheet) {
-            is HomeSheet.Continue -> SidePanel(s.tile.title, onClose = { sheet = null; memory.restore() }, subtitle = "Continue Watching") { first ->
-                PanelItem("Remove from Continue Watching", { sheet = null; extras?.removeContinue(s.tile, refreshRows) }, Modifier.focusRequester(first), icon = GlassIcons.Close)
-                PanelItem("Details", { sheet = null; callbacks.onOpen(s.tile) }, icon = Icons.Info)
-            }
-            is HomeSheet.Actions -> SidePanel(s.tile.title, onClose = { sheet = null; memory.restore() }, subtitle = listOfNotNull(s.tile.year?.toString(), s.tile.subtitle).joinToString(" · ").ifBlank { null }) { first ->
-                forYouActions(s.tile, callbacks.canRequest, more.requested[s.tile.id]).forEachIndexed { i, a ->
-                    PanelItem(a.label, {
-                        sheet = null
-                        when (a.id) {
-                            "play" -> callbacks.onPlay(s.tile)
-                            "request" -> { extras?.request(s.tile, callbacks.onOpen); memory.restore() }
-                            else -> callbacks.onOpen(s.tile)
-                        }
-                    }, if (i == 0) Modifier.focusRequester(first) else Modifier, enabled = a.enabled, icon = when (a.id) { "play" -> Icons.Play; "request" -> Icons.Plus; "requested" -> Icons.Check; else -> Icons.Info })
-                }
-            }
+        if (source != null) CardMenu(
+            menu, source, access,
+            extra = { t -> homeMenuItems(t, menuRow, state.tab, callbacks, more.requested[t.id], extras, refreshRows) },
+            // A thumbs down leaves For You; a title out of the library leaves every row.
+            onChange = { c -> if (c is CardChange.Removed || c is CardChange.Restored || c is CardChange.Rated && state.tab == HomeTab.ForYou) refreshRows() },
+            onClosed = { memory.restore() },
+        )
+        when (sheet) {
             HomeSheet.Group -> GroupSheet(more, extras, onClose = { sheet = null; memory.request("hero:group") })
             null -> {}
         }
     }
 
     // Back from a lower row goes to the first row (as the reference does) before it leaves Home.
-    BackHandler(enabled = active && sheet == null && focusedRow > 0) {
+    BackHandler(enabled = active && sheet == null && !menu.isOpen && focusedRow > 0) {
         scope.launch {
             listState.scrollToItem(0)
             withFrameNanos { }
@@ -296,6 +280,23 @@ internal fun HomeContent(
         if (!carousel || heroFocused || more.paused || featured.size < 2) return@LaunchedEffect
         while (true) { delay(8_000); showFeatured(featuredIndex + 1) }
     }
+}
+
+/**
+ * A row's own items in its cards' menu: Continue Watching's "Remove from Continue Watching" (with Undo
+ * on Home after), For You's Play or Episodes and Request.
+ */
+private fun homeMenuItems(t: Tile, row: String?, tab: HomeTab, callbacks: HomeCallbacks, requested: String?, extras: HomeExtrasViewModel?, refresh: () -> Unit): List<CardMenuItem> = when {
+    row == CONTINUE -> listOf(CardMenuItem("continue", "Remove from Continue Watching", GlassIcons.Close) { extras?.removeContinue(it, refresh) })
+    tab == HomeTab.ForYou && t.kind != MediaKind.CHANNEL -> forYouActions(t, callbacks.canRequest, requested).mapNotNull { a ->
+        when (a.id) {
+            "play" -> CardMenuItem("play", a.label, Icons.Play) { callbacks.onPlay(it) }
+            "episodes" -> CardMenuItem("episodes", a.label, Icons.List) { callbacks.onOpen(it) }
+            "request" -> CardMenuItem("request", a.label, Icons.Plus) { extras?.request(it, callbacks.onOpen) }
+            else -> null
+        }
+    }
+    else -> emptyList()
 }
 
 /** Continue Watching's row id from the hub. */
@@ -358,21 +359,19 @@ private fun GroupCard(t: TogetherState) {
 
 /** "Find something together": enter a code to join a group, or create an invitation. */
 @Composable
-private fun GroupSheet(more: HomeExtrasState, extras: HomeExtrasViewModel?, onClose: () -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.GroupSheet(more: HomeExtrasState, extras: HomeExtrasViewModel?, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
-    SidePanel(
-        "Find something together", onClose,
-        subtitle = "Create an invitation or enter a code from someone you want to watch with. Everyone who joins sees the group's shared picks.",
-    ) { first ->
-        PanelItem(if (more.busy) "Creating…" else "Create invitation", { extras?.createGroup(onClose) }, Modifier.focusRequester(first), enabled = !more.busy, icon = Icons.Plus)
+    SidePanel("Find something together", onClose, Modifier.align(Alignment.CenterEnd), tag = "group-sheet", width = 340.dp) { first ->
+        PanelNote("Create an invitation or enter a code from someone you want to watch with. Everyone who joins sees the group's shared picks.", color = Look.Muted)
+        PanelRow(if (more.busy) "Creating…" else "Create invitation", { extras?.createGroup(onClose) }, Modifier.focusRequester(first), enabled = !more.busy, icon = Icons.Plus)
         ShTextField(
             code, { code = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) }, "Invitation code",
             Modifier.fillMaxWidth().testTag("group-code-field"), placeholder = "6-character code", imeAction = ImeAction.Go,
             onImeAction = { if (code.length == 6) extras?.joinGroup(code, onClose) },
         )
-        PanelItem("Join group", { extras?.joinGroup(code, onClose) }, enabled = !more.busy && code.length == 6, icon = Icons.People)
-        more.groupError?.let { Text(it, style = Look.Body.copy(color = Color(0xFFFF8A80)), modifier = Modifier.testTag("group-error")) }
-        PanelItem("Close", onClose, icon = GlassIcons.Close)
+        PanelRow("Join group", { extras?.joinGroup(code, onClose) }, enabled = !more.busy && code.length == 6, icon = Icons.People)
+        more.groupError?.let { PanelNote(it, Modifier.testTag("group-error"), color = Danger) }
+        PanelRow("Close", onClose, icon = GlassIcons.Close)
     }
 }
 

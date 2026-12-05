@@ -52,7 +52,7 @@ data class HomeExtrasState(
  * featured rotation's pause (a profile pref), and For You's Together groups and Request.
  */
 @HiltViewModel
-class HomeExtrasViewModel @Inject constructor(private val lists: ListsSource) : ViewModel() {
+class HomeExtrasViewModel @Inject constructor(private val source: BrowseSource, private val lists: ListsSource) : ViewModel() {
     private val _state = MutableStateFlow(HomeExtrasState())
     val state: StateFlow<HomeExtrasState> = _state.asStateFlow()
     private var toastSeq = 0
@@ -69,7 +69,7 @@ class HomeExtrasViewModel @Inject constructor(private val lists: ListsSource) : 
             code?.let { pollTogether() }
         }
         viewModelScope.launch {
-            val paused = runCatching { lists.featuredPaused() }.getOrDefault(false)
+            val paused = runCatching { (source.preference(FEATURED_PAUSED_PREF) as? kotlinx.serialization.json.JsonPrimitive)?.content == "true" }.getOrDefault(false)
             _state.update { it.copy(paused = paused, pausedReady = true) }
         }
         poll()
@@ -124,7 +124,7 @@ class HomeExtrasViewModel @Inject constructor(private val lists: ListsSource) : 
     fun togglePaused() {
         val next = !_state.value.paused
         _state.update { it.copy(paused = next) }
-        viewModelScope.launch { runCatching { lists.setFeaturedPaused(next) } }
+        viewModelScope.launch { runCatching { source.savePreference(FEATURED_PAUSED_PREF, kotlinx.serialization.json.JsonPrimitive(next)) } }
     }
 
     // ---- Together ----

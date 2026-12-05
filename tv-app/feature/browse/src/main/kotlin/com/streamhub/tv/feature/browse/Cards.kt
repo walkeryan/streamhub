@@ -100,8 +100,12 @@ internal fun CardRow(
     onFocus: (Tile) -> Unit,
     onOpen: (Tile) -> Unit,
     modifier: Modifier = Modifier,
-    /** After the last card (a "See all" card). */
-    trailing: (@Composable () -> Unit)? = null,
+    /** Hold OK or Menu on a card: its menu (see [CardMenu]). Null: no menu. */
+    onMenu: ((Tile) -> Unit)? = null,
+    /** A count after the title ("New Releases  120"). */
+    count: Int? = null,
+    /** A last card that lists the whole row ("See all"). */
+    onSeeAll: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val d = LocalDensity.current
@@ -109,7 +113,10 @@ internal fun CardRow(
     val wpx = with(d) { w.roundToPx() }
     val hpx = with(d) { h.roundToPx() }
     Column(modifier.fillMaxWidth().testTag("row:$rowKey")) {
-        Text(title, style = Look.RowTitle, maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.padding(start = Look.ContentStart, bottom = 8.dp))
+        Row(Modifier.padding(start = Look.ContentStart, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Text(title, style = Look.RowTitle, maxLines = 1, overflow = Look.Ellipsis)
+            count?.let { Text(String.format(java.util.Locale.getDefault(), "%,d", it), style = Look.Small, modifier = Modifier.padding(start = 8.dp, bottom = 1.dp)) }
+        }
         val state = rememberLazyListState()
         PivotScroll(Look.ContentStart) {
             LazyRow(
@@ -126,11 +133,14 @@ internal fun CardRow(
                         prefetch(context, tiles.subList(i + 1, minOf(tiles.size, i + 5)).map { layout.art(it) }, wpx, hpx)
                     }
                     when (layout) {
-                        CardLayout.Poster -> PosterCard(t, onOpen, focus, card)
-                        CardLayout.Landscape -> LandscapeCard(t, onOpen, focus, card)
+                        CardLayout.Poster -> PosterCard(t, onOpen, focus, card, onMenu = onMenu)
+                        CardLayout.Landscape -> LandscapeCard(t, onOpen, focus, card, onMenu = onMenu)
                     }
                 }
-                if (trailing != null) item("trailing") { trailing() }
+                if (onSeeAll != null) item("see-all", contentType = "see-all") {
+                    val (sw, sh) = layout.size()
+                    SeeAllCard(count, onSeeAll, Modifier.remembered(memory, "$rowKey/see-all"), sw, sh)
+                }
             }
         }
     }
@@ -159,10 +169,11 @@ internal fun PosterCard(
     width: Dp = Look.PosterW, height: Dp = Look.PosterH,
     /** Title and year under the poster (library grids, as the reference's). */
     captioned: Boolean = false,
+    onMenu: ((Tile) -> Unit)? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    Column(modifier.width(width).onFocusChanged { if (it.isFocused) onFocus(tile) }.clickable(source, null) { onOpen(tile) }.semantics { contentDescription = tile.title }.testTag("card:${tile.id}")) {
+    Column(modifier.width(width).onFocusChanged { if (it.isFocused) onFocus(tile) }.menuKeys(tile, onOpen, onMenu).clickable(source, null) { onOpen(tile) }.semantics { contentDescription = tile.title }.testTag("card:${tile.id}")) {
         Box(Modifier.size(width, height).cardFocus(focused).clip(RoundedCornerShape(Look.CardRadius)).background(Color(0xFF22252C))) {
             val art = tile.poster ?: tile.backdrop
             if (art != null) AsyncImage(sized(art, width, height), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -180,10 +191,10 @@ internal fun PosterCard(
 }
 
 @Composable
-internal fun LandscapeCard(tile: Tile, onOpen: (Tile) -> Unit, onFocus: (Tile) -> Unit, modifier: Modifier = Modifier, width: Dp = Look.LandW, height: Dp = Look.LandH) {
+internal fun LandscapeCard(tile: Tile, onOpen: (Tile) -> Unit, onFocus: (Tile) -> Unit, modifier: Modifier = Modifier, width: Dp = Look.LandW, height: Dp = Look.LandH, onMenu: ((Tile) -> Unit)? = null) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    Column(modifier.width(width).onFocusChanged { if (it.isFocused) onFocus(tile) }.clickable(source, null) { onOpen(tile) }.semantics { contentDescription = tile.title }.testTag("card:${tile.id}")) {
+    Column(modifier.width(width).onFocusChanged { if (it.isFocused) onFocus(tile) }.menuKeys(tile, onOpen, onMenu).clickable(source, null) { onOpen(tile) }.semantics { contentDescription = tile.title }.testTag("card:${tile.id}")) {
         Box(Modifier.size(width, height).cardFocus(focused).clip(RoundedCornerShape(Look.CardRadius)).background(Color(0xFF22252C))) {
             val art = tile.backdrop ?: tile.poster ?: tile.nowPlaying?.icon
             if (art != null) AsyncImage(sized(art, width, height), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -194,6 +205,28 @@ internal fun LandscapeCard(tile: Tile, onOpen: (Tile) -> Unit, onFocus: (Tile) -
         }
         Text(tile.title, style = Look.Caption, maxLines = 1, overflow = Look.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         (tile.nowPlaying?.title ?: tile.subtitle)?.let { Text(it, style = Look.Small, maxLines = 1, overflow = Look.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+    }
+}
+
+@Composable
+private fun Modifier.menuKeys(tile: Tile, onOpen: (Tile) -> Unit, onMenu: ((Tile) -> Unit)?): Modifier =
+    if (onMenu == null) this else cardMenuKeys(onMenu = { onMenu(tile) }, onClick = { onOpen(tile) })
+
+/** The last card of a row that has more than it shows: "See all", with the row's count. */
+@Composable
+internal fun SeeAllCard(count: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = Look.PosterW, height: Dp = Look.PosterH) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Box(
+        modifier.size(width, height).cardFocus(focused).clip(RoundedCornerShape(Look.CardRadius)).background(Color(0x2EFFFFFF))
+            .clickable(source, null, onClick = onClick).semantics { contentDescription = "See all" }.testTag("see-all"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(Icons.ChevronRight, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Color.White))
+            Text("See all", style = Look.Caption, modifier = Modifier.padding(top = 6.dp))
+            count?.let { Text(String.format(java.util.Locale.getDefault(), "%,d titles", it), style = Look.Small) }
+        }
     }
 }
 

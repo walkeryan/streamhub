@@ -61,7 +61,7 @@ fun homeRows(home: com.streamhub.tv.core.data.model.HomeResponse): List<RowModel
     }
 
 @HiltViewModel
-class HomeViewModel @Inject constructor(private val source: BrowseSource, private val lists: ListsSource) : ViewModel() {
+class HomeViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
     private val _state = MutableStateFlow((source as? BrowseRepository)?.cachedHome().let { h -> HomeState(rows = h?.let(::homeRows).orEmpty(), featured = h?.hero.orEmpty()) })
     val state: StateFlow<HomeState> = _state.asStateFlow()
     private val _hero = MutableStateFlow(HeroState())
@@ -81,7 +81,7 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource, privat
             try {
                 val content = when (tab) {
                     // Rows as the person arranged them on the web (homeRows.v1); the hub does not apply that choice itself.
-                    HomeTab.Home -> source.home().let { h -> TabContent(applyRowPrefs(homeRows(h), runCatching { lists.homeRowPrefs() }.getOrDefault(RowPrefs())), h.hero) }
+                    HomeTab.Home -> source.home().let { h -> TabContent(applyRowPrefs(homeRows(h), runCatching { rowPrefsOf(source.preference(HOME_ROWS_PREF)) }.getOrDefault(RowPrefs())), h.hero) }
                     HomeTab.ForYou -> source.forYou().let { f -> TabContent(forYouRows(f), note = forYouNote(f)) }
                     else -> TabContent(when (tab) {
                     HomeTab.Popular -> source.popular().mapIndexed { i, (title, tiles) -> RowModel("popular-$i", title, CardLayout.Poster, tiles) }
@@ -208,37 +208,6 @@ class PersonViewModel @Inject constructor(private val source: BrowseSource) : Vi
                 _state.value = PersonState(page, false, if (page == null) "No details for $name." else null)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _state.value = PersonState(null, false, ApiErrors.describe(e).body) }
-        }
-    }
-}
-
-data class LibraryState(val tiles: List<Tile> = emptyList(), val page: Int = 0, val more: Boolean = true, val loading: Boolean = false, val error: String? = null)
-
-@HiltViewModel
-class LibraryViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
-    private val _state = MutableStateFlow(LibraryState())
-    val state: StateFlow<LibraryState> = _state.asStateFlow()
-    private var section: String? = null
-
-    fun load(section: String) {
-        if (this.section == section) return
-        this.section = section
-        _state.value = LibraryState()
-        more()
-    }
-
-    /** The next page, when focus nears the end of what is loaded. */
-    fun more() {
-        val s = _state.value
-        val section = section ?: return
-        if (s.loading || !s.more) return
-        _state.update { it.copy(loading = true) }
-        viewModelScope.launch {
-            try {
-                val page = source.library(section, s.page + 1)
-                _state.update { it.copy(tiles = (it.tiles + page.tiles).distinctBy { t -> t.id }, page = page.page, more = page.more, loading = false, error = null) }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _state.update { it.copy(loading = false, more = false, error = ApiErrors.describe(e).body) } }
         }
     }
 }

@@ -72,6 +72,8 @@ data class BrowseAccess(
     val shared: Boolean = false,
     /** The server lets this person stream Live TV (GET /auth/me limits.iptv): guide previews may play. */
     val liveTv: Boolean = true,
+    /** The household's owner (GET /auth/me role.id "owner"): may take titles out of the library. */
+    val owner: Boolean = false,
 ) {
     fun can(permission: String) = permission in permissions
 }
@@ -130,6 +132,8 @@ fun BrowseHost(
 ) {
     val navigator = state.navigator
     fun memoryOf(d: Dest) = state.memoryOf(d)
+    // What a card's menu acts through: the tests' source, else the app's (the hub).
+    val browseSource: BrowseSource = source ?: hiltViewModel<BrowseSourceHolder>().source
     var menuOpen by state.menuOpen
     var contentFocused by remember { mutableStateOf(false) }
     var settledKey by remember { mutableStateOf<String?>(null) }
@@ -158,7 +162,7 @@ fun BrowseHost(
             val memory = memoryOf(current)
             when (current) {
                 is Dest.Home -> HomeScreen(
-                    vm("home", source) { HomeViewModel(it, listsOf(it)) }, vm("home-extras", source) { HomeExtrasViewModel(listsOf(it)) }, memory, current.tab,
+                    vm("home", source) { HomeViewModel(it) }, vm("home-extras", source) { HomeExtrasViewModel(it, listsOf(it)) }, browseSource, access, memory, current.tab,
                     HomeCallbacks(
                         onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, onPlay = { actions.play(it.id, null) }, onRoute = openRoute,
                         onJoinRoom = { actions.openWeb("/room/$it?start=1") }, canRequest = access.can("requests.create"),
@@ -166,7 +170,7 @@ fun BrowseHost(
                     refreshKey = refreshKey, active = !menuOpen,
                 )
                 is Dest.MyList -> MyListScreen(
-                    vm(current.key, source) { MyListViewModel(listsOf(it)) }, current.tab, memory, onOpen = openTile,
+                    vm(current.key, source) { MyListViewModel(it, listsOf(it)) }, current.tab, browseSource, access, memory, onOpen = openTile,
                     onTab = { navigator.stack[navigator.stack.lastIndex] = Dest.MyList(it) }, onBrowse = { navigator.push(Dest.Library("movies", "Movies")) },
                     refreshKey = refreshKey, active = !menuOpen,
                 )
@@ -184,7 +188,10 @@ fun BrowseHost(
                     active = !menuOpen,
                 )
                 is Dest.Person -> PersonScreen(vm(current.key, source) { PersonViewModel(it) }, current.id, current.name, memory, onOpen = { navigator.push(Dest.Title(it)) }, active = !menuOpen)
-                is Dest.Library -> LibraryScreen(vm(current.key, source) { LibraryViewModel(it) }, current.section, current.label, memory, onOpen = openTile, active = !menuOpen)
+                is Dest.Library -> LibraryScreen(
+                    vm(current.key, source) { LibraryViewModel(it) }, vm("${current.key}:discover", source) { DiscoverViewModel(it) },
+                    browseSource, access, current.section, current.label, memory, onOpen = openTile, active = !menuOpen, refreshKey = refreshKey,
+                )
                 Dest.Search -> SearchScreen(
                     vm(current.key, source) { SearchViewModel(it) }, memory, state.voice, actions.voice,
                     onTitle = openTile,
@@ -232,6 +239,10 @@ fun BrowseHost(
         settledKey = current.key
     }
 }
+
+/** Hands the app's [BrowseSource] to composables that act on their own (a card's menu). */
+@dagger.hilt.android.lifecycle.HiltViewModel
+class BrowseSourceHolder @javax.inject.Inject constructor(val source: BrowseSource) : androidx.lifecycle.ViewModel()
 
 @Composable
 private inline fun <reified T : androidx.lifecycle.ViewModel> vm(key: String, source: BrowseSource?, crossinline create: (BrowseSource) -> T): T =

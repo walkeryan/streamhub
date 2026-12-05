@@ -12,25 +12,52 @@ import kotlinx.serialization.Serializable
  * (profile languages, "added" order); a blank search is not a search.
  */
 fun browseParameters(
-    sourceId: String? = null, genre: String? = null, sort: String? = null, page: Int = 1,
+    sourceId: String? = null, genre: String? = null, sort: String? = null, page: Int? = 1,
     language: String? = null, category: String? = null, q: String? = null,
+    /** asc | desc; null is the sort's natural direction (the server's default). */
+    order: String? = null,
+    /** Adult titles too: honoured only for a session that holds watch.adult and is unlocked. */
+    includeAdult: Boolean = false,
 ): Map<String, String> = buildMap {
     sourceId?.let { put("source_id", it) }
     genre?.let { put("genre", it) }
     sort?.let { put("sort", it) }
-    put("page", page.coerceAtLeast(1).toString())
+    order?.takeIf { it == "asc" || it == "desc" }?.let { put("order", it) }
+    // Null: the same listing without paging (GET /browse/{section}/jumps).
+    page?.let { put("page", it.coerceAtLeast(1).toString()) }
     category?.let { put("category", it) }
     language?.let { put("language", it) }
     q?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { put("q", it) }
+    if (includeAdult) put("include_adult", "true")
 }
 
 /** Query for the facet lists (/browse/{section}/categories and /genres): the scope their counts are taken in. */
-fun browseFacetParameters(sourceId: String? = null, language: String? = null, category: String? = null, q: String? = null): Map<String, String> = buildMap {
+fun browseFacetParameters(sourceId: String? = null, language: String? = null, category: String? = null, q: String? = null, includeAdult: Boolean = false): Map<String, String> = buildMap {
     sourceId?.let { put("source_id", it) }
     language?.let { put("language", it) }
     category?.let { put("category", it) }
     q?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { put("q", it) }
+    if (includeAdult) put("include_adult", "true")
 }
+
+/** GET /browse/{section}/jumps: where each letter, year, rating or month starts in the listing. */
+@Serializable data class BrowseJump(val label: String, val offset: Int)
+@Serializable data class BrowseJumps(val sort: String = "added", @SerialName("page_size") val pageSize: Int = BrowsePage.DEFAULT_PAGE_SIZE, val jumps: List<BrowseJump> = emptyList())
+
+/** GET /browse/{section}/shelves: a library's shelves (provider categories), each with its first titles. */
+@Serializable data class Shelf(val name: String, val count: Int = 0, val items: List<Tile> = emptyList(), @SerialName("browse_path") val browsePath: String? = null)
+@Serializable data class ShelfList(val shelves: List<Shelf> = emptyList())
+
+/** GET /for-you/feedback: this profile's thumbs (up | down | null) and My List state of a title. */
+@Serializable data class MediaState(val id: String = "", val vote: String? = null, val saved: Boolean = false)
+/** PUT /for-you/feedback: [vote] null (left out) clears the thumbs. */
+@Serializable data class MediaRating(val id: String, val vote: String? = null)
+/** The body of PUT /for-you/feedback with `vote` always present (JSON null clears it); the client leaves nulls out otherwise. */
+fun mediaRatingBody(id: String, vote: String?): kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.buildJsonObject {
+    put("id", kotlinx.serialization.json.JsonPrimitive(id))
+    put("vote", vote?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+}
+@Serializable data class AdultUnlock(val pin: String)
 @Serializable data class NativeSportsFilters(val language: String? = null, val sport: String? = null, val date: String? = null, val status: String = "all", val query: String = "")
 @Serializable data class SportsListing(
     val id: String, val sport: String, val title: String,

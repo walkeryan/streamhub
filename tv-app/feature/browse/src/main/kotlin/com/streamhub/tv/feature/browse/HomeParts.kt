@@ -66,8 +66,8 @@ import com.streamhub.tv.core.ui.components.GlassIcons
 import kotlinx.coroutines.delay
 
 /*
- * The pieces Home, For You, My List and Requests share: pill buttons, banners, the "See all" card,
- * the side panel (the player's drawer pattern), the empty state and the short message at the foot.
+ * The pieces Home, For You, My List and Requests share: pill buttons, banners, the empty state and
+ * the short message at the foot. Side panels and the card menu are SidePanel.kt and CardMenu.kt.
  */
 
 /** A pill that turns white on focus (the menu's look); [primary] is white already. */
@@ -151,28 +151,6 @@ internal fun Banner(
     }
 }
 
-/** A row's last card: "See all", the size of the row's cards. */
-@Composable
-internal fun SeeAllCard(layout: CardLayout, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val (w, h) = layout.size()
-    Box(
-        modifier.size(w, h).clip(RoundedCornerShape(Look.CardRadius))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.1f))
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0f else 0.2f), RoundedCornerShape(Look.CardRadius))
-            .clickable(source, null, onClick = onClick)
-            .semantics { contentDescription = "See all" }
-            .testTag("see-all"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Image(GlassIcons.ChevronRight, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(if (focused) Look.Ink else Color.White))
-            Text("See all", style = Look.Caption.copy(color = if (focused) Look.Ink else Color.White))
-        }
-    }
-}
-
 /** A screen with nothing on it yet: what it is for, and the way to fill it. */
 @Composable
 internal fun EmptyState(title: String, hint: String, action: String?, onAction: () -> Unit, modifier: Modifier = Modifier, actionModifier: Modifier = Modifier) {
@@ -180,56 +158,6 @@ internal fun EmptyState(title: String, hint: String, action: String?, onAction: 
         Text(title, style = Look.Heading)
         Text(hint, style = Look.Body)
         if (action != null) PillButton(action, onAction, actionModifier.padding(top = 6.dp), icon = Icons.Plus, primary = true)
-    }
-}
-
-/**
- * A side panel on the right over the washed-out page (the player's settings drawer): a title, then
- * its controls. Focus stays in it; Back closes it and [onClose] puts focus back where it was.
- */
-@Composable
-internal fun SidePanel(
-    title: String,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    width: Dp = 380.dp,
-    content: @Composable ColumnScope.(first: FocusRequester) -> Unit,
-) {
-    val first = remember { FocusRequester() }
-    BackHandler { onClose() }
-    Box(modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).testTag("panel")) {
-        Column(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(width).padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
-                .shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(Look.Panel)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-                .focusProperties { onExit = { cancelFocusChange() } }
-                .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(title, style = Look.Heading, maxLines = 2, overflow = Look.Ellipsis)
-            subtitle?.let { Text(it, style = Look.Body, maxLines = 4, overflow = Look.Ellipsis) }
-            content(first)
-        }
-    }
-    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-}
-
-/** A full-width row of a side panel. */
-@Composable
-internal fun PanelItem(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null) {
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    Row(
-        modifier.fillMaxWidth().height(36.dp).clip(CircleShape).background(if (focused) Color.White else Color.Transparent)
-            .clickable(source, null, enabled = enabled, onClick = onClick).semantics { contentDescription = label }.testTag("panel:$label")
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val ink = (if (focused) Look.Ink else Color.White).copy(alpha = if (enabled) 1f else 0.5f)
-        icon?.let { Image(it, null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(ink)) }
-        Text(label, style = Look.Menu.copy(color = ink), maxLines = 1, overflow = Look.Ellipsis)
     }
 }
 
@@ -246,34 +174,6 @@ internal fun BoxScope.ToastHost(toast: Toast?) {
     }
 }
 
-/**
- * The remote's ways to ask for a card's actions: the Menu key, or OK held down. [onMenu] answers
- * whether it opened something; the OK that follows a hold is not also a press.
- * TODO(feat/tv-library-parity): the shared card menu replaces the row-specific sheets this opens.
- */
-internal fun Modifier.cardMenuKeys(onMenu: () -> Boolean): Modifier = composed {
-    var held by remember { mutableStateOf(false) }
-    onPreviewKeyEvent { e ->
-        val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-        when {
-            e.key == Key.Menu -> if (e.type == KeyEventType.KeyDown) onMenu() else false
-            ok && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0 -> { if (!held) held = onMenu(); held }
-            ok && e.type == KeyEventType.KeyUp && held -> { held = false; true }
-            else -> false
-        }
-    }
-}
-
-/** Focus moved off a group of controls for good: [onLeave] runs once. */
-internal fun Modifier.onFocusLeft(onLeave: () -> Unit): Modifier = composed {
-    var had by remember { mutableStateOf(false) }
-    onFocusChanged { if (it.hasFocus) had = true else if (had) { had = false; onLeave() } }
-}
-
 /** A line of facts under a heading ("12 items"). */
 @Composable
 internal fun Count(text: String, modifier: Modifier = Modifier) = Text(text, style = Look.Small.copy(color = Look.Muted), modifier = modifier)
-
-/** Space before the first focusable of a panel's body. */
-@Composable
-internal fun PanelGap() = Box(Modifier.height(4.dp).heightIn(min = 4.dp))

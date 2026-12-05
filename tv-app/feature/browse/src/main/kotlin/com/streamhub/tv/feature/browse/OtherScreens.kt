@@ -83,41 +83,6 @@ internal fun PersonContent(state: PersonState, name: String, memory: FocusMemory
     }
 }
 
-/** A library (Movies, TV Shows): every title, a grid of posters, a page loaded at a time as focus nears the end. */
-@Composable
-fun LibraryScreen(vm: LibraryViewModel, section: String, label: String, memory: FocusMemory, onOpen: (Tile) -> Unit, active: Boolean = true) {
-    LaunchedEffect(section) { vm.load(section) }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LibraryContent(state, label, memory, onOpen, onNearEnd = vm::more, active = active)
-}
-
-@Composable
-internal fun LibraryContent(state: LibraryState, label: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onNearEnd: () -> Unit, active: Boolean = true) {
-    Box(Modifier.fillMaxSize().background(Brush2.page).testTag("library")) {
-        Clock()
-        Column {
-            Text(label, style = Look.Heading, modifier = Modifier.padding(start = Look.ContentStart, top = 20.dp, bottom = 12.dp))
-            state.error?.takeIf { state.tiles.isEmpty() }?.let { Text(it, style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart)) }
-            LazyVerticalGrid(
-                GridCells.Adaptive(Look.PosterW + 4.dp),
-                contentPadding = PaddingValues(start = Look.ContentStart, end = 40.dp, bottom = 60.dp, top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.testTag("grid"),
-            ) {
-                itemsIndexed(state.tiles, key = { _, t -> t.id }) { i, t ->
-                    PosterCard(t, onOpen, onFocus = { if (i >= state.tiles.size - 18) onNearEnd() }, Modifier.remembered(memory, "grid/${t.id}"), captioned = true)
-                }
-            }
-        }
-    }
-    LaunchedEffect(state.tiles.isNotEmpty(), active) {
-        if (!active || state.tiles.isEmpty()) return@LaunchedEffect
-        withFrameNanos { }
-        if (!memory.restore()) memory.request("grid/${state.tiles.first().id}")
-    }
-}
-
 internal object Brush2 {
     val page = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1B1E26), Look.Page))
 }
