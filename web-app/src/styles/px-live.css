@@ -111,12 +111,26 @@
   .live-body { grid-template-columns: 9rem minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
-  .px-live.live-screen { padding: 0.75rem 1rem 1rem; }
+  .px-live.live-screen { padding: 0.75rem 1rem 0.25rem; }
   .px-live.live-screen[data-view] { height: calc(100dvh - 4rem - env(safe-area-inset-bottom)); }
   .live-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0.5rem; }
   .live-cats { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .live-cats .px-row-item, .live-cats .chip { width: auto; white-space: nowrap; }
   .px-live .live-bar .live-note { display: none; }
+  /* The title, the three views and the two icons on one line. */
+  .px-live .live-bar, .px-live .live-bar .px-top-start { flex-wrap: nowrap; gap: 0.4rem; }
+  .px-live .live-bar .px-title { font-size: 1.05rem; }
+  .px-live .live-bar .px-pills { padding: 0.12rem; overflow: visible; }
+  .px-live .live-bar .px-pill { height: 1.75rem; padding: 0 0.5rem; font-size: 0.78rem; }
+  .px-live .live-bar .px-top-end { gap: 0.25rem; }
   .whatson { --px-card-w: 13rem; }
   .px-live .epg { --epg-ch: 6rem; }
 }
+
+/* TV WebView budget. A sticky element is a layer of its own: only the programme on now (the one that starts
+   left of the view) keeps its title in sight while the row scrolls; the rest scroll with their cells. Focus
+   snaps instead of fading its background. */
+.px-live .epg-label { position: relative; left: auto; }
+.px-live .epg-cell[data-now='true'] .epg-label { position: sticky; left: calc(var(--epg-ch) + 0.75rem); }
+.px-live .epg-cell, .px-live .epg-chan > .fx, .px-live .chan-row { transition: none; }
+.px-guide-hero-wrap { display: contents; }

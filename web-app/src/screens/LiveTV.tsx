@@ -140,7 +140,7 @@ export function LiveTV() {
         onEnter={() => setOptionsOpen(true)} testId="live-options" />
     </div>
   </>
-  const views = [{ id: 'guide', label: 'Guide' }, { id: 'whatson', label: "What's On", testId: 'live-view-whatson' }, { id: 'channels', label: 'Channels' }]
+  const views = [{ id: 'guide', label: 'Guide' }, { id: 'whatson', label: phone ? 'On now' : "What's On", ariaLabel: "What's On", testId: 'live-view-whatson' }, { id: 'channels', label: 'Channels' }]
   if (!saved.ready) return <div className="live-screen px-live" data-testid="live">
     <h1 className="sr-only">Live TV</h1>
     <AmbientBackdrop seed="Live TV" />
@@ -155,10 +155,11 @@ export function LiveTV() {
   // Up from the channels, the guide's hero or What's On arrives on the view pills; the groups are a column at the left.
   const upKey = 'live:view'
   return <div className="live-screen px-live" data-testid="live" data-view={view}>
-    <h1 className="sr-only">Live TV</h1>
+    {!phone && <h1 className="sr-only">Live TV</h1>}
     {view === 'channels' && <AmbientBackdrop seed="Live TV" />}
     <FocusGroup focusKey="live:filters" className="live-head" preferred="live:view" data-testid="live-head">
       <ScreenTop tools={tools} className="live-bar">
+        {phone && <h1 className="px-title">Live TV</h1>}
         <PillTabs focusKey="live:view" role="group" label="Live TV view" tabs={views} value={view} onChange={(v) => setView(v as LiveView)} />
       </ScreenTop>
       {saved.error && <p className="label" role="alert">{saved.error}</p>}
@@ -196,7 +197,7 @@ export function LiveTV() {
     </Modal>
     <div className="live-body" data-view={view} data-phone={phone || undefined}>
       {view !== 'whatson' && <FocusGroup focusKey="live:groups" className={phone ? 'chip-scroll' : 'px-list live-cats'} role="group" label="Channel groups" preferred={favOnly ? 'live:fav' : `live:group:${chipInRow ? chip!.id : 'all'}`}>
-        <Focusable focusKey="live:group:all" className={rowClass} role="button" aria-pressed={!group && !favOnly} onEnter={() => pick('')}>{phone ? 'All' : 'All channels'}</Focusable>
+        <Focusable focusKey="live:group:all" className={rowClass} role="button" aria-pressed={!group && !favOnly} onEnter={() => pick('')}>All</Focusable>
         <Focusable focusKey="live:fav" className={rowClass} role="button" aria-pressed={favOnly} onEnter={() => pick('', !favOnly)} data-testid="live-fav-filter">Favorites</Focusable>
         {chipGroups.map((g) => {
           const below = childrenOf(g)

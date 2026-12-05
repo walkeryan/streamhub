@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useChannels, type ChannelFilters } from '../api/hooks'
 import type { Channel, ChannelGroup } from '../api/types'
 import { Button, Empty, ErrorState } from '../ds'
-import { AmbientBackdrop, CardRowsSkeleton, Hero, HeroSkeleton, LiveCard, leftOf } from '../ds/Plex'
+import { AmbientBackdrop, CardRowsSkeleton, Hero, HeroSkeleton, LiveCard, leftOf, useSettled } from '../ds/Plex'
 import { FocusGroup } from '../nav/Focusable'
 import { setFocus } from '../nav/spatial'
 import { useGo, useRestoreFocus } from '../nav/back'
@@ -36,13 +36,15 @@ export function WhatsOn({ filters, groups, upKey, onTotal }: {
   const [first, setFirst] = useState<string | null>(null)
   useRestoreFocus(!!first, restored ?? first ?? upKey)
 
-  const c = focused?.channel
+  // The hero follows focus once it rests (~120 ms), not on every card a held arrow passes.
+  const shown = useSettled(focused)
+  const c = shown?.channel
   const p = c?.now
   return <div className="whatson" data-testid="live-whatson">
-    <AmbientBackdrop art={p?.icon} seed={c ? `${c.name}${p?.category ?? ''}` : 'Live TV'} />
+    <AmbientBackdrop art={p?.icon} seed="Live TV what's on" steady />
     <div className="whatson-hero">
       {c ? <Hero title={p?.title ?? c.name} live={!!p}
-        facts={[p?.category, p && `${fmtTime(p.start)} – ${fmtTime(p.stop)}`, p && leftOf(p.stop, now), `${c.number} ${c.name}`]}
+        facts={[p && `${fmtTime(p.start)} to ${fmtTime(p.stop)}`, p?.category, p && leftOf(p.stop, now), `${c.number} ${c.name}`]}
         synopsis={p ? p.description || 'No description supplied for this programme.' : 'No programme data supplied for this channel.'} />
         : all.isPending ? <HeroSkeleton /> : null}
     </div>

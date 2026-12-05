@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Channel, Programme } from '../api/types'
 import { Button, GlassIconButton, Icon, Modal } from '../ds'
 import { FocusGroup, Focusable } from '../nav/Focusable'
+import { doesFocusableExist, setFocus } from '../nav/spatial'
 import { LiveAlternatives } from '../player/LiveAlternatives'
 import { fmtTime } from '../lib/util'
-import { AmbientBackdrop, Hero, leftOf } from '../ds/Plex'
+import { AmbientBackdrop, Hero, leftOf, useSettled } from '../ds/Plex'
 import { LogoBlock } from '../components/ui'
 import { SafeImg } from '../components/SafeImg'
 
@@ -50,22 +51,30 @@ function Actions({ p, scope, after, tipAt }: { p: GuideDetailsProps; scope: stri
  * behind takes the art's colour.
  */
 export function GuideDetailsPanel(p: GuideDetailsProps) {
-  const { channel: c, programme } = p
+  // While focus races across the grid the words wait until it rests (~120 ms); the actions always act on
+  // what is in focus now.
+  const key = `${p.channel?.id ?? ''}|${p.programme?.id ?? ''}|${p.recording ?? ''}`
+  const snap = useRef(p)
+  if (useSettled(key) === key) snap.current = p
+  const { channel: c, programme, recording } = snap.current
   const live = !!programme && Date.parse(programme.start) <= p.now && Date.parse(programme.stop) > p.now
   return (
+    // Down from the hero's actions is the cell they describe (the grid restores its last focused cell), not
+    // whichever cell happens to sit under the button.
+    <div className="px-guide-hero-wrap" onKeyDownCapture={(e) => { if (e.key === 'ArrowDown' && e.currentTarget.contains(e.target as Node) && !(e.target as HTMLElement).closest('[role="menu"], [role="dialog"]') && doesFocusableExist('guide:grid')) { e.preventDefault(); e.stopPropagation(); void setFocus('guide:grid') } }}>
     <FocusGroup focusKey="guide:details" className="epg-details px-guide-hero" role="region" label="Programme details" data-testid="guide-info">
-      <AmbientBackdrop art={programme?.icon} seed={c ? `${c.name}${programme?.category ?? ''}` : 'Live TV'} />
+      <AmbientBackdrop art={programme?.icon} seed="Live TV guide" steady />
       {c ? <Hero className="epg-hero" title={<span className="epg-details-title">{programme?.title ?? c.name}</span>}
         live={live}
         facts={[
+          programme && `${fmtTime(programme.start)} to ${fmtTime(programme.stop)}`,
           programme?.category,
-          programme && `${fmtTime(programme.start)} – ${fmtTime(programme.stop)}`,
           live && programme && leftOf(programme.stop, p.now),
           !live && programme && Date.parse(programme.stop) <= p.now && 'Aired',
           `${c.number} ${c.name}`,
         ]}
         synopsis={<span className="epg-details-text">
-          {p.recording && <><span data-testid="guide-recording" style={{ color: 'var(--t-text)' }}>{p.recording}</span>{programme?.description ? ' · ' : ''}</>}
+          {recording && <><span data-testid="guide-recording" style={{ color: 'var(--t-text)' }}>{recording}</span>{programme?.description ? ' · ' : ''}</>}
           {programme ? programme.description || 'No description supplied for this programme.' : 'No programme data supplied for this channel.'}
         </span>}
         art={<span className="epg-hero-art">{programme?.icon
@@ -74,6 +83,7 @@ export function GuideDetailsPanel(p: GuideDetailsProps) {
         <div className="epg-details-actions"><Actions p={p} scope="guide:details" /></div>
       </Hero> : <p className="muted clamp2 epg-details-hint">{p.hint}</p>}
     </FocusGroup>
+    </div>
   )
 }
 

@@ -23,8 +23,11 @@ export function useDebounced<T>(value: T, ms: number): T {
 export const reducedMotion = (): boolean =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
+// One formatter for the visit: toLocaleTimeString builds a new one per call, which the guide makes thousands of.
+let timeFormat: Intl.DateTimeFormat | null = null
 export function fmtTime(iso: string | number | Date): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  timeFormat ??= new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+  return timeFormat.format(new Date(iso))
 }
 
 export function fmtDuration(totalSec: number): string {

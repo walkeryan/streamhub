@@ -6,7 +6,7 @@
  * Styles: ./plex.css. Nothing here changes the shared components in ./index.ts.
  */
 import './plex.css'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { Skeleton } from '../components/ui'
 import { SafeImg } from '../components/SafeImg'
@@ -50,6 +50,28 @@ export function PillTabs({ focusKey, label, tabs, value, onChange, role = 'tabli
       {t.label}
     </Focusable>)}
   </FocusGroup>
+}
+
+/* ---------------------------------------------------------------- timing */
+
+/**
+ * `value`, once it has held still for `ms`: what a hero describes while focus races along a row. The first
+ * value, and a change back to null, are immediate; only the moves in between wait.
+ */
+export function useSettled<T>(value: T, ms = 120): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (value === settled) return
+    if (settled === null || settled === undefined || value === null || value === undefined) { setSettled(value); return }
+    const t = window.setTimeout(() => setSettled(value), ms)
+    return () => window.clearTimeout(t)
+  }, [value, settled, ms])
+  return settled
+}
+
+/** A TMDB picture at another of its sizes (w342 posters, w780 card backdrops); any other address as it is. */
+export function tmdbSized(src: string | null | undefined, size: 'w185' | 'w342' | 'w500' | 'w780' | 'w1280'): string | null | undefined {
+  return src?.replace(/(image\.tmdb\.org\/t\/p\/)(w\d+|original)\//, `$1${size}/`)
 }
 
 /* ----------------------------------------------------------------- colour */
@@ -101,8 +123,13 @@ export function useArtColor(src: string | null | undefined): string | null {
  * Behind the whole screen: the focused art on the right, fading into the page, over a wash of its colour.
  * Changes of art crossfade. Decoration only (aria-hidden); it never takes a pointer.
  */
-export function AmbientBackdrop({ art, seed, className }: { art?: string | null; seed: string; className?: string }) {
-  const color = useArtColor(art)
+export function AmbientBackdrop({ art, seed, className, steady }: {
+  art?: string | null; seed: string; className?: string
+  /** Keep the wash's colour (from `seed`) while the art changes: on screens where focus moves fast (the guide,
+   * What's On) a new colour would repaint the whole screen on every move; the art alone crossfades. */
+  steady?: boolean
+}) {
+  const color = useArtColor(steady ? null : art)
   const hue = hueOf(seed || 'StreamHub')
   const style = { '--px-tint': color ?? `hsl(${hue} 70% 42%)`, '--px-tint-2': `hsl(${(hue + 150) % 360} 70% 38%)` } as CSSProperties
   return <div className={cn('px-ambient', className)} style={style} aria-hidden="true">
@@ -124,7 +151,7 @@ export function Hero({ title, subtitle, facts, rating, synopsis, art, children, 
       {subtitle && <p className="px-hero-sub">{subtitle}</p>}
       {(shown.length > 0 || rating || live) && <p className="px-hero-facts">
         {live && <span className="px-livebadge">LIVE</span>}
-        {shown.map((f, i) => <span key={i}>{f}</span>)}
+        {shown.map((f, i) => <Fragment key={i}>{i > 0 && <span className="px-sep"> · </span>}<span>{f}</span></Fragment>)}
         {rating && <span className="px-rating">{rating}</span>}
       </p>}
       {synopsis && <p className="px-hero-synopsis">{synopsis}</p>}

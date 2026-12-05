@@ -25,13 +25,9 @@ import { AwayFromHome, DisclaimerGate } from './screens/Gate'
 import { LoginGate } from './screens/GoogleLogin'
 import { InviteLanding } from './screens/Invite'
 import { Home } from './screens/Home'
-import { Search } from './screens/Search'
 import { SearchCollection } from './screens/SearchCollection'
 import { TitleScreen } from './screens/Title'
 import { Discover } from './screens/Discover'
-import { Browse } from './screens/Browse'
-import { LiveTV } from './screens/LiveTV'
-import { Favorites } from './screens/Favorites'
 import { Requests } from './screens/Requests'
 import { Sources } from './screens/Sources'
 import { Pair } from './screens/Pair'
@@ -48,6 +44,20 @@ const RoomScreen = lazy(() => import('./screens/Room').then((m) => ({ default: m
 const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
 const Users = lazy(() => import('./screens/Users').then((m) => ({ default: m.Users })))
 const UserDetail = lazy(() => import('./screens/UserDetail').then((m) => ({ default: m.UserDetail })))
+// The big TV screens are chunks of their own, fetched once the app is idle so the first visit is instant.
+const screens = {
+  search: () => import('./screens/Search'), browse: () => import('./screens/Browse'),
+  live: () => import('./screens/LiveTV'), favorites: () => import('./screens/Favorites'),
+}
+const Search = lazy(() => screens.search().then((m) => ({ default: m.Search })))
+const Browse = lazy(() => screens.browse().then((m) => ({ default: m.Browse })))
+const LiveTV = lazy(() => screens.live().then((m) => ({ default: m.LiveTV })))
+const Favorites = lazy(() => screens.favorites().then((m) => ({ default: m.Favorites })))
+const prefetchScreens = () => { for (const load of Object.values(screens)) void load().catch(() => undefined) }
+if (typeof window !== 'undefined') {
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+  if (idle) idle(prefetchScreens, { timeout: 4000 }); else window.setTimeout(prefetchScreens, 2500)
+}
 
 bootTheme()
 

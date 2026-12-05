@@ -218,10 +218,17 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
 
   const failed = ch.error && !pages ? ch.error : epg.error && !Object.keys(epg.byChannel).length ? epg.error : null
   const minutes = (span.to - span.from) / 60_000
-  const ticks = Array.from({ length: minutes / 30 }, (_, i) => span.from + i * SLOT_MS)
   // Hours of another day say which: scrolled to tomorrow morning, "6:00 AM" alone would read as today's.
+  // (Worked out once per span and day, not on every move of focus: date formatting is slow on a TV.)
   const today = new Date(now).toDateString()
-  const dayOf = (t: number) => { const d = new Date(t); return d.getMinutes() === 0 && d.toDateString() !== today ? `${d.toLocaleDateString([], { weekday: 'short' })} ` : '' }
+  const tickLabels = useMemo(() => {
+    const weekday = new Intl.DateTimeFormat([], { weekday: 'short' })
+    return Array.from({ length: (span.to - span.from) / SLOT_MS }, (_, i) => {
+      const t = span.from + i * SLOT_MS
+      const d = new Date(t)
+      return { t, label: `${d.getMinutes() === 0 && d.toDateString() !== today ? `${weekday.format(d)} ` : ''}${fmtTime(t)}` }
+    })
+  }, [span.from, span.to, today])
   return (
     <div data-testid="guide" className="epg-view" aria-label="Programme guide">
       {wide ? detailsSlot && createPortal(<GuideDetailsPanel {...details} />, detailsSlot) : <GuideDetailsLine {...details} />}
@@ -239,7 +246,7 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
                   <i aria-hidden="true" />Now
                 </Focusable>
               </div>
-              {ticks.map((t) => <div key={t} className="label epg-tick" style={{ width: `${COL_REM}rem` }}>{dayOf(t)}{fmtTime(t)}</div>)}
+              {tickLabels.map(({ t, label }) => <div key={t} className="label epg-tick" style={{ width: `${COL_REM}rem` }}>{label}</div>)}
             </div>
             <div className="epg-rows">
               {drawn.map((i) => {

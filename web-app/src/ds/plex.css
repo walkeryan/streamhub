@@ -32,13 +32,11 @@
 .px-pills {
   display: inline-flex; align-items: center; gap: 0.15rem; padding: 0.22rem; border-radius: 999px; flex: none;
   background: color-mix(in srgb, var(--t-bg) 45%, var(--px-glass)); border: 1px solid color-mix(in srgb, var(--t-text) 8%, transparent);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
 .px-pill {
   display: inline-flex; align-items: center; gap: 0.35rem; height: 1.85rem; padding: 0 0.9rem; border-radius: 999px;
   font-size: 0.9rem; font-weight: 650; white-space: nowrap; color: var(--px-dim);
   border: 2px solid transparent; outline: none !important; box-shadow: none !important;
-  transition: background-color var(--px-fast) var(--px-ease), color var(--px-fast) var(--px-ease), border-color var(--px-fast) var(--px-ease);
 }
 .px-pill[data-chosen='true'] { color: var(--t-text); border-color: var(--t-text); }
 .px-pill.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); border-color: var(--px-fill); }
@@ -59,13 +57,13 @@
 .px-count { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 0.55rem; border-radius: 0.35rem; background: color-mix(in srgb, var(--t-bg) 70%, transparent); font-size: 0.75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* ---------- ambient backdrop: the focused art on the right, a wash of its colour, fading into the page ---------- */
-.px-ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--t-bg); transition: background-color 600ms var(--px-ease); }
+.px-ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--t-bg); }
 .px-ambient::before {
   content: ''; position: absolute; inset: -20% -10% 0 -10%;
   background:
     radial-gradient(60% 70% at 8% 0%, color-mix(in srgb, var(--px-tint) 85%, transparent), transparent 70%),
     radial-gradient(55% 60% at 92% 10%, color-mix(in srgb, var(--px-tint-2) 55%, transparent), transparent 70%);
-  opacity: 0.55; transition: background 700ms var(--px-ease);
+  opacity: 0.55;
 }
 .px-ambient::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--t-bg) 55%, transparent) 42%, var(--t-bg) 78%); }
 .px-ambient-art {
@@ -85,7 +83,8 @@
 .px-hero-copy { flex: 1 1 0; min-width: 0; max-width: 40rem; display: flex; flex-direction: column; gap: 0.3rem; }
 .px-hero-title { font-size: 2.1rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 2px 14px rgb(0 0 0 / .35); }
 .px-hero-sub { font-size: 1.2rem; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.px-hero-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.85rem; font-size: 0.85rem; font-weight: 650; color: color-mix(in srgb, var(--t-text) 88%, transparent); font-variant-numeric: tabular-nums; }
+.px-sep { color: var(--px-dim); }
+.px-hero-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.45rem; font-size: 0.85rem; font-weight: 650; color: color-mix(in srgb, var(--t-text) 88%, transparent); font-variant-numeric: tabular-nums; }
 .px-rating { display: inline-flex; align-items: center; height: 1.15rem; padding: 0 0.35rem; border: 1.5px solid currentColor; border-radius: 0.25rem; font-size: 0.7rem; font-weight: 800; }
 .px-hero-synopsis { margin-top: 0.25rem; font-size: 0.92rem; line-height: 1.42; color: color-mix(in srgb, var(--t-text) 92%, transparent); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.84em; }
 .px-hero-art { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
@@ -96,7 +95,7 @@
 .px-livecard-art {
   position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--px-radius-lg); overflow: hidden;
   background: var(--t-surface-alt); box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / .35);
-  transition: transform var(--px-move) var(--px-ease), box-shadow var(--px-move) var(--px-ease);
+  transition: transform var(--px-move) var(--px-ease);
 }
 .px-livecard-art.fx[data-focused='true'] { transform: scale(1.05); outline: 0.2rem solid var(--px-fill); outline-offset: 0.18rem; box-shadow: 0 1rem 2.2rem rgb(0 0 0 / .5); }
 .px-livecard-fill { position: absolute; inset: 0; }
@@ -126,6 +125,10 @@
 /* ---------- poster grid with captions under ---------- */
 .px-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--px-poster-w, 8.6rem), 1fr)); gap: 1.4rem 1.2rem; }
 .px-grid .ds-captioned, .px-captioned .ds-captioned { min-width: 0; width: auto; }
+/* Off-screen posters are neither laid out nor painted: a long grid costs what is on screen (the TV WebView's budget). */
+.px-grid > * { content-visibility: auto; contain-intrinsic-size: auto 9rem auto 16rem; }
+/* (it clips paint, so the poster in focus, scaled with its ring, is exempt) */
+.px-grid > :has([data-focused='true']) { content-visibility: visible; }
 .px-grid .ds-captioned .tile-poster, .px-captioned .ds-captioned .tile-poster { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: var(--px-radius); }
 .px-grid .ds-cap-below, .px-captioned .ds-cap-below { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 0.45rem; font-size: 0.82rem; font-weight: 650; line-height: 1.25; }
 .px-grid .ds-cap-below small, .px-captioned .ds-cap-below small { font-size: 0.72rem; font-weight: 600; color: var(--px-dim); }
@@ -133,7 +136,7 @@
 .px-grid .ds-captioned.fx[data-focused='true'] .tile-poster, .px-captioned .ds-captioned.fx[data-focused='true'] .tile-poster {
   outline: 0.2rem solid var(--px-fill); outline-offset: 0.2rem; transform: scale(1.04); box-shadow: 0 1rem 2rem rgb(0 0 0 / .5);
 }
-.px-grid .ds-captioned .tile-poster { transition: transform var(--px-move) var(--px-ease), box-shadow var(--px-move) var(--px-ease); }
+.px-grid .ds-captioned .tile-poster { transition: transform var(--px-move) var(--px-ease); }
 
 /* ---------- a list whose focused row is a filled pill (settings, categories, the guide's groups) ---------- */
 .px-list { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
@@ -142,7 +145,6 @@
 .px-row-item {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.35rem; padding: 0.3rem 0.9rem; border-radius: 999px;
   font-size: 0.95rem; font-weight: 650; color: color-mix(in srgb, var(--t-text) 90%, transparent);
-  transition: background-color var(--px-fast) var(--px-ease), color var(--px-fast) var(--px-ease);
 }
 .px-row-item > .px-value { flex: none; font-size: 0.8rem; font-weight: 650; color: var(--px-dim); }
 .px-row-item[aria-current='true'], .px-row-item[aria-selected='true'], .px-row-item[aria-pressed='true'] { color: var(--t-text); background: var(--px-glass); }

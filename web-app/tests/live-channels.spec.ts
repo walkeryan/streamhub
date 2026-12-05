@@ -67,9 +67,11 @@ const header = (page: Page) => page.evaluate(() => {
     for (let at = el as HTMLElement | null; at; at = at.offsetParent as HTMLElement | null) { x += at.offsetLeft; y += at.offsetTop }
     return [x, y, (el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight]
   }
-  const row = head.querySelector('[role="group"][aria-label="Channel groups"]')!, note = head.querySelector('[data-testid="live-note"]')!
+  // The groups are a column down the left of the body (a scrolling row on a phone), under the header.
+  const row = document.querySelector('[role="group"][aria-label="Channel groups"]')!, note = head.querySelector('[data-testid="live-note"]')!
   return {
-    controls: Array.from(head.querySelectorAll('h1, [role="group"][aria-label="Live TV view"] [data-focus-key], .live-tools [data-focus-key], [role="group"][aria-label="Channel groups"] [data-focus-key]'), (el) => [el.textContent || el.getAttribute('aria-label'), ...box(el)]),
+    controls: Array.from(head.querySelectorAll('[role="group"][aria-label="Live TV view"] [data-focus-key], .live-tools [data-focus-key]'), (el) => [el.textContent || el.getAttribute('aria-label'), ...box(el)]),
+    groups: Array.from(row.querySelectorAll('[data-focus-key]'), (el) => el.textContent || el.getAttribute('aria-label')),
     head: box(head), row: box(row), note: box(note),
   }
 })
@@ -92,7 +94,8 @@ for (const size of [{ width: 1600, height: 830 }, { width: 1280, height: 720 }])
       expect(seen.bottom).toBeLessThanOrEqual(size.height)
       expect(size.height - seen.bottom).toBeLessThan(16)
       expect(seen.visibleRows).toBeGreaterThanOrEqual(4)
-      await expect.poll(async () => (await geometry(page)).heights).toBe(2) // Wait for the focus scale transition.
+      // Focus fills its row and scales nothing: every row is one height.
+      await expect.poll(async () => (await geometry(page)).heights).toBe(1)
       expect(await rows(page).count()).toBeLessThanOrEqual(30)
       expect(offsets).toEqual([0])
       await expect(end(page)).toHaveText('Loading more channels…')
@@ -144,10 +147,10 @@ test.describe('by keyboard, on a 1600 by 830 window', () => {
   test('Down past the last channel loaded keeps focus and moves on when more arrive; Up from the first is the chips; the list is one Tab stop', async ({ page }) => {
     await bigList(page)
     await expect(row(page, 1)).toHaveAttribute('data-focused', 'true')
-    // Up from the first row leaves the list for the header's groups; Down comes back to it.
-    await page.keyboard.press('ArrowUp')
+    // Left from the list is the column of groups, on the one in force; Right comes back to it.
+    await page.keyboard.press('ArrowLeft')
     await expect(page.getByRole('group', { name: 'Channel groups', exact: true }).getByRole('button', { name: 'All', exact: true })).toHaveAttribute('data-focused', 'true')
-    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowRight')
     await expect(row(page, 1)).toHaveAttribute('data-focused', 'true')
 
     await hold(page)
@@ -231,16 +234,17 @@ for (const size of [{ width: 1600, height: 830 }, { width: 1024, height: 768 }])
     await enter(page)
     await expect(rows(page).first()).toBeVisible()
     const channels = await header(page)
-    expect(channels.controls.map((c) => c[0])).toEqual(['Live TV', 'Guide', 'Channels', 'Search channels', 'Options', 'All', 'Favorites', 'News', 'Sports', 'Movies', 'Kids', 'Music', 'Local'])
+    expect(channels.controls.map((c) => c[0])).toEqual(['Guide', "What's On", 'Channels', 'Search channels', 'Options'])
+    expect(channels.groups).toEqual(['All', 'Favorites', 'News', 'Sports', 'Movies', 'Kids', 'Music', 'Local'])
     await page.getByRole('button', { name: 'Guide', exact: true }).click()
     await expect(page.locator('.epg-cell[data-now="true"]').first()).toBeVisible()
     const guide = await header(page)
     expect(guide.controls).toEqual(channels.controls)
     expect(guide.head).toEqual(channels.head)
-    // The row of chips and the count start where they did. From 1100 px up the guide's details panel is beside
-    // the header, so they are narrower there; below that they are the same boxes.
-    expect([guide.row[0], guide.row[1], guide.row[3], guide.note[0], guide.note[1], guide.note[3]]).toEqual([channels.row[0], channels.row[1], channels.row[3], channels.note[0], channels.note[1], channels.note[3]])
-    if (size.width < 1100) expect([guide.row, guide.note]).toEqual([channels.row, channels.note])
+    // The column of groups keeps its left edge and width, and the count its place. (In the guide the hero of
+    // the programme in focus sits between the header and the body, so the column starts lower there.)
+    expect(guide.groups).toEqual(channels.groups)
+    expect([guide.row[0], guide.row[2], guide.note]).toEqual([channels.row[0], channels.row[2], channels.note])
     await page.getByRole('button', { name: 'Channels', exact: true }).click()
     await expect(rows(page).first()).toBeVisible()
     expect(await header(page)).toEqual(channels)

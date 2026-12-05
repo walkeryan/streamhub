@@ -6,7 +6,7 @@ import { useFavorites, useHistory, useWatchlist } from '../api/hooks'
 import type { Tile } from '../api/types'
 import { useMediaActions } from '../api/mediaActions'
 import { Button, ChannelTile, Chip, Empty, ErrorState, GlassIconButton, Icon, MediaTile } from '../ds'
-import { CardRowsSkeleton, PillTabs, PosterGridSkeleton, ScreenTop } from '../ds/Plex'
+import { CardRowsSkeleton, PillTabs, PosterGridSkeleton, ScreenTop, tmdbSized } from '../ds/Plex'
 import { Avatar } from '../components/Avatar'
 import { MediaCardActions } from '../components/CardActions'
 import { SafeImg } from '../components/SafeImg'
@@ -129,7 +129,7 @@ function ActivityCard({ tile, onFocus }: { tile: Tile; onFocus: () => void }) {
   const open = useOpenTile()
   const profile = useSession((s) => s.profile) as ({ name: string; avatar?: string | null; picture?: string | null } | null)
   const what = happened(tile)
-  const art = tile.backdrop ?? tile.poster ?? tile.logo
+  const art = tmdbSized(tile.backdrop, 'w780') ?? tile.poster ?? tile.logo
   const h = hueOf(tile.title)
   const cardKey = `fav::${tile.id}`
   return <MediaCardActions tile={tile} cardKey={cardKey} menuKey={`fav:actions:${tile.id}`} className="px-activity-cell">

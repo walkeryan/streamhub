@@ -69,8 +69,9 @@ test.describe('on a 1600 by 830 window', () => {
     await enter(page)
     await expect(nowCells(page).first()).toBeVisible()
     const seen = await geometry(page)
-    expect(seen.header).toBeLessThanOrEqual(150)
-    expect(seen.visibleRows).toBeGreaterThanOrEqual(9)
+    // The header is the pills and the hero of the programme in focus over the grid.
+    expect(seen.header).toBeLessThanOrEqual(300)
+    expect(seen.visibleRows).toBeGreaterThanOrEqual(6)
     expect(seen.pageScrolls).toBe(false)
     expect(seen.bottom).toBeLessThanOrEqual(830)
     // Nothing of the old rows of controls: no pages, no schedules chips, no wide search field, no Clear filters.
@@ -78,16 +79,16 @@ test.describe('on a 1600 by 830 window', () => {
     await expect(page.getByText(/Page \d+ of/)).toHaveCount(0)
     await expect(page.getByLabel('Search channels or number')).toHaveCount(0)
     await expect(page.getByText('22 channels', { exact: true })).toBeVisible()
-    // The programme details are beside the header, not under the grid.
+    // The programme details are the hero over the grid, not under it.
     const panel = (await info(page).boundingBox())!
-    expect(panel.x).toBeGreaterThan(700)
     expect(panel.y + panel.height).toBeLessThanOrEqual(seen.top)
     // Channels shares the header: switching views moves nothing in it.
     const place = async (name: string) => (await page.getByRole('button', { name, exact: true }).boundingBox())!
-    const before = [await place('Guide'), await place('Options'), await place('Sports')]
+    // (The column of groups keeps its left edge; in the guide it starts under the hero.)
+    const before = [await place('Guide'), await place('Options'), (await place('Sports')).x]
     await page.getByRole('button', { name: 'Channels', exact: true }).click()
     await expect(page.getByTestId('channel-row').first()).toBeVisible()
-    expect([await place('Guide'), await place('Options'), await place('Sports')]).toEqual(before)
+    expect([await place('Guide'), await place('Options'), (await place('Sports')).x]).toEqual(before)
   })
 
   test('focusing a programme fills the panel beside the header and never moves the grid', async ({ page }) => {
@@ -155,8 +156,9 @@ test.describe('on a 1600 by 830 window', () => {
     for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowUp')
     expect(await focusedRow(page)).toBe(0)
     const first = (await focusedCell(page).getAttribute('aria-label'))!
+    // Up from the first row is the hero's actions (Watch, Record); Down comes back to the same cell.
     await page.keyboard.press('ArrowUp')
-    await expect(page.getByRole('group', { name: 'Channel groups', exact: true }).locator('[data-focused="true"]')).toHaveCount(1)
+    await expect(info(page).locator('[data-focused="true"]')).toHaveCount(1)
     await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('button', { name: first, exact: true })).toHaveAttribute('data-focused', 'true')
   })

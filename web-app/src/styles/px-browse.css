@@ -26,7 +26,7 @@
   padding: 0.9rem 1rem; border-radius: var(--px-radius-lg); overflow: hidden; cursor: pointer; color: #fff;
   background: radial-gradient(120% 140% at 100% 0%, var(--px-cat-a, #3b5bdb) 0%, transparent 60%), linear-gradient(135deg, var(--px-cat-a, #3b5bdb), var(--px-cat-b, #1c2a6b));
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
-  transition: transform var(--px-move) var(--px-ease), box-shadow var(--px-move) var(--px-ease);
+  transition: transform var(--px-move) var(--px-ease);
 }
 .px-cat::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgb(0 0 0 / .35), transparent 60%); pointer-events: none; }
 .px-cat-name { position: relative; z-index: 1; font-size: 1.15rem; font-weight: 800; letter-spacing: -0.01em; text-shadow: 0 1px 6px rgb(0 0 0 / .35); }
