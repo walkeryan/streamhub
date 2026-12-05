@@ -105,6 +105,8 @@ export function LiveTV() {
     return () => { window.removeEventListener('keydown', onKey); window.clearTimeout(timer) }
   }, [setSearch])
   // The empty list's way out: every filter off, and focus on All, which is now the choice.
+  // A group is a row of the list beside the guide on a TV, a chip in one scrolling line on a phone.
+  const rowClass = phone ? 'chip fx-flat' : 'px-row-item'
   const reset = () => { saved.update((v) => ({ ...v, group: '', source: '', favorites: false })); setSearch(''); setSearchOpen(false); void setFocus('live:group:all') }
   const shownGroups = (groups.data ?? []).filter((g) => !g.hidden)
   // Chips are the top level. A group with children is one chip that drops them down and names the one in force.
@@ -192,16 +194,16 @@ export function LiveTV() {
         <Button focusKey="live:options:done" primary onEnter={() => setOptionsOpen(false)}>Done</Button>
       </FocusGroup>
     </Modal>
-    <div className="live-body" data-view={view}>
-      {view !== 'whatson' && <FocusGroup focusKey="live:groups" className="px-list live-cats" role="group" label="Channel groups" preferred={favOnly ? 'live:fav' : `live:group:${chipInRow ? chip!.id : 'all'}`}>
-        <Focusable focusKey="live:group:all" className="px-row-item" aria-pressed={!group && !favOnly} onEnter={() => pick('')}>All channels</Focusable>
-        <Focusable focusKey="live:fav" className="px-row-item" aria-pressed={favOnly} onEnter={() => pick('', !favOnly)} data-testid="live-fav-filter">Favorites</Focusable>
+    <div className="live-body" data-view={view} data-phone={phone || undefined}>
+      {view !== 'whatson' && <FocusGroup focusKey="live:groups" className={phone ? 'chip-scroll' : 'px-list live-cats'} role="group" label="Channel groups" preferred={favOnly ? 'live:fav' : `live:group:${chipInRow ? chip!.id : 'all'}`}>
+        <Focusable focusKey="live:group:all" className={rowClass} role="button" aria-pressed={!group && !favOnly} onEnter={() => pick('')}>{phone ? 'All' : 'All channels'}</Focusable>
+        <Focusable focusKey="live:fav" className={rowClass} role="button" aria-pressed={favOnly} onEnter={() => pick('', !favOnly)} data-testid="live-fav-filter">Favorites</Focusable>
         {chipGroups.map((g) => {
           const below = childrenOf(g)
           return below.length
             ? <ChipMenu key={g.id} focusKey={`live:group:${g.id}`} name={g.name} value={group} all={{ id: g.id, label: `All ${g.name}`, count: g.channel_count }}
               options={below.map((c) => ({ id: c.id, label: c.name, count: c.channel_count }))} onChange={(id) => pick(id)} />
-            : <Focusable key={g.id} focusKey={`live:group:${g.id}`} className="px-row-item" aria-pressed={group === g.id} onEnter={() => pick(g.id)}><span className="truncate">{g.name}</span></Focusable>
+            : <Focusable key={g.id} focusKey={`live:group:${g.id}`} className={rowClass} role="button" aria-pressed={group === g.id} onEnter={() => pick(g.id)}><span className="truncate">{g.name}</span></Focusable>
         })}
         {topGroups.length > GROUP_CHIPS && <CatalogPicker scope="live:category" label="More groups" value={group} options={[{ id: '', label: 'All groups' }, ...shownGroups.map((g) => ({ id: g.id, label: g.path, count: g.channel_count }))]} onChange={(id) => pick(id)} />}
         {!groups.data && !groups.error && <ListSkeleton count={6} />}
