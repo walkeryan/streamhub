@@ -99,6 +99,26 @@ fun parseWebPlayer(json: String): WebPlayerState? {
 /** The system bars and display cutout around the page, in CSS px (dp: the touch page's viewport is device-width). */
 data class SafeArea(val top: Int, val right: Int, val bottom: Int, val left: Int)
 
+/** Left, top, right and bottom in physical px. */
+data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    companion object { val ZERO = Bounds(0, 0, 0, 0) }
+}
+
+/** Where a touch device's WebView sits ([margins]) and what of the system bars is still under the page ([underBars]). */
+data class PageFrame(val margins: Bounds, val underBars: Bounds)
+
+/**
+ * Outside the web player the WebView is inset by the system bars and the cutout, so nothing on a page
+ * is drawn under the status bar; inside it the page fills the screen and is told the bars' size.
+ * [imeBottom] is the keyboard's height when it is up: the page then ends above it.
+ */
+fun touchPageFrame(bars: Bounds, imeBottom: Int, inWebPlayer: Boolean): PageFrame =
+    if (inWebPlayer) {
+        PageFrame(Bounds(0, 0, 0, imeBottom), bars)
+    } else {
+        PageFrame(Bounds(bars.left, bars.top, bars.right, maxOf(bars.bottom, imeBottom)), Bounds.ZERO)
+    }
+
 /** [SafeArea] from window insets in physical px. While the keyboard is up the page is above it, so nothing is under its bottom edge. */
 fun safeAreaCss(topPx: Int, rightPx: Int, bottomPx: Int, leftPx: Int, density: Float, imeVisible: Boolean): SafeArea {
     val d = if (density > 0f) density else 1f
