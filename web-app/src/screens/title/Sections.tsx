@@ -36,11 +36,10 @@ export function activityText(e: TitleActivityEntry): string {
   return `${what} · ${ago(e.at)}`
 }
 
-export function ActivityRow({ entries }: { entries: TitleActivityEntry[] }) {
+export function ActivityRow({ entries, bare }: { entries: TitleActivityEntry[]; bare?: boolean }) {
   if (!entries.length) return null
-  return (
-    <Section className="tp-section" title="Activity" testId="title-activity">
-      <div className="tp-acts">
+  const list = (
+      <div className="tp-acts" data-testid={bare ? 'title-activity' : undefined}>
         {entries.map((e) => {
           const name = e.me ? 'You' : e.name
           return (
@@ -56,19 +55,20 @@ export function ActivityRow({ entries }: { entries: TitleActivityEntry[] }) {
           )
         })}
       </div>
-    </Section>
   )
+  return bare ? list : <Section className="tp-section" title="Activity" testId="title-activity">{list}</Section>
 }
 
-/** Cast & Crew. OK on a face searches for that person. */
-export function CastRow({ cast, onOpen }: { cast: CastMember[]; onOpen: (name: string) => void }) {
+/** Cast & Crew: big round faces, the name, the part. OK on a face opens that person's page. */
+export function CastRow({ cast, onOpen }: { cast: CastMember[]; onOpen: (member: CastMember & { name: string }) => void }) {
   const people = cast.filter((c): c is CastMember & { name: string } => !!c.name).slice(0, 20)
   if (!people.length) return null
   return (
-    <Section className="tp-section" title="Cast & Crew" label="Cast and crew" testId="title-cast">
-      <HRow focusKey="title:cast">
+    <Section className="tp-section tp-cast-section" title="Cast & Crew" label="Cast and crew" testId="title-cast">
+      <HRow focusKey="title:cast" className="tp-cast-row">
         {people.map((c, i) => (
-          <Focusable key={`${c.name}:${i}`} focusKey={`cast:${i}`} className="tp-cast" role="link" label={c.character ? `${c.name} as ${c.character}` : c.name} onEnter={() => onOpen(c.name)}>
+          <Focusable key={`${c.name}:${i}`} focusKey={`cast:${i}`} className="tp-cast" role="link" label={c.character ? `${c.name} as ${c.character}` : c.name} onEnter={() => onOpen(c)}
+            href={`/person/${encodeURIComponent(c.name)}`}>
             <div className="tp-cast-photo">
               <SafeImg className="art" src={c.photo} alt="" loading="lazy" fallback={<span className="tp-cast-initials" style={{ background: gradient(c.name) }}>{initialsOf(c.name)}</span>} />
             </div>
@@ -81,10 +81,39 @@ export function CastRow({ cast, onOpen }: { cast: CastMember[]; onOpen: (name: s
   )
 }
 
+/** "Activity by you and Alex": the household's faces, overlapped, and who they are. OK opens the detail. */
+export function ActivityLine({ entries, onOpen }: { entries: TitleActivityEntry[]; onOpen: () => void }) {
+  if (!entries.length) return null
+  const names = entries.map((e) => (e.me ? 'you' : e.name))
+  const who = names.length === 1 ? names[0]! : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return (
+    <Focusable focusKey="title:activity" className="tp-actline" label={`Activity by ${who}. Open the details.`} onEnter={onOpen} data-testid="title-activity-line">
+      <span className="tp-actline-faces" aria-hidden="true">
+        {entries.slice(0, 4).map((e) => (e.avatar || e.picture
+          ? <Avatar key={e.profile_id} name={e.name} avatar={e.avatar} picture={e.picture} size={1.9} />
+          : <span key={e.profile_id} className="tp-actline-face" style={{ background: e.me ? 'linear-gradient(135deg, var(--t-accent), color-mix(in srgb, var(--t-accent) 60%, #b3360f))' : gradient(e.name) }}>{(e.me ? 'Y' : e.name.slice(0, 1)).toUpperCase()}</span>))}
+      </span>
+      <span>Activity by {who}</span>
+    </Focusable>
+  )
+}
+
+/** A row of posters with the name and year under each (More Like This, More From This Cast). */
+export function PosterRow({ title, tiles, scope, testId }: { title: string; tiles: Tile[]; scope: string; testId: string }) {
+  if (!tiles.length) return null
+  return (
+    <Section className="tp-section" title={title} testId={testId}>
+      <HRow focusKey={`title:${scope}`} className="tp-similar-row">
+        {tiles.map(t => <MediaTile key={t.id} tile={t} scope={scope} mark="availability" captionBelow />)}
+      </HRow>
+    </Section>
+  )
+}
+
 export function SimilarRow({ tiles }: { tiles: Tile[] }) {
   if (!tiles.length) return null
   return (
-    <Section className="tp-section" title="More like this" testId="title-similar">
+    <Section className="tp-section" title="More Like This" testId="title-similar">
       <HRow focusKey="title:similar" className="tp-similar-row">
         {tiles.map(t => <MediaTile key={t.id} tile={t} scope="similar" mark="availability" captionBelow />)}
       </HRow>

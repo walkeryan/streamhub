@@ -28,6 +28,7 @@ import { Home } from './screens/Home'
 import { Search } from './screens/Search'
 import { SearchCollection } from './screens/SearchCollection'
 import { TitleScreen } from './screens/Title'
+import { PersonScreen } from './screens/Person'
 import { Discover } from './screens/Discover'
 import { Browse } from './screens/Browse'
 import { LiveTV } from './screens/LiveTV'
@@ -168,6 +169,7 @@ export function App() {
             <Route path="search/actor/:id" element={<SearchCollection kind="actor" />} />
             <Route path="search/service/:id" element={<SearchCollection kind="service" />} />
             <Route path="title/:id" element={<TitleScreen />} />
+            <Route path="person/:name" element={<PersonScreen />} />
             <Route path="discover/:section" element={<Discover />} />
             <Route path="browse/:section" element={<Browse />} />
             <Route path="live" element={<LiveTV />} />

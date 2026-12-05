@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
@@ -6,11 +6,15 @@ import {
 } from '../api/hooks'
 import { api, ok } from '../api/client'
 import type { EpisodeTile, PlaybackOption, Room, SourceBadge } from '../api/types'
-import { Attribution, Button, Chip, Crossfade, ErrorState, Modal, ProgressBar, Skeleton } from '../components/ui'
-import { GlassIconButton, HRow, Icon, OverflowMenu, Section, SectionHeader, type OverflowItem } from '../ds'
+import { Attribution, Button, Chip, Crossfade, ErrorState, Modal, Skeleton } from '../components/ui'
+import { HRow, Icon, Section, SectionHeader, type OverflowItem } from '../ds'
+import { CircleAction, ProgressRing } from '../ds/CircleAction'
+import { Clock } from '../ds/Clock'
+import { useArtTint } from '../ds/ArtTint'
+import { useMediaActions } from '../api/mediaActions'
+import { useCastTiles } from '../api/person'
 import { SavedScenes } from '../components/ViewingScenes'
 import { OfflineEpisodeAction } from '../components/OfflineEpisodes'
-import { SafeImg } from '../components/SafeImg'
 import { CatalogPicker } from '../components/CatalogPicker'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial'
@@ -29,8 +33,8 @@ import { useUi } from '../store/ui'
 import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
 import { handOff, inShell } from '../shell'
-import { ActivityRow, CastRow, EpisodeCard, SimilarRow } from './title/Sections'
-import { QualityBadges, Scores, qualitySummary, shownRatings } from './title/Badges'
+import { ActivityLine, ActivityRow, CastRow, EpisodeCard, PosterRow, SimilarRow } from './title/Sections'
+import { Scores, audioChip, qualitySummary, shownRatings, videoChip } from './title/Badges'
 
 /** Seasons shown as chips; a series with more gets one drop-down. */
 const MAX_SEASON_CHIPS = 8
@@ -49,6 +53,13 @@ function formatDate(iso: string | null | undefined): string | null {
   if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
   return new Date(Date.UTC(y!, m! - 1, d!)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** "1h 46m", "52m", "2h". */
+export function runtimeText(min: number | null | undefined): string | null {
+  if (!min || min <= 0) return null
+  const h = Math.floor(min / 60), m = Math.round(min % 60)
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`
 }
 
 function TitleDetails({ id }: { id: string }) {
@@ -71,6 +82,10 @@ function TitleDetails({ id }: { id: string }) {
   const go = useGo()
   const phone = usePhone()
   const [picker, setPicker] = useState<null | 'play'>(params.get('choose') ? 'play' : null)
+  // The ⋯ More Actions panel and the household activity panel, both from the right edge.
+  const [panel, setPanel] = useState<null | 'more' | 'activity'>(null)
+  // A clear logo that failed to load: the name in type instead.
+  const [logoBroken, setLogoBroken] = useState<string | null>(null)
   useEffect(() => {
     if (!picker) return
     const frame = requestAnimationFrame(() => setFocus('pick:cancel'))
@@ -112,6 +127,13 @@ function TitleDetails({ id }: { id: string }) {
   const activity = useTitleActivity(extrasId)
   const similar = useSimilarTitles(extrasId)
   useAdaptiveAccent(parent?.show?.backdrop ?? t?.backdrop ?? t?.poster)
+  // The page colour comes from the picture behind it (computed once per picture, then cached).
+  const pageArt = t?.backdrop ?? parent?.show?.backdrop ?? t?.poster
+  const tint = useArtTint(pageArt)
+  const castNames = (t?.cast?.length ? t.cast : nested ? showQ.data?.cast ?? [] : []).flatMap((c) => (c.name ? [c.name] : []))
+  const castTiles = useCastTiles(t && t.kind !== 'channel' ? castNames : [], [extrasId ?? '', id])
+  // Thumbs up and down for this profile: read when the More Actions panel opens.
+  const rating = useMediaActions(t ?? { id, kind: 'movie', title: '', sources: [], is_favorite: false }, panel === 'more' && !!t && t.kind !== 'channel')
 
   const createRequest = useCreateRequest()
   // null = closed; otherwise the seasons picked so far in the request dialog
@@ -288,9 +310,16 @@ function TitleDetails({ id }: { id: string }) {
     ...(t.kind !== 'channel' ? [{ key: 'fav', icon: 'heart', label: t.is_favorite ? 'Remove from favorites' : 'Add to favorites', onEnter: toggleFavorite, testId: 'title-fav', pressed: !!t.is_favorite, fillWhenPressed: true, keepOpen: true, group: 1 } as OverflowItem] : []),
     ...(choosable && tracks.length ? [{ key: 'audio', icon: 'audio', label: `Audio · ${playing ? trackLabel(playing) : 'Choose'}`, onEnter: () => setPicker('play'), testId: 'title-audio', group: 2 } as OverflowItem] : []),
     ...(choosable ? [{ key: 'source', icon: 'version', label: `Version · ${trackOption?.source_name ?? (inApp.length === 1 ? inApp[0]!.name : 'Choose')}`, onEnter: () => setPicker('play'), testId: 'title-source', group: 2 } as OverflowItem] : []),
-    ...(t.kind !== 'channel' ? [{ key: 'trailer', icon: 'trailer', label: 'Show trailer', onEnter: openTrailer, testId: 'title-trailer', group: 2 } as OverflowItem] : []),
     ...(canRequest && (canPlay || handoff.length > 0) ? [{ key: 'request', icon: 'plus', label: requestLabel, onEnter: startRequest, testId: 'title-request', group: 2 } as OverflowItem] : []),
+    // This profile's thumbs, which tune For You: they toggle in place, like the cards' fan.
+    ...(t.kind !== 'channel' ? [
+      { key: 'rate-up', icon: 'thumbUp', label: rating.vote === 'up' ? 'Remove thumbs up' : 'Thumbs up', pressed: rating.vote === 'up', fillWhenPressed: true, keepOpen: true, testId: 'title-thumb-up', disabled: !rating.ready || rating.busy, group: 3,
+        onEnter: () => void rating.rate(rating.vote === 'up' ? null : 'up') } as OverflowItem,
+      { key: 'rate-down', icon: 'thumbDown', label: rating.vote === 'down' ? 'Remove thumbs down' : 'Thumbs down', pressed: rating.vote === 'down', fillWhenPressed: true, keepOpen: true, testId: 'title-thumb-down', disabled: !rating.ready || rating.busy, group: 3,
+        onEnter: () => void rating.rate(rating.vote === 'down' ? null : 'down') } as OverflowItem,
+    ] : []),
   ]
+  const runItem = (item: OverflowItem) => { if (!item.keepOpen) setPanel(null); item.onEnter() }
 
   const audioChips = tracks.length > 0 && (
     <section className="flex flex-col gap-2" aria-label="Audio" data-testid="title-audio-tracks">
@@ -307,103 +336,118 @@ function TitleDetails({ id }: { id: string }) {
     </section>
   )
 
-  // The picture: an episode's own still, else the backdrop; a portrait poster keeps its shape.
-  const art = t.backdrop ?? t.poster
-  const shape = t.backdrop ? 'wide' : 'poster'
   const showTitle = nested ? parent?.show?.title : undefined
   const episodeCount = parent?.episode_count
-  const date = formatDate(t.release_date)
   // The best copy that plays here, as the server describes it; an older server only names it on a source badge.
   const media = t.media_quality ?? null
   const badgeQuality = media ? null : inApp.find((s) => s.quality)?.quality ?? null
-  const scores = shownRatings(t.ratings)
-  const spec: Array<[string, string]> = []
-  if (media?.width && media.height) spec.push(['Video', `${media.width} × ${media.height}`])
-  if (playing) spec.push(['Audio', trackLabel(playing)])
-  if (t.genres?.length && !nested) spec.push(['Genre', t.genres.slice(0, 3).join(', ')])
+  const scores = shownRatings(t.ratings, t.rating)
   const cast = t.cast?.length ? t.cast : nested ? showQ.data?.cast ?? [] : []
   const stripTitle = seasons.find((s) => s.id === stripSeason)?.title ?? (t.kind === 'season' ? t.title : undefined)
-  const showLink = showId && showTitle ? (
-    <Focusable focusKey="title:show" className="tp-show" role="link" label={`${showTitle}, open the show`} onEnter={() => go(titlePath(showId))} data-testid="title-show-link">
-      <span>{showTitle}</span><Icon name="chevR" />
-    </Focusable>
-  ) : null
+  // The clear logo of the film or series (an episode borrows its show's), else its name in heavy type.
+  const logo = nested ? showQ.data?.logo ?? null : t.logo ?? null
+  const heading = showTitle ?? t.title
+  const mark = logo && logoBroken !== logo
+    ? <><img className="tp-logo-img" src={logo} alt="" onError={() => setLogoBroken(logo)} /><span className="sr-only">{heading}</span></>
+    : <span className="tp-logo-text">{heading}</span>
+  const year = t.release_date && t.kind === 'episode' ? formatDate(t.release_date) : t.year ? String(t.year) : formatDate(t.release_date)
+  const runtime = runtimeText(t.runtime_min)
+  const genres = (t.genres?.length ? t.genres : nested ? showQ.data?.genres ?? [] : []).slice(0, 2).join(', ')
+  const starring = cast.flatMap((c) => (c.name ? [c.name] : [])).slice(0, 4)
+  // The right end of the actions line: the picture, the sound (and later subtitles) of the copy that plays.
+  const video = t.kind === 'channel' ? null : videoChip(media ?? trackOption?.media_quality, badgeQuality)
+  const sound = t.kind === 'channel' ? null : audioChip(playing, languageName, media)
+  const resume = canPlay && inProgress && t.kind !== 'channel'
+  const leftText = left ? `${left >= 60 ? runtimeText(left) : `${left}m`} left` : null
+  const entries = activity.data?.entries ?? []
   const crumbs = (t.kind === 'episode' && (parent?.season || parent?.episode_number != null)) || (t.kind === 'season' && episodes.length > 0)
 
   return (
-    <div data-testid="title-detail" className="tp" data-kind={t.kind}>
+    <div data-testid="title-detail" className="tp" data-kind={t.kind} data-tinted={tint ? 'true' : 'false'} style={tint ? { '--tp-tint': tint } as CSSProperties : undefined}>
       <div className="tp-bg" aria-hidden="true">
-        <Crossfade src={parent?.show?.backdrop ?? t.backdrop ?? t.poster} />
+        <div className="tp-art"><Crossfade src={pageArt} priority /></div>
         <div className="tp-veil" />
       </div>
+      <Clock className="tp-clock" />
       <div className="tp-page">
         <div className="tp-hero">
-          <div className="tp-pic">
-            <div className="tp-pic-art" data-shape={shape}>
-              <SafeImg className="art" src={art} alt="" fallback={<div className="grid place-items-center h-full p-4 text-center heading">{showTitle ?? t.title}</div>} />
-              {pct > 0 && pct < 100 && <ProgressBar label={`Viewing progress · ${t.title}`} pct={pct} className="tp-pic-bar" />}
-            </div>
-            {(left || watched) && <p className="tp-pic-cap">{watched ? 'Watched' : `${left} min left`}</p>}
-          </div>
+          {showId && showTitle ? (
+            <h1 className="tp-logo">
+              <Focusable focusKey="title:show" className="tp-show" role="link" label={`${showTitle}, open the show`} onEnter={() => go(titlePath(showId))} data-testid="title-show-link">{mark}</Focusable>
+            </h1>
+          ) : <h1 className="tp-logo"><span className="tp-show">{mark}</span></h1>}
+          {t.kind === 'episode' && <p className="tp-sub">{parent?.episode_title ?? t.title}</p>}
+          {t.kind === 'season' && showTitle && <p className="tp-sub">{t.title}</p>}
+          {crumbs && (
+            <FocusGroup focusKey="title:crumbs" className="tp-se">
+              {t.kind === 'episode' && parent?.season && (
+                <Focusable focusKey="title:season" className="ds-pill" role="link" label={`${parent.season.title}, open the season`} onEnter={() => go(titlePath(parent.season!.id))} data-testid="title-season-link">
+                  {parent.season.title}
+                </Focusable>
+              )}
+              {t.kind === 'episode' && parent?.episode_number != null && <span>Episode {parent.episode_number}{episodeCount ? ` of ${episodeCount}` : ''}</span>}
+              {t.kind === 'season' && <span>{episodes.length} episode{episodes.length === 1 ? '' : 's'}</span>}
+            </FocusGroup>
+          )}
+          <p className="tp-meta" data-testid="title-meta">
+            {year && <span>{year}</span>}
+            {runtime && <span>{runtime}</span>}
+            {genres && <span>{genres}</span>}
+            {t.content_rating && <span className="tp-rating" aria-label={`Rated ${t.content_rating}`}>{t.content_rating}</span>}
+            {/* TMDB's own score only when no critic or audience score is known. */}
+            {t.rating && !scores.length ? <span className="ds-star"><b>★</b> {t.rating.toFixed(1)}</span> : null}
+          </p>
+          <Scores ratings={scores} />
+          {t.overview && <p className="tp-overview">{t.overview}</p>}
+          {starring.length > 0 && <p className="tp-credit" data-testid="title-starring">Starring {starring.join(', ')}</p>}
 
-          <div className="tp-info">
-            {showLink ? <h1 className="tp-h1">{showLink}</h1> : <h1 className="tp-show"><span>{t.title}</span></h1>}
-            {t.kind === 'episode' && <p className="tp-sub">{parent?.episode_title ?? t.title}</p>}
-            {t.kind === 'season' && showTitle && <p className="tp-sub">{t.title}</p>}
-            {crumbs && (
-              <FocusGroup focusKey="title:crumbs" className="tp-se">
-                {t.kind === 'episode' && parent?.season && (
-                  <Focusable focusKey="title:season" className="ds-pill" role="link" label={`${parent.season.title}, open the season`} onEnter={() => go(titlePath(parent.season!.id))} data-testid="title-season-link">
-                    {parent.season.title}
-                  </Focusable>
-                )}
-                {t.kind === 'episode' && parent?.episode_number != null && <span>Episode {parent.episode_number}{episodeCount ? ` of ${episodeCount}` : ''}</span>}
-                {t.kind === 'season' && <span>{episodes.length} episode{episodes.length === 1 ? '' : 's'}</span>}
-              </FocusGroup>
-            )}
-            <p className="tp-meta ds-meta" data-testid="title-meta">
-              {t.content_rating && <span className="tp-rating ds-rating" aria-label={`Rated ${t.content_rating}`}>{t.content_rating}</span>}
-              {date ? <span>{date}</span> : t.year ? <span>{t.year}</span> : null}
-              {t.runtime_min ? <span>{t.runtime_min} min</span> : null}
-              {/* TMDB's own score only when no critic or audience score is known. */}
-              {t.rating && !scores.length ? <span className="ds-star"><b>★</b> {t.rating.toFixed(1)}</span> : null}
-              <QualityBadges quality={media} fallback={badgeQuality} />
-            </p>
-            <Scores ratings={scores} />
-
+          <div className="tp-actrow">
             <FocusGroup focusKey="title:actions" className="tp-actions" preferred="title:play">
               {(canPlay || handoff.length > 0) && (
-                <Button focusKey="title:play" primary lg className="tp-play" onEnter={primary} testId="title-play" label={phone && inProgress ? playLabel : undefined}>
-                  <Icon name="play" /><span>{phone && inProgress ? 'Resume' : playLabel}</span>
-                </Button>
+                <CircleAction pill focusKey="title:play" testId="title-play" className="tp-play" onEnter={primary}
+                  label={resume && leftText ? `Resume, ${leftText}` : playLabel}
+                  lead={resume ? <ProgressRing pct={pct} /> : <Icon name="play" filled />}
+                  text={resume ? (leftText && !phone ? `Resume · ${leftText}` : 'Resume') : playLabel} />
               )}
               {canRequest && !canPlay && !handoff.length && (
-                <Button focusKey="title:request" primary lg className="tp-play" onEnter={startRequest} testId="title-request"><Icon name="plus" /><span>{requestLabel}</span></Button>
+                <CircleAction pill focusKey="title:request" testId="title-request" className="tp-play" icon="plus" label={requestLabel} onEnter={startRequest} />
               )}
-              {canPlay && inProgress && t.kind !== 'channel' && <GlassIconButton focusKey="title:restart" icon="restart" label="Start over" onEnter={() => void startOver()} testId="title-restart" />}
-              {canPlay && t.kind !== 'channel' && (
-                <GlassIconButton focusKey="title:watched" icon="watched" label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onEnter={() => void toggleWatched()} testId="title-watched" />
-              )}
+              {resume && <CircleAction focusKey="title:restart" icon="restart" label="Start over" onEnter={() => void startOver()} testId="title-restart" />}
               {t.kind !== 'channel' && (
-                <GlassIconButton focusKey="title:watchlist" icon="bookmark" fillWhenPressed label="My List" tip={onWatchlist ? 'On My List' : 'Add to My List'} pressed={onWatchlist}
+                <CircleAction focusKey="title:watchlist" icon="bookmark" fillWhenPressed pressed={onWatchlist} label={onWatchlist ? 'On My List' : 'Add to My List'}
                   onEnter={() => toggleWatch.mutate({ id: t.id, on: !onWatchlist })} testId="title-watchlist" />
               )}
+              {t.kind !== 'channel' && <CircleAction focusKey="title:trailer" icon="trailer" label="Watch Trailer" onEnter={openTrailer} testId="title-trailer" />}
+              {canPlay && t.kind !== 'channel' && (
+                <CircleAction focusKey="title:watched" icon="watched" pressed={watched} label={watched ? 'Mark unwatched' : 'Mark watched'} onEnter={() => void toggleWatched()} testId="title-watched" />
+              )}
               {t.kind === 'episode' && t.sources.some(s => s.source_type === 'jellyfin') && <OfflineEpisodeAction id={id} focusKey="title:offline" />}
-              <OverflowMenu focusKey="title:more" menuKey="title:menu" items={menu} title={showTitle ?? t.title} testId="title-more" menuTestId="title-more-menu" />
+              {menu.length > 0 && (
+                <CircleAction focusKey="title:more" icon="dots" label="More actions" text="More" expanded={panel === 'more'} popup="dialog" onEnter={() => setPanel('more')} testId="title-more" />
+              )}
             </FocusGroup>
-
-            {/* A finished earlier request says nothing about the seasons still missing. */}
-            {requestShown && !(t.request_missing && !requestOpen) && (
-              <div className="tp-status">
-                <RequestStatus testId="title-request-state" progress={request?.progress ?? requestShown}>
-                  {requestShown.phase === 'available' ? 'Not in your library yet: it appears after the next library sync.' : null}
-                </RequestStatus>
-              </div>
+            {(video || sound) && (
+              <FocusGroup focusKey="title:formats" className="tp-formats" label="Picture and sound">
+                {video && (choosable
+                  ? <Focusable focusKey="title:fmt:video" className="tp-fmt" label={`Picture ${video}. Choose the version`} onEnter={() => setPicker('play')} data-testid="title-format-video"><span>{video}</span></Focusable>
+                  : <span className="tp-fmt" data-testid="title-format-video">{video}</span>)}
+                {sound && (choosable
+                  ? <Focusable focusKey="title:fmt:audio" className="tp-fmt" label={`Audio ${sound}. Choose the audio`} onEnter={() => setPicker('play')} data-testid="title-format-audio"><Icon name="volume" /><span>{sound}</span></Focusable>
+                  : <span className="tp-fmt" data-testid="title-format-audio"><Icon name="volume" /><span>{sound}</span></span>)}
+              </FocusGroup>
             )}
-            {!canPlay && !handoff.length && t.kind !== 'channel' && <p className="tp-note" data-testid="title-unavailable">Not available from your sources.</p>}
-            {t.overview && <p className="tp-overview">{t.overview}</p>}
-            {spec.length > 0 && <dl className="tp-spec" data-testid="title-spec">{spec.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
           </div>
+
+          {/* A finished earlier request says nothing about the seasons still missing. */}
+          {requestShown && !(t.request_missing && !requestOpen) && (
+            <div className="tp-status">
+              <RequestStatus testId="title-request-state" progress={request?.progress ?? requestShown}>
+                {requestShown.phase === 'available' ? 'Not in your library yet: it appears after the next library sync.' : null}
+              </RequestStatus>
+            </div>
+          )}
+          {!canPlay && !handoff.length && t.kind !== 'channel' && <p className="tp-note" data-testid="title-unavailable">Not available from your sources.</p>}
+          <ActivityLine entries={entries} onOpen={() => setPanel('activity')} />
         </div>
 
         {(seasons.length > 0 || episodes.length > 0) && (
@@ -427,13 +471,29 @@ function TitleDetails({ id }: { id: string }) {
           </Section>
         )}
 
+        <CastRow cast={cast} onOpen={(c) => go(`/person/${encodeURIComponent(c.name)}`, { state: { photo: c.photo ?? null, character: c.character || null } })} />
         {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <SavedScenes id={id} />}
-        <ActivityRow entries={activity.data?.entries ?? []} />
-        <CastRow cast={cast} onOpen={(name) => go(`/search?q=${encodeURIComponent(name)}`)} />
         <SimilarRow tiles={similar.data?.tiles ?? []} />
+        <PosterRow title="More From This Cast" tiles={castTiles} scope="castmore" testId="title-cast-more" />
         <div className="tp-attribution"><Attribution text={t.attribution || 'Availability data by JustWatch'} /></div>
       </div>
 
+      <Modal open={panel === 'more'} onClose={() => setPanel(null)} title="More Actions" firstFocusKey={`title:menu:${(menu.find((m) => !m.disabled) ?? menu[0])?.key ?? ''}`} variant="panel" testId="title-more-panel">
+        <FocusGroup focusKey="title:menu" className="tp-more-list" role="menu" label="More actions" data-testid="title-more-menu">
+          {menu.map((item, i) => <span key={item.key} style={{ display: 'contents' }}>
+            {i > 0 && (item.group ?? 0) !== (menu[i - 1]!.group ?? 0) && <hr className="tp-more-sep" />}
+            <Focusable focusKey={`title:menu:${item.key}`} className="tp-more-item" role="menuitem" label={item.label} aria-pressed={item.pressed} disabled={item.disabled}
+              data-testid={item.testId} onEnter={() => runItem(item)}>
+              <Icon name={item.icon} filled={item.fillWhenPressed && item.pressed ? true : undefined} /><span>{item.label}</span>
+            </Focusable>
+          </span>)}
+        </FocusGroup>
+      </Modal>
+
+      <Modal open={panel === 'activity'} onClose={() => setPanel(null)} title="Activity" firstFocusKey="title:activity:close" variant="panel">
+        <ActivityRow entries={entries} bare />
+        <div className="lib-actions"><Button focusKey="title:activity:close" ghost onEnter={() => setPanel(null)}>Close</Button></div>
+      </Modal>
       <Modal open={picker !== null} onClose={() => setPicker(null)} title={canPlay ? 'Audio & version' : 'Open in'} firstFocusKey="pick:cancel" variant="sheet">
         {canPlay ? <>
           {audioChips}

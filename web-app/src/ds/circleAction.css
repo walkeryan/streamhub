@@ -1,0 +1,43 @@
+/* CircleAction (ds/CircleAction.tsx): a disc that opens into a labelled pill while focused.
+   --circle-ink is the glyph colour at rest (white over the page tint); --circle-fill the disc. */
+.ds-circle {
+  --circle-h: max(2.5rem, 40px);
+  --circle-ink: #fff;
+  --circle-fill: color-mix(in srgb, #fff 16%, transparent);
+  display: inline-flex; align-items: center; flex: none;
+  height: var(--circle-h); min-width: var(--circle-h); padding: 0;
+  border-radius: 999px; color: var(--circle-ink); background: var(--circle-fill);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 14%, transparent);
+  font-weight: 600; font-size: var(--fs-meta); white-space: nowrap; user-select: none;
+  transition: background-color 200ms cubic-bezier(.2, .8, .2, 1), color 200ms cubic-bezier(.2, .8, .2, 1), box-shadow 200ms ease-out;
+}
+.ds-circle-icon { flex: none; display: grid; place-items: center; width: var(--circle-h); height: var(--circle-h); }
+.ds-circle-icon svg { width: 1.2rem; height: 1.2rem; }
+/* The words: closed to nothing at rest, sliding open on focus. max-width animates on every WebView. */
+.ds-circle-label { display: block; overflow: hidden; max-width: 0; opacity: 0; transition: max-width 260ms cubic-bezier(.2, .8, .2, 1), opacity 160ms ease-out; }
+.ds-circle-label > span { display: block; padding-right: 1.05rem; }
+.ds-circle[aria-pressed='true'] .ds-circle-icon { color: var(--circle-on, currentColor); }
+
+.ds-circle.fx[data-focused='true'] {
+  transform: none; outline: none; z-index: 5;
+  background: #fff; color: #0b0f17;
+  box-shadow: 0 0.4rem 1.2rem rgba(0, 0, 0, .35);
+}
+.ds-circle.fx[data-focused='true'] .ds-circle-label { max-width: 16rem; opacity: 1; transition: max-width 300ms cubic-bezier(.2, .8, .2, 1), opacity 220ms 60ms ease-out; }
+@media (hover: hover) { .ds-circle:not([aria-disabled='true']):not([data-focused='true']):hover { background: color-mix(in srgb, #fff 26%, transparent); } }
+
+/* Always a pill: the Resume / Play button. */
+.ds-circle-pill { padding-right: 0; }
+.ds-circle-pill .ds-circle-label { max-width: 20rem; opacity: 1; }
+.ds-circle-pill .ds-circle-label > span { padding-right: 1.3rem; }
+.ds-circle-pill { background: color-mix(in srgb, #fff 22%, transparent); }
+
+.ds-ring { width: 1.25rem; height: 1.25rem; }
+
+@media (max-width: 720px) {
+  .ds-circle.fx[data-focused='true']:not(.ds-circle-pill) .ds-circle-label { max-width: 0; opacity: 0; }
+}
+@media (prefers-contrast: more) {
+  .ds-circle { box-shadow: inset 0 0 0 2px #fff; }
+  .ds-circle.fx[data-focused='true'] { outline: 3px solid #fff; outline-offset: 2px; }
+}

@@ -77,6 +77,13 @@ export function viewingHandlers(profile: (r: Request) => string) {
       return HttpResponse.json(group(code, g))
     }),
     http.get(base + '/people/:id/credits', ({ params, request }) => {
+      const cast = ['Mara Ellison', 'Theo Okafor', 'Junko Hale', 'Luis Ferreira', 'Ines Varga', 'Kofi Mensah']
+      const n = Number(params.id) - 80
+      if (n >= 0 && n < cast.length) {
+        const all = titles.filter((t, i) => (t.kind === 'movie' || t.kind === 'show') && (i + n) % 2 === 0).map(t => ({
+          id: t.id, title: t.title, kind: t.kind === 'show' ? 'tv' as const : 'movie' as const, year: t.year ?? null, poster: t.poster, roles: ['Fixture role'] }))
+        return HttpResponse.json({ name: cast[n], photo: null, known_for: all.slice(0, 6), credits: all, page: 1, has_more: false })
+      }
       if (params.id !== '72') return fail(404)
       const kind = new URL(request.url).searchParams.get('kind')
       const credits = titles.filter(t => ['tmdb:movie:101', 'tmdb:tv:201'].includes(t.id)).map(t => ({

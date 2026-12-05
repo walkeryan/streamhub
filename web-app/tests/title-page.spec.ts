@@ -112,23 +112,30 @@ test('the remote reaches the show link and the season chip above the actions', a
 
 test('activity, cast and more like this; a kids profile sees only the kids', async ({ page, browser }) => {
   await enter(page, SHOW)
+  // One line under the actions names who; OK on it opens the detail in a panel, Back closes it.
+  await expect(page.getByTestId('title-activity-line')).toContainText('Activity by you, Guest and Kids')
+  await page.getByTestId('title-activity-line').click()
   const activity = page.getByTestId('title-activity')
   await expect(activity.getByTestId('activity-entry')).toHaveCount(3)
   await expect(activity.getByTestId('activity-entry').nth(0)).toContainText('You')
   await expect(activity.getByTestId('activity-entry').nth(0)).toContainText('Watching S1 · E2 · 33 min left')
   await expect(activity.getByTestId('activity-entry').nth(1)).toContainText('Finished Season 1')
   await expect(activity.getByTestId('activity-entry').nth(2)).toContainText('Added to My List')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('title-activity-line')).toBeFocused()
   await expect(page.getByTestId('title-cast').getByRole('link')).toHaveCount(6)
   const similar = page.getByTestId('title-similar')
   await expect(similar.getByTestId('tile').first()).toBeVisible()
   await expect(similar.getByTestId('tile-available').first()).toBeVisible()
   // An episode's page shows the series' activity and recommendations.
   await page.goto(EPISODE)
+  await page.getByTestId('title-activity-line').click()
   await expect(page.getByTestId('title-activity').getByTestId('activity-entry')).toHaveCount(3)
 
   const kids = await browser.newContext()
   const kid = await kids.newPage()
   await enter(kid, SHOW, 'kids')
+  await kid.getByTestId('title-activity-line').click()
   await expect(kid.getByTestId('title-activity').getByTestId('activity-entry')).toHaveCount(1)
   await expect(kid.getByTestId('title-activity')).toContainText('You')
   await expect(kid.getByTestId('title-activity')).not.toContainText('Guest')
@@ -141,7 +148,6 @@ test('mark watched and unwatched from the glass button', async ({ page }) => {
   await watched.click()
   const unwatch = page.getByRole('button', { name: 'Mark unwatched', exact: true })
   await expect(unwatch).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('title-detail').locator('.tp-pic-cap')).toHaveText('Watched')
   await unwatch.click()
   await expect(page.getByRole('button', { name: 'Mark watched', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })
@@ -178,22 +184,25 @@ const FILM = '/title/tmdb%3Amovie%3A101'
 test('a film shows its picture and sound badges and fresh critic and audience scores', async ({ page }) => {
   await enter(page, FILM)
   const meta = page.getByTestId('title-meta')
-  await expect(meta.locator('[data-badge="res"]')).toHaveText('4K')
-  await expect(meta.locator('[data-badge="res"]')).toHaveAttribute('aria-label', '4K Ultra HD')
-  await expect(meta.locator('[data-badge="range"]')).toHaveText('Dolby Vision')
-  await expect(meta.locator('[data-badge="audio"]')).toHaveText('Atmos')
+  // Year, runtime, genres, then the boxed rating; the copy's picture and sound sit at the end of the actions line.
+  await expect(meta).toContainText('2024')
+  await expect(meta).toContainText('1h 58m')
+  await expect(meta.locator('.tp-rating')).toHaveText('PG-13')
+  await expect(page.getByTestId('title-format-video')).toHaveText('4K Dolby Vision')
+  await expect(page.getByTestId('title-format-audio')).toContainText('English (AC3 5.1)')
   // Critic scores replace TMDB's star.
   await expect(meta.locator('.ds-star')).toHaveCount(0)
   const scores = page.getByTestId('title-ratings').locator('.tp-score')
-  await expect(scores).toHaveCount(4)
-  await expect(scores.nth(0)).toHaveAttribute('data-source', 'rt_critics')
-  await expect(scores.nth(0)).toHaveAttribute('data-fresh', 'true')
-  await expect(scores.nth(0)).toContainText('93%')
-  await expect(scores.nth(0)).toHaveAttribute('aria-label', 'Rotten Tomatoes critics 93%, fresh')
-  await expect(scores.nth(1)).toContainText('85%')
-  await expect(scores.nth(2)).toHaveAttribute('aria-label', 'IMDb 7.8 out of 10')
+  // IMDb, critics, audience, Metacritic, then TMDB's own vote.
+  await expect(scores).toHaveCount(5)
+  await expect(scores.nth(0)).toHaveAttribute('aria-label', 'IMDb 7.8 out of 10')
+  await expect(scores.nth(1)).toHaveAttribute('data-source', 'rt_critics')
+  await expect(scores.nth(1)).toHaveAttribute('data-fresh', 'true')
+  await expect(scores.nth(1)).toContainText('93%')
+  await expect(scores.nth(1)).toHaveAttribute('aria-label', 'Rotten Tomatoes critics 93%, fresh')
+  await expect(scores.nth(2)).toContainText('85%')
   await expect(scores.nth(3).locator('.tp-score-meta')).toHaveAttribute('data-band', 'good')
-  await expect(page.getByTestId('title-spec')).toContainText('3840 × 1600')
+  await expect(scores.nth(4)).toHaveAttribute('data-source', 'tmdb')
   // Nothing new takes focus: the remote still starts on Play and moves along the actions.
   await expect(page.getByTestId('title-play')).toBeFocused()
   // The version picker says what each copy is.
@@ -203,16 +212,15 @@ test('a film shows its picture and sound badges and fresh critic and audience sc
 
 test('rotten scores, plain HD and surround read as such; without scores the TMDB star stays', async ({ page }) => {
   await enter(page, '/title/tmdb%3Amovie%3A104')
-  const meta = page.getByTestId('title-meta')
-  await expect(meta.locator('.tp-badge')).toHaveText(['1080p', 'HDR10', '5.1'])
+  await expect(page.getByTestId('title-format-video')).toHaveText('1080p HDR10')
   const critics = page.getByTestId('title-ratings').locator('[data-source="rt_critics"]')
   await expect(critics).toHaveAttribute('data-fresh', 'false')
   await expect(critics).toHaveAttribute('aria-label', 'Rotten Tomatoes critics 41%, rotten')
   await expect(page.getByTestId('title-ratings').locator('.tp-score-meta')).toHaveAttribute('data-band', 'bad')
   await page.goto('/title/tmdb%3Amovie%3A107')
   await expect(page.getByTestId('title-detail')).toBeVisible()
-  // Stereo SDR at 720p: only the resolution is worth a badge.
-  await expect(page.getByTestId('title-meta').locator('.tp-badge')).toHaveText(['720p'])
+  // SDR at 720p: only the resolution is worth saying.
+  await expect(page.getByTestId('title-format-video')).toHaveText('720p')
   await expect(page.getByTestId('title-ratings')).toHaveCount(0)
   await expect(page.getByTestId('title-meta').locator('.ds-star')).toContainText('7.4')
 })
