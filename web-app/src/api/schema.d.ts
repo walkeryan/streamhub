@@ -80,6 +80,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cast/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Play on another device
+         * @description Connect to one of this account's receivers and queue a load in one call ("Play on…"). The sender's permissions, rating ceiling and the title's availability are checked first; the receiver then resolves the title itself under its own session, so its profile, permissions and stream limits apply exactly as if Play had been pressed there. A receiver with asks_first holds the load until its viewer allows the connection. This device stops controlling any other receiver, and a receiver another of the account's devices was controlling changes hands. Afterwards /cast/commands, /cast/session and DELETE /cast/session/{id} work as for a connection made with /cast/connect.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CastPlayOn"];
+                };
+            };
+            responses: {
+                /** @description Connected (or pending approval) with the load queued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CastPlayOnState"];
+                    };
+                };
+                /** @description The receiver is gone or belongs to another profile */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The title can no longer be played */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cast/session": {
         parameters: {
             query?: never;
@@ -8019,7 +8076,10 @@ export interface components {
             /** Seq */
             seq: number;
         };
-        /** CastDisplay */
+        /**
+         * CastDisplay
+         * @description A device of this account that can receive playback (a paired TV, or any signed-in browser while the app is open there).
+         */
         CastDisplay: {
             /**
              * Id
@@ -8028,6 +8088,22 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * @description What the receiver is, for its icon. A paired TV is always tv; a browser says what it runs on.
+             * @default tv
+             * @enum {string}
+             */
+            kind: "tv" | "xbox" | "phone" | "tablet" | "desktop" | "browser";
+            /**
+             * @description Synced within the last 10 seconds. Listed receivers that are not online have stopped responding and drop off at 30 seconds.
+             * @default true
+             */
+            online: boolean;
+            /**
+             * @description The receiver's viewer approves each new connection. false means this account's devices start playback there directly.
+             * @default true
+             */
+            asks_first: boolean;
         };
         /** CastSequence */
         CastSequence: {
@@ -8211,10 +8287,46 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** @description Play a title on another of this account's devices and become its remote. The load fields are those of CastCommand. */
+        CastPlayOn: {
+            /** Format: uuid */
+            target_id: string;
+            /**
+             * Format: uuid
+             * @description Idempotency key; the same request again answers the same seq.
+             */
+            request_id: string;
+            id: string;
+            title?: string;
+            variant_id?: string | null;
+            source_id?: string | null;
+            position_ms?: number | null;
+            audio_track?: number | null;
+            catchup_programme_id?: string | null;
+            /** Format: date-time */
+            rewind_at?: string | null;
+            /** Format: date-time */
+            buffer_at?: string | null;
+        };
+        CastPlayOnState: {
+            session: components["schemas"]["CastSession"];
+            /** @description The queued load's sequence number; done once session.last_ack reaches it. */
+            seq: number;
+        };
         /** Sync */
         CastSync: {
             /** Enabled */
             enabled: boolean;
+            /**
+             * @description What this receiver is. Ignored for a paired TV (always tv).
+             * @enum {string|null}
+             */
+            kind?: "tv" | "xbox" | "phone" | "tablet" | "desktop" | "browser" | null;
+            /**
+             * @description Let this account's other devices start playback here without asking. Applies to /cast/connect and /cast/play.
+             * @default false
+             */
+            auto_accept: boolean;
             /** Name */
             name?: string | null;
             playback?: components["schemas"]["CastPlayback"] | null;

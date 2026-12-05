@@ -147,11 +147,25 @@ components:
         name:
           type: string
           title: Name
+        kind:
+          type: string
+          enum: [tv, xbox, phone, tablet, desktop, browser]
+          default: tv
+          description: What the receiver is, for its icon. A paired TV is always tv; a browser says what it runs on.
+        online:
+          type: boolean
+          default: true
+          description: Synced within the last 10 seconds. Listed receivers that are not online have stopped responding and drop off at 30 seconds.
+        asks_first:
+          type: boolean
+          default: true
+          description: The receiver's viewer approves each new connection. false means this account's devices start playback there directly.
       type: object
       required:
       - id
       - name
       title: CastDisplay
+      description: A device of this account that can receive playback (a paired TV, or any signed-in browser while the app is open there).
     CastSequence:
       properties:
         seq:
@@ -529,11 +543,43 @@ components:
       - offered_to
       - revision
       title: RoomControls
+    CastPlayOn:
+      type: object
+      additionalProperties: false
+      description: Play a title on another of this account's devices and become its remote. The load fields are those of CastCommand.
+      required: [target_id, request_id, id]
+      properties:
+        target_id: {type: string, format: uuid}
+        request_id: {type: string, format: uuid, description: Idempotency key; the same request again answers the same seq.}
+        id: {type: string, minLength: 1, maxLength: 256}
+        title: {type: string, maxLength: 512}
+        variant_id: {type: string, nullable: true}
+        source_id: {type: string, nullable: true}
+        position_ms: {type: integer, nullable: true, minimum: 0}
+        audio_track: {type: integer, nullable: true, minimum: 0, maximum: 1024}
+        catchup_programme_id: {type: string, nullable: true}
+        rewind_at: {type: string, format: date-time, nullable: true}
+        buffer_at: {type: string, format: date-time, nullable: true}
+    CastPlayOnState:
+      type: object
+      required: [session, seq]
+      properties:
+        session: {$ref: '#/components/schemas/CastSession'}
+        seq: {type: integer, description: The queued load's sequence number; done once session.last_ack reaches it.}
     CastSync:
       properties:
         enabled:
           type: boolean
           title: Enabled
+        kind:
+          type: string
+          nullable: true
+          enum: [tv, xbox, phone, tablet, desktop, browser, null]
+          description: What this receiver is. Ignored for a paired TV (always tv).
+        auto_accept:
+          type: boolean
+          default: false
+          description: Let this account's other devices start playback here without asking. Applies to /cast/connect and /cast/play.
         name:
           anyOf:
           - type: string
@@ -2379,6 +2425,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CastState'
+      security:
+      - HTTPBearer: []
+  /cast/play:
+    post:
+      tags:
+      - cast
+      summary: Play on another device
+      description: >-
+        Connect to one of this account's receivers and queue a load in one call ("Play on…"). The sender's
+        permissions, rating ceiling and the title's availability are checked first; the receiver then resolves
+        the title itself under its own session, so its profile, permissions and stream limits apply exactly as
+        if Play had been pressed there. A receiver with asks_first holds the load until its viewer allows the
+        connection. This device stops controlling any other receiver, and a receiver another of the account's
+        devices was controlling changes hands. Afterwards /cast/commands, /cast/session and DELETE /cast/session/{id}
+        work as for a connection made with /cast/connect.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CastPlayOn'
+        required: true
+      responses:
+        '200':
+          description: Connected (or pending approval) with the load queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CastPlayOnState'
+        '404': {description: The receiver is gone or belongs to another profile}
+        '409': {description: The title can no longer be played, or the receiver is busy with earlier commands}
       security:
       - HTTPBearer: []
   /cast/session:

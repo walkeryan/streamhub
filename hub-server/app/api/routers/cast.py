@@ -1,4 +1,10 @@
-"""A paired TV resolves every title itself. Only its current profile can offer to control it."""
+"""A receiver resolves every title itself. Only its current profile can offer to control it.
+
+A receiver is any signed-in client that advertises itself: a paired TV, or a browser (a phone, a
+desktop, a games console) while the app is open there. The sender only queues commands; the receiver
+plays under its own session, so the permissions, profile and stream limits that apply are the ones
+that would apply to pressing Play on the receiver itself.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,6 +29,11 @@ router = APIRouter(prefix="/cast", tags=["cast"])
 Ref = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\s/?#\\]+$")]
 Millis = Annotated[int, Field(ge=0, le=604800000)]
 Label = Annotated[str, Field(max_length=128)]
+# Session kinds that may receive. ``api`` (scripts, tests) never advertises.
+RECEIVER_SESSIONS = ("tv", "browser")
+DeviceKind = Literal["tv", "xbox", "phone", "tablet", "desktop", "browser"]
+# A receiver that has not synced for this long is shown as not responding (it is dropped at 30 s).
+ONLINE_S = 10
 
 
 class CastBody(BaseModel):
@@ -48,10 +59,9 @@ class Decision(CastBody):
     accept: bool
 
 
-class Command(CastBody):
-    session_id: UUID
-    request_id: UUID
-    action: Literal["load", "play", "pause", "seek", "stop"]
+class Load(CastBody):
+    """What to play: the fields of a ``load`` command."""
+
     id: Ref | None = None
     variant_id: Ref | None = None
     source_id: Ref | None = None
@@ -60,6 +70,12 @@ class Command(CastBody):
     catchup_programme_id: Ref | None = None
     rewind_at: AwareDatetime | None = None
     buffer_at: AwareDatetime | None = None
+
+
+class Command(Load):
+    session_id: UUID
+    request_id: UUID
+    action: Literal["load", "play", "pause", "seek", "stop"]
 
     @model_validator(mode="after")
     def valid(self) -> "Command":
@@ -70,9 +86,26 @@ class Command(CastBody):
         return self
 
 
+class PlayOn(Load):
+    """Play a title on another of this account's devices: connect to it and load in one step."""
+
+    target_id: UUID
+    request_id: UUID
+    id: Ref
+
+    @model_validator(mode="after")
+    def valid(self) -> "PlayOn":
+        if sum(x is not None for x in (self.catchup_programme_id, self.rewind_at, self.buffer_at)) > 1:
+            raise ValueError("Choose one playback start.")
+        return self
+
+
 class Sync(CastBody):
     enabled: bool
     name: Label | None = None
+    # A browser says what it is; a paired TV is always a TV.
+    kind: DeviceKind | None = None
+    auto_accept: bool = False
     playback: Playback | None = None
     ack: int | None = Field(default=None, ge=1)
     error: str | None = Field(default=None, max_length=512)
@@ -82,6 +115,9 @@ class Sync(CastBody):
 class CastDisplay(BaseModel):
     id: UUID
     name: str
+    kind: DeviceKind = "tv"
+    online: bool = True
+    asks_first: bool = True
 
 
 class CastTargets(BaseModel):
@@ -103,6 +139,10 @@ class CastState(BaseModel):
 
 
 class CastSequence(BaseModel):
+    seq: int
+
+
+class PlayOnState(CastState):
     seq: int
 
 
@@ -130,14 +170,14 @@ async def transaction(c: Container) -> AsyncIterator[AsyncSession]:
         await s.commit()
 
 
-async def device(s: AsyncSession, p: Principal, *, tv: bool = False) -> AuthSession:
+async def device(s: AsyncSession, p: Principal, *, receiver: bool = False) -> AuthSession:
     row = await s.get(AuthSession, p.session_id)
     if (
         not row
         or row.revoked_at
         or row.profile_id != p.profile_id
         or row.user_id != p.user_id
-        or (tv and row.kind != "tv")
+        or (receiver and row.kind not in RECEIVER_SESSIONS)
     ):
         raise Forbidden("This device cannot use the receiver.")
     return row
@@ -148,7 +188,7 @@ async def current(s: AsyncSession, target: CastTarget, p: Principal, *, clean_up
     if (
         not receiver
         or receiver.revoked_at
-        or receiver.kind != "tv"
+        or receiver.kind not in RECEIVER_SESSIONS
         or receiver.generation != target.generation
         or receiver.user_id != p.user_id
         or receiver.profile_id != p.profile_id
@@ -198,13 +238,25 @@ async def targets(c: C, p: P) -> dict[str, Any]:
                 AuthSession.profile_id == p.profile_id,
                 CastTarget.generation == AuthSession.generation,
                 AuthSession.revoked_at.is_(None),
-                AuthSession.kind == "tv",
+                AuthSession.kind.in_(RECEIVER_SESSIONS),
                 CastTarget.sid != p.session_id,
                 CastTarget.seen >= utcnow() - timedelta(seconds=30),
             )
             .order_by(CastTarget.name)
         )
-        return {"targets": [{"id": row.id, "name": row.name} for row in rows]}
+        fresh = utcnow() - timedelta(seconds=ONLINE_S)
+        return {
+            "targets": [
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "kind": row.kind,
+                    "online": row.seen >= fresh,
+                    "asks_first": not row.auto_accept,
+                }
+                for row in rows
+            ]
+        }
 
 
 @router.post("/connect", response_model=CastState, response_model_exclude_unset=True)
@@ -220,19 +272,70 @@ async def connect(body: Connect, c: C, p: P) -> dict[str, Any]:
         if not link:
             if await s.scalar(select(CastConnection.id).where(CastConnection.sid == sender.sid)):
                 raise Conflict("Disconnect your current TV first.")
-            link = CastConnection(
-                id=str(uuid4()),
-                target_id=target.id,
-                sid=sender.sid,
-                generation=sender.generation,
-                created=utcnow(),
-                connected=False,
-                last_ack=0,
-                playback=Playback().model_dump(),
-                commands=[],
-            )
+            link = new_link(target, sender)
             s.add(link)
         return {"session": session_data(link, target)}
+
+
+def new_link(target: CastTarget, sender: AuthSession) -> CastConnection:
+    """A controller's connection. A receiver that lets its account in without asking starts connected."""
+    return CastConnection(
+        id=str(uuid4()),
+        target_id=target.id,
+        sid=sender.sid,
+        generation=sender.generation,
+        created=utcnow(),
+        connected=bool(target.auto_accept),
+        last_ack=0,
+        playback=Playback().model_dump(),
+        commands=[],
+    )
+
+
+def queue(link: CastConnection, payload: dict[str, Any]) -> int:
+    """Append a command, or answer the one already queued under the same request id."""
+    for queued in link.commands:
+        if queued["request_id"] == payload["request_id"]:
+            if any(queued.get(k) != v for k, v in payload.items()):
+                raise Conflict("This command has already been used.")
+            return int(queued["seq"])
+    seq = int(link.commands[-1]["seq"]) + 1 if link.commands else 1
+    if seq - link.last_ack > 10:
+        raise Conflict("The receiver is processing earlier commands.")
+    link.commands = [*link.commands[-63:], {**payload, "seq": seq}]
+    return seq
+
+
+@router.post("/play", response_model=PlayOnState, response_model_exclude_unset=True)
+async def play_on(body: PlayOn, c: C, p: P) -> dict[str, Any]:
+    """Play a title on another device of this account and become its remote, in one call.
+
+    The connection is made (or reused) and the load queued behind it. A receiver that asks first holds
+    the load until its viewer allows the connection. This device stops controlling any other receiver,
+    and a receiver another of the account's devices was controlling changes hands: both are this
+    account's own devices, and the choice was made on this one.
+    """
+    await allowed_load(c, p, body.id, body.source_id, body.variant_id)
+    async with transaction(c) as s:
+        sender = await device(s, p)
+        target = await s.get(CastTarget, str(body.target_id))
+        if not target or target.sid == sender.sid:
+            raise NotFound("That device is unavailable.")
+        link = await current(s, target, p)
+        if link and link.sid != sender.sid:
+            await s.delete(link)
+            await s.flush()
+            link = None
+        mine = await s.scalar(select(CastConnection).where(CastConnection.sid == sender.sid))
+        if mine and (not link or mine.id != link.id):
+            await s.delete(mine)
+            await s.flush()
+        if not link:
+            link = new_link(target, sender)
+            s.add(link)
+        payload = body.model_dump(mode="json", exclude_none=True, exclude={"target_id"})
+        seq = queue(link, {**payload, "session_id": link.id, "action": "load"})
+        return {"session": session_data(link, target), "seq": seq}
 
 
 @router.get("/session", response_model=CastState, response_model_exclude_unset=True)
@@ -273,29 +376,20 @@ async def command(body: Command, c: C, p: P) -> dict[str, int]:
         if not target or not await current(s, target, p):
             raise NotFound("The TV is unavailable.")
         payload = body.model_dump(mode="json", exclude_none=True)
-        for queued in link.commands:
-            if queued["request_id"] == payload["request_id"]:
-                if any(queued.get(k) != v for k, v in payload.items()):
-                    raise Conflict("This command has already been used.")
-                return {"seq": queued["seq"]}
-        seq = link.commands[-1]["seq"] + 1 if link.commands else 1
-        if seq - link.last_ack > 10:
-            raise Conflict("The TV is processing earlier commands.")
-        if body.action != "load":
+        if body.action != "load" and not any(q["request_id"] == payload["request_id"] for q in link.commands):
             if not link.playback.get("id") or (body.id and body.id != link.playback["id"]):
                 raise Conflict("Playback has changed on the TV.")
             if body.action == "seek" and link.playback.get("live"):
                 raise Conflict("This live stream cannot seek.")
             payload["id"] = link.playback["id"]
-        link.commands = [*link.commands[-63:], {**payload, "seq": seq}]
-        return {"seq": seq}
+        return {"seq": queue(link, payload)}
 
 
 @router.post("/receiver/sync", response_model=ReceiverState, response_model_exclude_unset=True)
 async def sync(body: Sync, c: C, p: P) -> dict[str, Any]:
     empty = {"session": None, "controller_name": None, "command": None}
     async with transaction(c) as s:
-        receiver = await device(s, p, tv=True)
+        receiver = await device(s, p, receiver=True)
         target = await s.scalar(select(CastTarget).where(CastTarget.sid == receiver.sid))
         if target and (
             not body.enabled or target.profile_id != p.profile_id or target.generation != receiver.generation
@@ -310,7 +404,13 @@ async def sync(body: Sync, c: C, p: P) -> dict[str, Any]:
                 id=str(uuid4()), sid=receiver.sid, profile_id=p.profile_id, generation=receiver.generation
             )
             s.add(target)
-        target.name = (receiver.label or body.name or "Paired TV").strip()[:128] or "Paired TV"
+        tv = receiver.kind == "tv"
+        # A paired TV is named where it was paired; a browser names itself (renamable on that device).
+        fallback = "Paired TV" if tv else "Browser"
+        named = (receiver.label or body.name) if tv else (body.name or receiver.label)
+        target.name = (named or fallback).strip()[:128] or fallback
+        target.kind = "tv" if tv else (body.kind or "browser")
+        target.auto_accept = body.auto_accept
         target.seen = utcnow()
         link = await current(s, target, p)
         if not link:
