@@ -198,7 +198,7 @@ internal fun TitleContent(
             if (state.episodes.isNotEmpty() && d?.kind != MediaKind.EPISODE) item("episodes") {
                 CardRow(d?.seasons?.getOrNull(state.seasonIndex)?.title ?: "Episodes", "episodes", state.episodes.map { e ->
                     e.copy(subtitle = listOfNotNull(listOfNotNull(e.seasonNumber?.let { "S$it" }, e.episodeNumber?.let { "E$it" }).joinToString(" ").ifBlank { null }, e.runtimeMin?.let(::runtime)).joinToString(" · ").ifBlank { e.subtitle })
-                }, CardLayout.Landscape, memory, onFocus = {}, onOpen = { actions.play(it.id, null) })
+                }, CardLayout.Landscape, memory, onFocus = {}, onOpen = onOpen)
             }
             val recap = state.recap
             if (d != null && hasRecap(d.kind) && recapWorthShowing(recap, d.overview)) item("recap") { FullPlot(recap!!, memory) }
