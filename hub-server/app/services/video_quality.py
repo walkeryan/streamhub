@@ -10,7 +10,9 @@ Three places can say it, best first:
 Everything is normalised here into one small dict, so a client never parses a display string:
 ``resolution`` (``4k``, ``1080p``, ``720p``, ``sd``), ``width``/``height`` when known,
 ``dynamic_range`` (``dolby_vision``, ``hdr10_plus``, ``hdr10``, ``hlg``, ``sdr``),
-``audio_channels`` and ``atmos``. Unknown facts are left out.
+``audio_channels`` and ``atmos``, ``video_codec`` (``hevc``) and ``video_profile`` (``Main 10``), and
+``subtitles`` (``language``, ``codec``, ``forced``). Unknown facts are left out; ``subtitles`` is an
+empty list only when a source listed the file's streams and found none.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from app.adapters.language.inferrer import normalise_code
 from app.services.media_info import dynamic_range as transfer_range
 
 RESOLUTIONS = ("sd", "720p", "1080p", "4k")
@@ -93,6 +96,39 @@ def says_atmos(*texts: Any) -> bool:
     return any("atmos" in str(text or "").lower() for text in texts)
 
 
+def codec_name(value: Any) -> str | None:
+    """A video codec as ffprobe names it (``hevc``, ``h264``), whoever reported it."""
+    text = str(value or "").strip().lower()
+    if not text:
+        return None
+    return {"h265": "hevc", "x265": "hevc", "avc": "h264", "avc1": "h264", "x264": "h264", "mpeg2": "mpeg2video"}.get(
+        text, text
+    )[:24]
+
+
+def profile_name(value: Any) -> str | None:
+    """A codec profile as a file names it: Plex's lower-case ``main 10`` becomes ``Main 10``."""
+    text = " ".join(str(value or "").split())[:32]
+    if not text:
+        return None
+    return text.title() if text.islower() else text
+
+
+def subtitle_track(
+    language: Any, codec: Any, forced: Any, *, title: Any = None, external: Any = None
+) -> dict[str, Any]:
+    """One subtitle track in the shape the title page reads (see ``MediaQuality.subtitles``)."""
+    track: dict[str, Any] = {
+        "language": normalise_code(str(language or "")) or "und",
+        "codec": str(codec).strip().lower()[:24] if codec else None,
+        "forced": forced in (True, 1, "1", "true"),
+        "title": str(title).strip()[:80] if title else None,
+    }
+    if external is not None:
+        track["external"] = bool(external)
+    return {k: v for k, v in track.items() if v is not None}
+
+
 def plex_av(media: dict[str, Any]) -> dict[str, Any]:
     """What a Plex ``Media`` element says of its picture and sound (the library listing's attributes)."""
     av: dict[str, Any] = {}
@@ -105,6 +141,10 @@ def plex_av(media: dict[str, Any]) -> dict[str, Any]:
         av["channels"] = channels
     if says_atmos(media.get("audioProfile")):
         av["atmos"] = True
+    if codec := codec_name(media.get("videoCodec")):
+        av["codec"] = codec
+    if profile := profile_name(media.get("videoProfile")):
+        av["profile"] = profile
     if media.get("id") is not None:
         av["media_id"] = str(media.get("id"))
     return av
@@ -125,6 +165,17 @@ def plex_av_streams(media: dict[str, Any], streams: list[Any]) -> dict[str, Any]
     if video is None and audio is None:
         return None
     found: dict[str, Any] = {"media_id": str(media.get("id")) if media.get("id") is not None else None}
+    found["subtitles"] = [
+        subtitle_track(
+            s.get("languageCode") or s.get("language"),
+            s.get("codec"),
+            s.get("forced"),
+            title=s.get("title"),
+            external=bool(s.get("key")),  # a sidecar file is served under its own key
+        )
+        for s in rows
+        if str(s.get("streamType")) == "3"
+    ]
     if video is not None:
         title = str(video.get("displayTitle") or video.get("extendedDisplayTitle") or "").lower()
         if video.get("DOVIPresent") in (True, 1, "1"):
@@ -136,6 +187,8 @@ def plex_av_streams(media: dict[str, Any], streams: list[Any]) -> dict[str, Any]
         for key in ("width", "height"):
             if (value := _positive(video.get(key))) is not None:
                 found[key] = value
+        found["codec"] = codec_name(video.get("codec"))
+        found["profile"] = profile_name(video.get("profile"))
     if audio is not None:
         if (channels := _positive(audio.get("channels"))) is not None:
             found["channels"] = channels
@@ -161,6 +214,18 @@ def jellyfin_av(source: dict[str, Any]) -> dict[str, Any]:
                 av[key] = value
         if dr := jellyfin_range(video.get("VideoRangeType"), video.get("VideoRange")):
             av["range"] = dr
+        if codec := codec_name(video.get("Codec")):
+            av["codec"] = codec
+        if profile := profile_name(video.get("Profile")):
+            av["profile"] = profile
+    if streams:
+        av["subtitles"] = [
+            subtitle_track(
+                s.get("Language"), s.get("Codec"), s.get("IsForced"), title=s.get("Title"), external=s.get("IsExternal")
+            )
+            for s in streams
+            if s.get("Type") == "Subtitle"
+        ]
     if audio is not None:
         if (channels := _positive(audio.get("Channels"))) is not None:
             av["channels"] = channels
@@ -181,6 +246,14 @@ def _probe_facts(probe: dict[str, Any] | None) -> dict[str, Any]:
     if video:
         facts["width"], facts["height"] = _positive(video.get("width")), _positive(video.get("height"))
         facts["range"] = "dolby_vision" if video.get("dolby_vision") else transfer_range(video.get("transfer"))
+        facts["codec"], facts["profile"] = codec_name(video.get("codec")), profile_name(video.get("profile"))
+    raw_subs = probe.get("subtitles")
+    if isinstance(raw_subs, list):  # a probe from before subtitles were kept says nothing of them
+        facts["subtitles"] = [
+            subtitle_track(t.get("language"), t.get("codec"), t.get("forced"), title=t.get("title"))
+            for t in raw_subs
+            if isinstance(t, dict)
+        ]
     if track is not None:
         facts["channels"] = _positive(track.get("channels"))
         if says_atmos(track.get("profile"), track.get("title")):
@@ -217,6 +290,17 @@ def quality_of(extra: dict[str, Any] | None, mark: str | None = None) -> dict[st
         "dynamic_range": max(ranges, key=RANGE_RANK.__getitem__) if ranges else None,
         "audio_channels": merged.get("channels"),
         "atmos": True if merged.get("atmos") else None,
+        "video_codec": merged.get("codec"),
+        # A profile belongs to its codec: one layer's profile is not paired with another layer's codec.
+        "video_profile": next(
+            (
+                layer.get("profile")
+                for layer in (probe, streams, av)
+                if layer.get("codec") == merged.get("codec") and layer.get("profile")
+            ),
+            None,
+        ),
+        "subtitles": merged.get("subtitles"),
     }
     out = {k: v for k, v in out.items() if v is not None}
     return out or None

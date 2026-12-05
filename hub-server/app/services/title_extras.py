@@ -295,3 +295,38 @@ async def similar_titles(catalog: CatalogService, hub_id: str, profile_id: str) 
         tiles.append(meta_tile(meta, sort_badges(badges, ctx.sources), ctx.favorites, ctx.progress_pct(hub, *refs)))
     out["tiles"] = tiles
     return out
+
+
+# ------------------------------------------------------------------ trailers, extras and reviews
+EXTRAS_TIMEOUT_S = 8.0
+VIDEO_LIMIT = 30
+REVIEW_LIMIT = 10
+
+
+async def title_videos_reviews(catalog: CatalogService, hub_id: str) -> dict[str, Any]:
+    """Trailers & extras and user reviews of a title (its series, for a season or an episode).
+
+    Both come from the metadata provider and are cached like its other answers; each is asked on
+    its own, so a slow or failing one leaves only its own row empty. An adult title has neither.
+    """
+    out: dict[str, Any] = {"id": hub_id, "videos": [], "reviews": []}
+    if not catalog.meta.enabled:
+        return out
+    subject = await subject_of(catalog, hub_id)
+    if subject.adult or not subject.media_type or not subject.tmdb_id:
+        return out
+    media_type, tmdb_id = subject.media_type, subject.tmdb_id
+
+    async def ask(name: str) -> list[dict[str, Any]]:
+        try:
+            async with asyncio.timeout(EXTRAS_TIMEOUT_S):
+                found: list[dict[str, Any]] = await getattr(catalog.meta, name)(media_type, tmdb_id)
+                return found
+        except Exception as exc:
+            log.info("title %s unavailable", name, extra={"err": type(exc).__name__})
+            return []
+
+    videos, reviews = await asyncio.gather(ask("videos"), ask("reviews"))
+    out["videos"] = videos[:VIDEO_LIMIT]
+    out["reviews"] = reviews[:REVIEW_LIMIT]
+    return out

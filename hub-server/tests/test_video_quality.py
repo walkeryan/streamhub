@@ -112,16 +112,24 @@ def test_plex_listing_and_streams() -> None:
     }
     assert plex_av_streams(PLEX_MEDIA, PLEX_STREAMS) == {
         "media_id": "9001",
+        "subtitles": [],
         "range": "dolby_vision",
         "width": 3840,
         "height": 1600,
+        "codec": "hevc",
         "channels": 8,
         "atmos": True,
     }
     hdr = [{"streamType": 1, "colorTrc": "smpte2084"}, {"streamType": 2, "channels": 2}]
-    assert plex_av_streams(PLEX_MEDIA, hdr) == {"media_id": "9001", "range": "hdr10", "channels": 2}
+    assert plex_av_streams(PLEX_MEDIA, hdr) == {
+        "media_id": "9001",
+        "subtitles": [],
+        "range": "hdr10",
+        "channels": 2,
+    }
     assert plex_av_streams(PLEX_MEDIA, [{"streamType": 1, "displayTitle": "4K HDR10+ (HEVC Main 10)"}]) == {
         "media_id": "9001",
+        "subtitles": [],
         "range": "hdr10_plus",
     }
     assert plex_av_streams(PLEX_MEDIA, [{"streamType": 3}]) is None
@@ -148,6 +156,8 @@ def test_plex_map_meta_keeps_the_av_of_the_file_that_plays() -> None:
         "dynamic_range": "dolby_vision",
         "audio_channels": 8,
         "atmos": True,
+        "video_codec": "hevc",
+        "subtitles": [],
     }
 
 
@@ -163,11 +173,19 @@ def test_jellyfin_media_source() -> None:
             {"Type": "Subtitle", "Index": 3},
         ],
     }
-    assert jellyfin_av(source) == {"width": 1920, "height": 804, "range": "hdr10_plus", "channels": 6, "atmos": True}
+    assert jellyfin_av(source) == {
+        "width": 1920,
+        "height": 804,
+        "range": "hdr10_plus",
+        "subtitles": [{"language": "und", "forced": False}],
+        "channels": 6,
+        "atmos": True,
+    }
     older = {"MediaStreams": [{"Type": "Video", "Width": 1280, "Height": 720, "VideoRange": "SDR"}]}
-    assert jellyfin_av(older) == {"width": 1280, "height": 720, "range": "sdr"}
+    assert jellyfin_av(older) == {"width": 1280, "height": 720, "range": "sdr", "subtitles": []}
     assert jellyfin_av({"MediaStreams": [{"Type": "Video", "VideoRangeType": "DOVIWithHDR10"}]}) == {
-        "range": "dolby_vision"
+        "range": "dolby_vision",
+        "subtitles": [],
     }
     provider = JellyfinSource(SourceRef("j1", SourceType.JELLYFIN, "JF"), {"server_url": "http://jf.test"}, CTX)
     item = provider.map_item({"Id": "abc", "Type": "Movie", "Name": "Quiet Field", "MediaSources": [source]})
@@ -189,6 +207,7 @@ def test_the_probe_leads_and_the_more_specific_range_is_kept() -> None:
         "dynamic_range": "dolby_vision",
         "audio_channels": 6,
         "atmos": True,
+        "video_codec": "hevc",
     }
     assert quality_of({"probe": {"video": {"width": 720, "height": 576, "dolby_vision": True}}}) == {
         "resolution": "sd",

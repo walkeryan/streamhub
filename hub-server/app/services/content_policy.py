@@ -377,6 +377,9 @@ class ContentPolicy:
             parts = ref.split(":", 2)
             if len(parts) == 3 and parts[0] == "tmdb" and parts[1] in {"movie", "tv"} and parts[2].isdigit():
                 canonical.append(ref)
+            elif len(parts) == 3 and parts[0] == "tmdb" and parts[1] in {"person", "company"} and parts[2].isdigit():
+                # A cast member or a studio is not something to watch: the titles it lists are judged one by one.
+                allowed.add(ref)
             elif len(parts) == 3 and parts[0] in {"lib", "ch"}:
                 (libraries if parts[0] == "lib" else channels).setdefault(parts[1], []).append(parts[2])
             elif len(parts) == 2 and parts[0] == "prog" and parts[1].isdigit():

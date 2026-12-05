@@ -53,6 +53,7 @@ def test_probe_keeps_frame_rate_transfer_and_bit_rate_when_the_file_says_them() 
         "width": 3840,
         "height": 2160,
         "pix_fmt": "yuv420p10le",
+        "profile": "Main 10",
         "fps": 23.976,
         "transfer": "smpte2084",
     }
@@ -60,7 +61,9 @@ def test_probe_keeps_frame_rate_transfer_and_bit_rate_when_the_file_says_them() 
     # A file that says none of it is stored as before: nothing is guessed.
     plain = parse_probe(FFPROBE_MKV)
     assert (
-        plain is not None and "bit_rate" not in plain and set(plain["video"]) == {"codec", "width", "height", "pix_fmt"}
+        plain is not None
+        and "bit_rate" not in plain
+        and set(plain["video"]) == {"codec", "width", "height", "pix_fmt", "profile"}
     )
 
 

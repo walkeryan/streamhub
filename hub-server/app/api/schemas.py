@@ -336,6 +336,26 @@ class CastMember(_M):
     name: str
     character: str
     photo: str | None = None
+    id: str | None = Field(default=None, description="The person's hub id (tmdb:person:31), for GET /people/{id}")
+
+
+class CrewMember(_M):
+    """A director, creator or writer of a title."""
+
+    id: str | None = Field(default=None, description="The person's hub id (tmdb:person:31)")
+    name: str
+    job: str = Field(description="Director, Creator, Screenplay, Writer, Teleplay, Story, Novel or Characters")
+    department: Literal["Directing", "Writing"]
+    photo: str | None = None
+
+
+class Studio(_M):
+    """A production company; its titles are GET /discover/{section}?company={tmdb_id}."""
+
+    id: str = Field(description="tmdb:company:420")
+    tmdb_id: int
+    name: str
+    logo: str | None = None
 
 
 class EpisodeTile(Tile):
@@ -368,6 +388,16 @@ class TitleParent(_M):
     episode_title: str | None = Field(default=None, description="The episode's own name, without the release line")
 
 
+class SubtitleTrack(_Known):
+    """One subtitle track of a file (see services/video_quality.py)."""
+
+    language: str = Field(description="ISO 639-3 code (eng, fra), und when the file does not say")
+    codec: str | None = Field(default=None, description="srt, ass, pgs, vobsub, mov_text, webvtt...")
+    forced: bool = False
+    external: bool | None = Field(default=None, description="True for a sidecar file beside the video")
+    title: str | None = None
+
+
 class MediaQuality(_Known):
     """The picture and sound of the best copy that plays here (see services/video_quality.py)."""
 
@@ -377,6 +407,9 @@ class MediaQuality(_Known):
     dynamic_range: Literal["dolby_vision", "hdr10_plus", "hdr10", "hlg", "sdr"] | None = None
     audio_channels: int | None = None
     atmos: bool | None = None
+    video_codec: str | None = Field(default=None, description="hevc, h264, av1, vp9, mpeg2video...")
+    video_profile: str | None = Field(default=None, description="The codec profile as the file names it: Main 10")
+    subtitles: list[SubtitleTrack] | None = Field(default=None, description="Absent when unknown, empty when none")
 
 
 class TitleRating(_Known):
@@ -395,6 +428,8 @@ class TitleDetail(Tile):
     genres: list[str] = Field(default_factory=list)
     runtime_min: int | None = None
     cast: list[CastMember] = Field(default_factory=list)
+    crew: list[CrewMember] = Field(default_factory=list)
+    studios: list[Studio] = Field(default_factory=list)
     seasons: list[EpisodeTile] = Field(default_factory=list)
     episodes: list[EpisodeTile] = Field(default_factory=list)
     attribution: str = ""
@@ -434,6 +469,42 @@ class SimilarTitles(_M):
     tiles: list[Tile] = Field(default_factory=list)
 
 
+class TitleVideo(_M):
+    """A trailer, teaser, clip, featurette or behind-the-scenes video of a title."""
+
+    id: str
+    name: str
+    type: str = Field(description="Trailer, Teaser, Clip, Featurette, Behind the Scenes, Bloopers, Opening Credits")
+    site: Literal["YouTube", "Vimeo"]
+    key: str
+    official: bool = False
+    language: str | None = None
+    published_at: str | None = None
+    thumbnail: str | None = None
+    url: str
+
+
+class TitleReview(_M):
+    """A user review from TMDB."""
+
+    id: str
+    author: str
+    username: str | None = None
+    avatar: str | None = None
+    rating: float | None = Field(default=None, description="Out of 10, when the reviewer gave one")
+    created_at: str | None = None
+    updated_at: str | None = None
+    excerpt: str
+    content: str
+    url: str | None = None
+
+
+class TitleExtras(_M):
+    id: str
+    videos: list[TitleVideo] = Field(default_factory=list)
+    reviews: list[TitleReview] = Field(default_factory=list)
+
+
 class BrowsePage(_M):
     tiles: list[Tile]
     page: int
@@ -471,6 +542,41 @@ class ActorCredit(_M):
     year: int | None = None
     poster: str | None = None
     roles: list[str]
+
+
+class PersonCredit(_M):
+    """One title a person worked on, with what they did on it and whether it plays here."""
+
+    id: str
+    title: str
+    kind: Literal["movie", "tv"]
+    year: int | None = None
+    release_date: str | None = None
+    poster: str | None = None
+    backdrop: str | None = None
+    rating: float | None = None
+    roles: list[str] = Field(default_factory=list, description="Characters played")
+    jobs: list[str] = Field(default_factory=list, description="Crew jobs held (Director, Screenplay...)")
+    departments: list[str] = Field(default_factory=list, description="Acting, Directing, Writing, Production...")
+    episode_count: int | None = None
+    in_library: bool = False
+    sources: list[SourceBadge] = Field(default_factory=list)
+
+
+class Person(_M):
+    id: str
+    tmdb_id: int
+    name: str
+    photo: str | None = None
+    known_for_department: str | None = None
+    birthday: str | None = None
+    deathday: str | None = None
+    place_of_birth: str | None = None
+    biography: str | None = None
+    imdb_id: str | None = None
+    known_for: list[PersonCredit] = Field(default_factory=list)
+    credits: list[PersonCredit] = Field(default_factory=list)
+    attribution: str = ""
 
 
 class ActorFilmography(_M):
@@ -887,6 +993,7 @@ class Theme(_M):
 class Settings(_M):
     tmdb_api_key_set: bool = False
     mdblist_api_key_set: bool = False
+    fanart_api_key_set: bool = False
     request_manager_configured: bool = False
     region: str = "US"
     sleep_timer_min: int | None = None
@@ -949,6 +1056,10 @@ class TmdbKey(_M):
 
 
 class MdblistKey(_M):
+    api_key: str = Field(default="", max_length=128)
+
+
+class FanartKey(_M):
     api_key: str = Field(default="", max_length=128)
 
 

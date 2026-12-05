@@ -98,6 +98,7 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
     streams = [s for s in raw.get("streams") or [] if isinstance(s, dict)]
     video: dict[str, Any] | None = None
     audio: list[dict[str, Any]] = []
+    subtitles: list[dict[str, Any]] = []
     for stream in streams:
         raw_disposition = stream.get("disposition")
         disposition = raw_disposition if isinstance(raw_disposition, dict) else {}
@@ -113,6 +114,9 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
                     "height": _int(stream.get("height")),
                     "pix_fmt": str(stream.get("pix_fmt") or "").lower() or None,
                 }
+                # The codec profile ("Main 10", "High") for the title page's format line.
+                if video_profile := str(stream.get("profile") or "").strip()[:32]:
+                    video["profile"] = video_profile
                 # For the viewer's stream information only (``media_info``); kept when the file says them.
                 fps = frame_rate(stream.get("avg_frame_rate"))
                 if fps is not None:
@@ -141,6 +145,18 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
                     **({"profile": profile} if profile else {}),
                 }
             )
+        elif stream.get("codec_type") == "subtitle":
+            sub_title = str(tags.get("title") or "").strip()[:80]
+            subtitles.append(
+                {
+                    "language": normalise_code(str(tags.get("language") or "")) or "und",
+                    "codec": codec or None,
+                    # ffprobe's forced disposition is not asked for (it would cost nothing, but the
+                    # stored shape predates it); a track titled "Forced" is the common marking.
+                    "forced": disposition.get("forced") in (1, True) or "forced" in sub_title.lower(),
+                    "title": sub_title or None,
+                }
+            )
     if video is None and not audio:
         return None
     raw_format = raw.get("format")
@@ -160,6 +176,9 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
     bit_rate = _int(fmt.get("bit_rate"))
     if bit_rate and bit_rate > 0:
         found["bit_rate"] = bit_rate
+
+    # Text and picture subtitles inside the file, for the title page; a probe from before them has no key.
+    found["subtitles"] = subtitles
     return found
 
 

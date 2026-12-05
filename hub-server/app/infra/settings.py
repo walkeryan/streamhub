@@ -41,6 +41,8 @@ class AppSettings(BaseSettings):
     tmdb_api_key: str | None = None
     # Critic and audience ratings on the title page; can also be set in Settings.
     mdblist_api_key: str | None = None
+    # fanart.tv project key: clear logos for titles TMDB has none for; can also be set in Settings.
+    fanart_api_key: str | None = None
     web_dist: Path = Field(default=Path("/app/web-dist"))
     transcode_dir: Path | None = None
     dvr_enabled: bool = False

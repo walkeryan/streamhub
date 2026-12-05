@@ -3677,6 +3677,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/titles/{id}/extras": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Trailers & extras and Ratings & Reviews of a title (its series, for a season or an episode)
+         * @description TMDB videos and reviews, cached like other metadata answers and loaded after the title so the page never waits. Empty lists without metadata or for an adult title. The same permission and adult gates as GET /titles/{id}.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TitleExtras"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person page — biography and every acting and crew credit, each saying whether it plays here
+         * @description Cached like other metadata answers (the same TMDB request as /people/{person_id}/credits). The id is a cast or crew entry's id (tmdb:person:31) or the bare TMDB number.
+         */
+        get: operations["person"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/people/{person_id}/credits": {
         parameters: {
             query?: never;
@@ -3710,6 +3771,8 @@ export interface paths {
                     actor?: number;
                     /** @description Streaming service registry key. */
                     service?: string;
+                    /** @description A studio's TMDB id (TitleDetail.studios[].tmdb_id): more from this studio. */
+                    company?: number;
                     year?: number;
                     language?: string;
                     source_id?: string;
@@ -6343,6 +6406,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/fanart_key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * fanart.tv project API key for fallback clear logos (system.manage)
+         * @description Stored encrypted, like the TMDB key; write-only, never logged or sent to clients. An empty key turns the fallback off (or falls back to FANART_API_KEY). Logos are asked for on a title page only when TMDB has none, cached three days, and served as fanart.tv's public image URLs like TMDB's artwork.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        api_key?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description ok */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/classification/run": {
         parameters: {
             query?: never;
@@ -8583,11 +8689,11 @@ export interface components {
             runtime_min?: number | null;
             /** @default 0 */
             resume_position_ms: number;
-            cast?: {
-                name?: string;
-                character?: string;
-                photo?: string | null;
-            }[];
+            cast?: components["schemas"]["CastMember"][];
+            /** @description Directors, then a series' creators, then writers; one entry per person and job, at most 12. Empty without metadata. */
+            crew?: components["schemas"]["CrewMember"][];
+            /** @description Production companies (at most 6), in TMDB's order. More from one: GET /discover/{section}?company={tmdb_id}. */
+            studios?: components["schemas"]["Studio"][];
             seasons?: components["schemas"]["EpisodeTile"][];
             episodes?: components["schemas"]["EpisodeTile"][];
             /** @description e.g. 'Availability data by JustWatch' */
@@ -8607,6 +8713,40 @@ export interface components {
             /** @description Critic and audience scores (MDBList) of a TMDB-identified film or series, in display order (Rotten Tomatoes critics, audience, IMDb, Metacritic, Letterboxd, Trakt, TMDB). Empty without an MDBList key, for seasons and episodes, and while a title asked about for the first time is still being looked up: the page waits about 1.5 s at most, a later visit has them. Cached a week (a day for titles out within 60 days). Never on tiles. */
             ratings?: components["schemas"]["TitleRating"][];
         };
+        CastMember: {
+            /** @description The person's hub id (tmdb:person:31), for GET /people/{id}. Absent on cached answers from before ids. */
+            id?: string | null;
+            name: string;
+            character: string;
+            photo?: string | null;
+        };
+        CrewMember: {
+            /** @description The person's hub id (tmdb:person:31). */
+            id?: string | null;
+            name: string;
+            /** @description Director, Creator, Screenplay, Writer, Teleplay, Story, Novel or Characters. */
+            job: string;
+            /** @enum {string} */
+            department: "Directing" | "Writing";
+            photo?: string | null;
+        };
+        Studio: {
+            /** @description tmdb:company:420 */
+            id: string;
+            tmdb_id: number;
+            name: string;
+            logo?: string | null;
+        };
+        SubtitleTrack: {
+            /** @description ISO 639-3 code (eng, fra); und when the file does not say. */
+            language: string;
+            /** @description srt, ass, pgs, vobsub, mov_text, webvtt... Absent when unknown. */
+            codec?: string | null;
+            forced: boolean;
+            /** @description A sidecar file beside the video (Plex, Jellyfin); absent when unknown. */
+            external?: boolean | null;
+            title?: string | null;
+        };
         /** @description Absent fields are unknown. */
         MediaQuality: {
             /**
@@ -8622,6 +8762,12 @@ export interface components {
             audio_channels?: number | null;
             /** @description Present (true) when that track carries Dolby Atmos. */
             atmos?: boolean | null;
+            /** @description As ffprobe names it: hevc, h264, av1, vp9, mpeg2video. From a media probe, else the library server. */
+            video_codec?: string | null;
+            /** @description That codec's profile as the file names it (Main 10, High); a Plex lower-case name is title-cased. */
+            video_profile?: string | null;
+            /** @description The copy's subtitle tracks in file order. Absent when no source listed the file's streams (a Plex title needs its detail request, which opening the title makes); empty when it has none. */
+            subtitles?: components["schemas"]["SubtitleTrack"][] | null;
         };
         TitleRating: {
             /**
@@ -8690,6 +8836,93 @@ export interface components {
             id: string;
             /** @description Same media type as the title, at most 20; adult titles left out; a title that plays here carries its in-app badge. */
             tiles: components["schemas"]["Tile"][];
+        };
+        TitleVideo: {
+            id: string;
+            name: string;
+            /** @description TMDB's video type: Trailer, Teaser, Clip, Featurette, Behind the Scenes, Bloopers, Opening Credits. */
+            type: string;
+            /** @enum {string} */
+            site: "YouTube" | "Vimeo";
+            /** @description The video's id on its site. */
+            key: string;
+            official: boolean;
+            /** @description ISO 639-1 */
+            language?: string | null;
+            /** @description ISO date-time */
+            published_at?: string | null;
+            /** @description https://i.ytimg.com/vi/{key}/hqdefault.jpg for YouTube; null for Vimeo. */
+            thumbnail?: string | null;
+            /** @description The video's page on its site. */
+            url: string;
+        };
+        TitleReview: {
+            id: string;
+            author: string;
+            username?: string | null;
+            avatar?: string | null;
+            /** @description Out of 10, when the reviewer gave one. */
+            rating?: number | null;
+            /** @description ISO date-time */
+            created_at?: string | null;
+            updated_at?: string | null;
+            /** @description The first ~400 characters on one line, cut at a word, with an ellipsis when cut. */
+            excerpt: string;
+            /** @description The whole review (markdown-ish text as written), at most 10,000 characters. */
+            content: string;
+            url?: string | null;
+        };
+        TitleExtras: {
+            id: string;
+            /** @description Trailers first, then teasers, clips, featurettes, behind the scenes, bloopers, others; official before not, then newest. At most 30. */
+            videos: components["schemas"]["TitleVideo"][];
+            /** @description Newest first, at most 10. Empty when there are none. */
+            reviews: components["schemas"]["TitleReview"][];
+        };
+        PersonCredit: {
+            /** @description tmdb:movie:603 or tmdb:tv:1396 */
+            id: string;
+            title: string;
+            /** @enum {string} */
+            kind: "movie" | "tv";
+            year?: number | null;
+            release_date?: string | null;
+            poster?: string | null;
+            backdrop?: string | null;
+            /** @description TMDB vote average out of 10. */
+            rating?: number | null;
+            /** @description Characters played (empty for a crew-only credit). */
+            roles: string[];
+            /** @description Crew jobs held: Director, Screenplay, Producer... */
+            jobs: string[];
+            /** @description Acting for roles, then the crew departments (Directing, Writing, Production...). */
+            departments: string[];
+            /** @description Series only: the most episodes of any one credit. */
+            episode_count?: number | null;
+            /** @description An enabled source of the household holds this title (matched by TMDB id, IMDb id, then exact title and year). */
+            in_library: boolean;
+            /** @description Those copies, in-app first. */
+            sources: components["schemas"]["SourceBadge"][];
+        };
+        Person: {
+            /** @description tmdb:person:31 */
+            id: string;
+            tmdb_id: number;
+            name: string;
+            photo?: string | null;
+            /** @description Acting, Directing, Writing... */
+            known_for_department?: string | null;
+            /** @description ISO date */
+            birthday?: string | null;
+            deathday?: string | null;
+            place_of_birth?: string | null;
+            biography?: string | null;
+            imdb_id?: string | null;
+            /** @description The most voted titles of the person's main department, at most 10 (before the profile's filter). */
+            known_for: components["schemas"]["PersonCredit"][];
+            /** @description Every acting and crew credit, one per title, newest first (undated last), at most 300. Titles the profile may not see are left out; adult titles never appear. */
+            credits: components["schemas"]["PersonCredit"][];
+            attribution?: string;
         };
         BrowseJumps: {
             /** @enum {string} */
@@ -9306,6 +9539,8 @@ export interface components {
             tmdb_api_key_set?: boolean;
             /** @description An MDBList API key is stored (or MDBLIST_API_KEY is set): the title page shows critic and audience ratings. The key is never returned. */
             mdblist_api_key_set?: boolean;
+            /** @description A fanart.tv project key is stored (or FANART_API_KEY is set): a title page whose film or series TMDB has no clear logo (or backdrop) for takes fanart.tv's. The key is never returned. */
+            fanart_api_key_set?: boolean;
             /** @description A request manager URL and API key are stored. The key is never returned. */
             request_manager_configured?: boolean;
             region?: string;
@@ -10139,6 +10374,42 @@ export interface operations {
         responses: {
             /** @description Edition preference updated */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Person"];
+                };
+            };
+            /** @description Unknown or adult person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Metadata unavailable or not configured */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

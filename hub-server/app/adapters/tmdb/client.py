@@ -4,7 +4,8 @@
 - watch/providers per region (JustWatch data)
 - trending/all/week for the hero when the user has no sources
 - find/{imdb_id}
-- movie|tv recommendations ("More like this" on a title page)
+- movie|tv recommendations ("More like this" on a title page), videos and reviews
+- person details with combined credits (the person page)
 - responses cached in the SQLite cache table with TTL; 429 handled with backoff
 """
 
@@ -44,6 +45,87 @@ def image_url(path: str | None, size: str = "w500") -> str | None:
     return f"{IMG}/{size}{path}"
 
 
+KNOWN_FOR_LIMIT = 10
+VIDEO_ORDER = {t: i for i, t in enumerate(("Trailer", "Teaser", "Clip", "Featurette", "Behind the Scenes", "Bloopers"))}
+EXCERPT_CHARS = 400
+REVIEW_MAX_CHARS = 10_000
+
+
+def excerpt(text: str, limit: int = EXCERPT_CHARS) -> str:
+    """The start of a review, cut at a word and marked with an ellipsis when cut."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[:limit].rsplit(" ", 1)[0] or flat[:limit]
+    return cut.rstrip(",.;:!?- ") + "…"
+
+
+def person_id(tmdb_person: Any) -> str | None:
+    """The hub id of a TMDB person (``tmdb:person:31``); ``None`` for anything but a positive integer."""
+    if isinstance(tmdb_person, bool) or not isinstance(tmdb_person, int) or tmdb_person <= 0:
+        return None
+    return f"tmdb:person:{tmdb_person}"
+
+
+# The crew a title page names, in the order it names them. TMDB files writers under several jobs.
+CREW_JOBS = {
+    "Director": "Directing",
+    "Creator": "Writing",
+    "Screenplay": "Writing",
+    "Writer": "Writing",
+    "Teleplay": "Writing",
+    "Story": "Writing",
+    "Novel": "Writing",
+    "Characters": "Writing",
+}
+CREW_LIMIT = 12
+
+
+def _crew(d: dict[str, Any]) -> list[dict[str, Any]]:
+    """Directors, then a series' creators, then writers: one entry per person and job, at most ``CREW_LIMIT``."""
+    rows: list[dict[str, Any]] = []
+    for c in d.get("created_by") or []:
+        if isinstance(c, dict):
+            rows.append({**c, "job": "Creator"})
+    rows += [c for c in (d.get("credits") or {}).get("crew") or [] if isinstance(c, dict)]
+    order = list(CREW_JOBS)
+    seen: set[tuple[Any, str]] = set()
+    out: list[dict[str, Any]] = []
+    for c in sorted(
+        (c for c in rows if c.get("job") in CREW_JOBS and c.get("name")), key=lambda c: order.index(c["job"])
+    ):
+        key = (c.get("id") or c["name"], c["job"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            {
+                "id": person_id(c.get("id")),
+                "name": c["name"],
+                "job": c["job"],
+                "department": CREW_JOBS[c["job"]],
+                "photo": image_url(c.get("profile_path"), "w185"),
+            }
+        )
+    return out[:CREW_LIMIT]
+
+
+def _studios(d: dict[str, Any]) -> list[dict[str, Any]]:
+    """The production companies of a details response, in TMDB's order."""
+    out = []
+    for c in d.get("production_companies") or []:
+        if isinstance(c, dict) and isinstance(c.get("id"), int) and c.get("name"):
+            out.append(
+                {
+                    "id": f"tmdb:company:{c['id']}",
+                    "tmdb_id": c["id"],
+                    "name": c["name"],
+                    "logo": image_url(c.get("logo_path"), "w185"),
+                }
+            )
+    return out[:6]
+
+
 def to_meta(d: dict[str, Any], media_type: str | None = None) -> MetaTitle | None:
     mt = media_type or d.get("media_type")
     if mt not in ("movie", "tv"):
@@ -56,13 +138,14 @@ def to_meta(d: dict[str, Any], media_type: str | None = None) -> MetaTitle | Non
     ext = d.get("external_ids") or {}
     cast = []
     for c in ((d.get("credits") or {}).get("cast") or [])[:20]:
-        cast.append(
-            {
-                "name": c.get("name") or "",
-                "character": c.get("character") or "",
-                "photo": image_url(c.get("profile_path"), "w185"),
-            }
-        )
+        member: dict[str, Any] = {
+            "name": c.get("name") or "",
+            "character": c.get("character") or "",
+            "photo": image_url(c.get("profile_path"), "w185"),
+        }
+        if pid := person_id(c.get("id")):
+            member["id"] = pid
+        cast.append(member)
     logo = None
     logos = (d.get("images") or {}).get("logos") or []
     if logos:
@@ -82,7 +165,10 @@ def to_meta(d: dict[str, Any], media_type: str | None = None) -> MetaTitle | Non
         genres=genres,
         runtime_min=runtime,
         imdb_id=ext.get("imdb_id") or d.get("imdb_id"),
+        tvdb_id=ext.get("tvdb_id") if isinstance(ext.get("tvdb_id"), int) and ext["tvdb_id"] > 0 else None,
         cast=cast,
+        crew=_crew(d),
+        studios=_studios(d),
         logo=logo,
         popularity=float(d.get("popularity") or 0.0),
         season_numbers=sorted(
@@ -238,6 +324,88 @@ class TmdbClient:
             "credits": sorted(credits.values(), key=lambda c: (-(c["year"] or 0), c["title"].casefold(), c["id"])),
         }
 
+    async def person(self, person: int) -> dict[str, Any] | None:
+        """A person's biography and every credit, acting and crew, one entry per title.
+
+        Shares its cached answer with ``actor_filmography`` (the same request). ``None`` for an
+        unknown or adult person. Each credit has the characters played (``roles``), the crew jobs
+        held (``jobs``) and the departments of both (``departments``: Acting, Directing, Writing...).
+        """
+        data = await self._get(f"/person/{person}", TTL_SEARCH, append_to_response="combined_credits")
+        if not data or data.get("adult") or not data.get("name"):
+            return None
+        combined = data.get("combined_credits") or {}
+        credits: dict[str, dict[str, Any]] = {}
+        for side in ("cast", "crew"):
+            for row in combined.get(side) or []:
+                if not isinstance(row, dict):
+                    continue
+                kind, tid = row.get("media_type"), row.get("id")
+                if kind not in ("movie", "tv") or not isinstance(tid, int) or tid <= 0 or row.get("adult"):
+                    continue
+                title = row.get("title") or row.get("name")
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                key = f"tmdb:{kind}:{tid}"
+                day = release_date(row.get("release_date") or row.get("first_air_date"))
+                item = credits.setdefault(
+                    key,
+                    {
+                        "id": key,
+                        "tmdb_id": tid,
+                        "title": title,
+                        "kind": kind,
+                        "year": release_year(day),
+                        "release_date": day,
+                        "poster": image_url(row.get("poster_path"), "w342"),
+                        "backdrop": image_url(row.get("backdrop_path"), "w780"),
+                        "rating": row.get("vote_average") or None,
+                        "popularity": float(row.get("popularity") or 0.0),
+                        "vote_count": int(row.get("vote_count") or 0),
+                        "roles": [],
+                        "jobs": [],
+                        "departments": [],
+                        "episode_count": None,
+                    },
+                )
+                value: Any
+                dept: Any
+                if side == "cast":
+                    value, field, dept = row.get("character"), "roles", "Acting"
+                else:
+                    value, field, dept = row.get("job"), "jobs", row.get("department")
+                if isinstance(value, str) and value.strip() and value.strip() not in item[field]:
+                    item[field].append(value.strip())
+                if isinstance(dept, str) and dept and dept not in item["departments"]:
+                    item["departments"].append(dept)
+                episodes = row.get("episode_count")
+                if isinstance(episodes, int) and episodes > (item["episode_count"] or 0):
+                    item["episode_count"] = episodes
+        department = data.get("known_for_department") or None
+        # TMDB's own "Known for": the person's most voted titles in their main department.
+        main = [c for c in credits.values() if not department or department in c["departments"]] or list(
+            credits.values()
+        )
+        known = sorted(main, key=lambda c: (-c["vote_count"], -c["popularity"], c["id"]))[:KNOWN_FOR_LIMIT]
+        return {
+            "id": person_id(person),
+            "tmdb_id": person,
+            "name": data["name"],
+            "photo": image_url(data.get("profile_path"), "h632"),
+            "known_for_department": department,
+            "birthday": release_date(data.get("birthday")),
+            "deathday": release_date(data.get("deathday")),
+            "place_of_birth": data.get("place_of_birth") or None,
+            "biography": data.get("biography") or None,
+            "imdb_id": data.get("imdb_id") or None,
+            "known_for": [c["id"] for c in known],
+            "credits": sorted(
+                credits.values(),
+                key=lambda c: (c["release_date"] is not None, c["release_date"] or "", c["popularity"]),
+                reverse=True,
+            ),
+        }
+
     async def actor_titles(self, actor: int, media_type: str, page: int) -> tuple[list[MetaTitle], int]:
         data = await self._get(f"/person/{actor}/{media_type}_credits", TTL_SEARCH)
         if data is None:
@@ -258,6 +426,7 @@ class TmdbClient:
         *,
         providers: list[int] | None = None,
         region: str = "US",
+        company: int | None = None,
     ) -> tuple[list[MetaTitle], int]:
         if media_type not in ("movie", "tv") or sort not in ("popular", "rating", "newest"):
             raise ValueError("Unsupported discovery type or sort")
@@ -266,6 +435,8 @@ class TmdbClient:
         params: dict[str, Any] = {"page": page, "sort_by": order, "include_adult": "false"}
         if providers:
             params.update(with_watch_providers="|".join(map(str, providers)), watch_region=region)
+        if company:
+            params["with_companies"] = company
         if sort == "rating":
             params["vote_count.gte"] = 100
         if sort == "newest":
@@ -322,6 +493,81 @@ class TmdbClient:
             return None
         vids.sort(key=lambda v: (not v.get("official"), (v.get("iso_639_1") or "") != "en"))
         return str(vids[0]["key"])
+
+    async def videos(self, media_type: str, tmdb_id: int) -> list[dict[str, Any]]:
+        """Trailers, teasers, clips, featurettes and behind-the-scenes videos, the best first.
+
+        Shares its cached answer with ``trailer_key``. Trailers lead, then teasers, clips,
+        featurettes, behind the scenes and bloopers; official videos before fan uploads, then the
+        newest. A YouTube video carries its thumbnail and watch page.
+        """
+        if media_type not in ("movie", "tv"):
+            return []
+        data = await self._get(f"/{media_type}/{tmdb_id}/videos", TTL_DETAILS)
+        out: list[dict[str, Any]] = []
+        for v in (data or {}).get("results") or []:
+            if not isinstance(v, dict) or not v.get("key") or not v.get("name"):
+                continue
+            site, key = str(v.get("site") or ""), str(v["key"])
+            if site == "YouTube":
+                thumb, url = f"https://i.ytimg.com/vi/{key}/hqdefault.jpg", f"https://www.youtube.com/watch?v={key}"
+            elif site == "Vimeo":
+                thumb, url = None, f"https://vimeo.com/{key}"
+            else:
+                continue
+            out.append(
+                {
+                    "id": str(v.get("id") or key),
+                    "name": str(v["name"]),
+                    "type": str(v.get("type") or "Clip"),
+                    "site": site,
+                    "key": key,
+                    "official": bool(v.get("official")),
+                    "language": v.get("iso_639_1") or None,
+                    "published_at": v.get("published_at") or None,
+                    "thumbnail": thumb,
+                    "url": url,
+                }
+            )
+        out.sort(key=lambda v: v["published_at"] or "", reverse=True)
+        out.sort(key=lambda v: (VIDEO_ORDER.get(v["type"], len(VIDEO_ORDER)), not v["official"]))
+        return out
+
+    async def reviews(self, media_type: str, tmdb_id: int) -> list[dict[str, Any]]:
+        """TMDB's user reviews of a title (its first page), the newest first."""
+        if media_type not in ("movie", "tv"):
+            return []
+        data = await self._get(f"/{media_type}/{tmdb_id}/reviews", TTL_DETAILS, page=1)
+        out: list[dict[str, Any]] = []
+        for r in (data or {}).get("results") or []:
+            if not isinstance(r, dict) or not isinstance(r.get("content"), str) or not r["content"].strip():
+                continue
+            raw_details = r.get("author_details")
+            details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
+            avatar = details.get("avatar_path")
+            # An old avatar is a whole URL behind a slash ("/https://www.gravatar.com/...").
+            if isinstance(avatar, str) and avatar.startswith("/http"):
+                avatar = avatar[1:]
+            rating = details.get("rating")
+            content = r["content"].strip()
+            out.append(
+                {
+                    "id": str(r.get("id") or len(out)),
+                    "author": str(details.get("name") or r.get("author") or details.get("username") or "TMDB user"),
+                    "username": details.get("username") or None,
+                    "avatar": image_url(avatar, "w185") if isinstance(avatar, str) else None,
+                    "rating": float(rating)
+                    if isinstance(rating, int | float) and not isinstance(rating, bool)
+                    else None,
+                    "created_at": r.get("created_at") or None,
+                    "updated_at": r.get("updated_at") or None,
+                    "excerpt": excerpt(content),
+                    "content": content[:REVIEW_MAX_CHARS],
+                    "url": r.get("url") or None,
+                }
+            )
+        out.sort(key=lambda r: r["created_at"] or "", reverse=True)
+        return out
 
     async def recommendations(self, media_type: str, tmdb_id: int, limit: int = 20) -> list[MetaTitle]:
         """TMDB's "more like this" for one title, cached like the details. Adult results are dropped here."""

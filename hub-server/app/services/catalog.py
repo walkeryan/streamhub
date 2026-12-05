@@ -63,6 +63,12 @@ from app.services.video_quality import best_quality, quality_of
 
 log = logging.getLogger(__name__)
 
+TMDB_ATTRIBUTION = "This product uses the TMDB API but is not endorsed or certified by TMDB."
+# A person page lists at most this many credits, newest first (a prolific crew member has hundreds).
+PERSON_CREDIT_LIMIT = 300
+# A title page waits this long at most for fanart.tv; a slow answer is cached for the next visit.
+FANART_TIMEOUT_S = 3.0
+
 PAGE_SIZE = 60
 BROWSE_KINDS: dict[str, tuple[str, ...]] = {
     "movies": ("movie", "vod"),
@@ -208,6 +214,32 @@ class CatalogService:
         self._late: set[asyncio.Future[Any]] = set()
 
     content_policy: Any = None
+    # fanart.tv (app/adapters/fanart): asked on a title page only when TMDB has no clear logo.
+    fanart: Any = None
+
+    async def _fanart_fill(self, meta: MetaTitle, detail: dict[str, Any]) -> None:
+        """A clear logo (and a background, when there is none) from fanart.tv for a title TMDB has none for."""
+        fanart = self.fanart
+        if fanart is None or not fanart.enabled or (detail.get("logo") and detail.get("backdrop")):
+            return
+        ext = meta.tmdb_id if meta.media_type == "movie" else meta.tvdb_id
+        if not ext:
+            return
+        task = asyncio.ensure_future(fanart.artwork(meta.media_type, ext))
+        try:
+            # Shielded: a slow answer still finishes and lands in the cache for the next visit.
+            art = await asyncio.wait_for(asyncio.shield(task), FANART_TIMEOUT_S)
+        except TimeoutError:
+            self._late.add(task)
+            task.add_done_callback(self._finished_late)
+            return
+        except Exception as exc:
+            log.info("fanart unavailable", extra={"err": type(exc).__name__})
+            return
+        if not detail.get("logo") and art.get("logo"):
+            detail["logo"] = art["logo"]
+        if not detail.get("backdrop") and art.get("background"):
+            detail["backdrop"] = art["background"]
 
     # ------------------------------------------------------------------ context
     def image_fn(self, srcs: dict[str, Source]) -> Callable[[Source | None, str | None, str | None], str | None]:
@@ -766,12 +798,15 @@ class CatalogService:
                 "genres": meta.genres,
                 "runtime_min": meta.runtime_min,
                 "cast": meta.cast,
+                "crew": meta.crew,
+                "studios": meta.studios,
                 "seasons": [],
                 "episodes": [],
                 "attribution": ATTRIBUTION,
                 "content_rating": rating_code(meta.age_evidence),
                 "release_date": meta.release_date,
             }
+            await self._fanart_fill(meta, detail)
         else:
             primary = matches[0]
             tile = ctx.title_tile(primary)
@@ -817,6 +852,58 @@ class CatalogService:
             "has_more": len(credits) > start + 40,
         }
 
+    async def person(self, person: int, profile_id: str) -> dict[str, Any]:
+        """A person page: who they are and every credit, each saying whether it plays here.
+
+        The credits a profile may not see are left out, as on the filmography (verified
+        classifications only, adult titles never). A credit is ``in_library`` when an enabled source
+        of the household holds it (the same matching as discovery: TMDB id, IMDb id, then exact
+        title and year); ``sources`` are those copies' badges, in-app first.
+        """
+        if not self.meta.enabled:
+            raise BadGateway("People are unavailable without a metadata source.")
+        policy = self.content_policy
+        if policy is None:
+            raise Forbidden("Content policy service is unavailable.", code="content_policy_unavailable")
+        try:
+            async with asyncio.timeout(14), self._metadata_slots:
+                data = await self.meta.person(person)
+        except (TimeoutError, RuntimeError) as exc:
+            raise BadGateway("This person is temporarily unavailable.") from exc
+        if data is None:
+            raise NotFound("Person not found")
+        raw = data["credits"][:PERSON_CREDIT_LIMIT]
+        allowed = await policy.allowed_refs(profile_id, [c["id"] for c in raw], proven=True)
+        raw = [c for c in raw if c["id"] in allowed]
+        ctx = await self.tile_context(profile_id)
+        metas = [MetaTitle(c["tmdb_id"], c["kind"], c["title"], c["year"]) for c in raw]
+        matches = await self.availability.library_matches_many(metas, general=True)
+        credits = []
+        for c in raw:
+            rows = [
+                r for r in matches.get(c["id"], []) if r.source_id in ctx.sources and ctx.sources[r.source_id].enabled
+            ]
+            badges = [
+                badge_for_source(
+                    ctx.sources[r.source_id], in_app=ctx.is_in_app(ctx.sources[r.source_id].type), quality=r.quality
+                )
+                for r in rows
+            ]
+            credits.append(
+                {
+                    **{k: v for k, v in c.items() if k not in ("tmdb_id", "popularity", "vote_count")},
+                    "in_library": bool(rows),
+                    "sources": sort_badges(badges, ctx.sources),
+                }
+            )
+        by_id = {c["id"]: c for c in credits}
+        return {
+            **{k: v for k, v in data.items() if k not in ("credits", "known_for")},
+            "known_for": [by_id[i] for i in data["known_for"] if i in by_id],
+            "credits": credits,
+            "attribution": TMDB_ATTRIBUTION,
+        }
+
     async def discover(
         self,
         section: str,
@@ -829,6 +916,7 @@ class CatalogService:
         source_id: str | None = None,
         actor: int | None = None,
         service: str | None = None,
+        company: int | None = None,
     ) -> dict[str, Any]:
         media_type = {"movies": "movie", "shows": "tv"}.get(section)
         if media_type is None:
@@ -871,6 +959,8 @@ class CatalogService:
                         metas, total = await self.meta.discover(
                             media_type, page, sort, year, providers=providers, region=region
                         )
+                    elif company:
+                        metas, total = await self.meta.discover(media_type, page, sort, year, company=company)
                     else:
                         metas, total = await self.meta.discover(media_type, page, sort, year)
                 by_id = {

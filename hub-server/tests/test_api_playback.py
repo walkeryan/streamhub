@@ -437,6 +437,7 @@ async def test_settings(api: Api) -> None:
     assert s == {
         "tmdb_api_key_set": False,
         "mdblist_api_key_set": False,
+        "fanart_api_key_set": False,
         "request_manager_configured": False,
         "region": "US",
         "sleep_timer_min": None,
