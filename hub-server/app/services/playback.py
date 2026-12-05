@@ -20,6 +20,7 @@ import logging
 import re
 import secrets
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -447,6 +448,8 @@ class PlaybackResolver:
     recorder: Any = None
     # ``ThumbnailService``: signs scrub-preview URLs; without it no descriptor offers previews.
     thumbnails: Any = None
+    # ``ChapterFrames``: signs chapter-frame URLs for files with chapters but no chapter images.
+    chapter_frames: Any = None
 
     async def _require_slot(self) -> None:
         """409 ``user_stream_limit`` when the caller's other devices already use every stream they may play."""
@@ -1312,7 +1315,7 @@ class PlaybackResolver:
         desc.update(await self._runtime_audio(profile_id, row.extra or {}))
         if room is None:
             # A watch room plays on together: no skipping or moving on by one member.
-            desc.update(await self._player_extras(profile_id, row, src, prov))
+            desc.update(await self._player_extras(profile_id, row, src, prov, self._probe_applies(src, target)))
         if vod is not None and vod.tracks and desc["audio_track"] is not None:
             # The server encodes exactly one track, so that track is the whole answer.
             track = vod.tracks[desc["audio_track"]]
@@ -1334,14 +1337,20 @@ class PlaybackResolver:
         return desc
 
     # ------------------------------------------------------------------ player extras
-    async def _player_extras(self, profile_id: str, row: Title, src: Source, prov: Any) -> dict[str, Any]:
-        """``markers``, ``thumbnails``, and for an episode ``show``, its numbers, ``next`` and ``previous``.
+    async def _player_extras(
+        self, profile_id: str, row: Title, src: Source, prov: Any, openable: bool = False
+    ) -> dict[str, Any]:
+        """``markers``, ``chapters``, ``thumbnails``, and for an episode ``show``, its numbers, ``next``
+        and ``previous``.
 
         Looked up side by side within ``EXTRAS_TIMEOUT_S``; a part that fails or is late is simply
-        absent (empty markers, null previews and neighbours). Playback never waits longer or fails for it.
+        absent (empty markers and chapters, null previews and neighbours). Playback never waits
+        longer or fails for it. ``openable``: this server may open the file itself (``_probe_applies``),
+        so a chapter without an image of its own can be offered a frame taken from the file.
         """
         out: dict[str, Any] = {
             "markers": [],
+            "chapters": [],
             "thumbnails": None,
             "show": None,
             "season_number": row.season_number if row.kind == "episode" else None,
@@ -1357,6 +1366,17 @@ class PlaybackResolver:
             out["markers"] = [{"type": m.type, "start_ms": m.start_ms, "end_ms": m.end_ms} for m in found.markers]
             if found.preview_index_url and self.thumbnails is not None:
                 out["thumbnails"] = self.thumbnails.descriptor(src.id, found.preview_index_url, absolute)
+            if found.chapters:
+                image = self._catalog.image_fn({src.id: src})
+                out["chapters"] = [
+                    {
+                        "title": c.title,
+                        "start_ms": c.start_ms,
+                        "end_ms": c.end_ms,
+                        "thumb": image(src, c.thumb_url, None) if c.thumb_url else None,
+                    }
+                    for c in found.chapters
+                ]
 
         async def neighbours() -> None:
             if row.kind != "episode":
@@ -1379,7 +1399,62 @@ class PlaybackResolver:
                 log.info("player extras left out", extra={"part": name, "err": type(exc).__name__})
 
         await asyncio.gather(bounded(extras, "markers"), bounded(neighbours, "episodes"))
+        if not out["chapters"]:
+            # The file's own chapters, when a probe has already read them; nothing is probed for this.
+            probe = cached_probe(row.extra) or {}
+            out["chapters"] = [{**c, "thumb": None} for c in probe.get("chapters") or [] if isinstance(c, dict)]
+        out["chapters"] = self._finish_chapters(out["chapters"], row, src, openable and out["thumbnails"] is None)
         return out
+
+    def _finish_chapters(
+        self, chapters: list[dict[str, Any]], row: Title, src: Source, frames: bool
+    ) -> list[dict[str, Any]]:
+        """Names unnamed chapters "Chapter N", ends each open one where the next starts, and gives a
+        chapter without an image a frame of the file when ``frames`` (there is no scrub preview to
+        fall back on). With a scrub preview ``thumb`` stays null: the player asks it at ``start_ms``."""
+        offer = frames and self.chapter_frames is not None and self.chapter_frames.available
+        out: list[dict[str, Any]] = []
+        for i, c in enumerate(chapters):
+            following = chapters[i + 1]["start_ms"] if i + 1 < len(chapters) else None
+            end = c.get("end_ms")
+            if end is None and following is not None and following > c["start_ms"]:
+                end = following
+            thumb = c.get("thumb")
+            if thumb is None and offer:
+                thumb = self.chapter_frames.url(src.id, row.ext_id, c["start_ms"], absolute)
+            out.append(
+                {
+                    "title": c.get("title") or f"Chapter {i + 1}",
+                    "start_ms": c["start_ms"],
+                    "end_ms": end,
+                    "thumb": thumb,
+                }
+            )
+        return out
+
+    @contextlib.asynccontextmanager
+    async def open_for_frames(self, source_id: str, ext_id: str) -> AsyncIterator[tuple[str, dict[str, str]]]:
+        """The URL and headers to read one title's file for a chapter frame (``ChapterFrames``).
+
+        Opened as a media probe is: only a file this server may open, admitted against the source's
+        connection limit (``Conflict`` when every connection is in use) and pinned like a playback.
+        """
+        row = await self._catalog.title_row(source_id, ext_id)
+        if row is None:
+            raise NotFound("title not found")
+        src, prov = await self._sources.provider_for(source_id)
+        if not src.enabled or not isinstance(prov, PlaybackProvider):
+            raise NotFound("title not found")
+        target = await prov.stream_for_item(row_to_item(row))
+        if not self._probe_applies(src, target):
+            raise NotFound("file cannot be opened here")
+        async with contextlib.AsyncExitStack() as stack:
+            if self.probe_slot is not None:
+                await stack.enter_async_context(self.probe_slot(src.id, self._sources.max_connections(src)))
+            url = target.url
+            if self.pin is not None:
+                url = await self.pin(f"chapter-frames:{src.id}:{ext_id}", url, dict(target.headers))
+            yield url, dict(target.headers)
 
     async def _file_extras(self, src: Source, prov: PlaybackExtrasProvider, row: Title) -> PlaybackExtras:
         key, now = (src.id, row.ext_id), time.monotonic()

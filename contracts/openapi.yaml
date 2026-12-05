@@ -1576,6 +1576,10 @@ components:
           type: array
           items: {$ref: '#/components/schemas/PlaybackMarker'}
           description: "Skippable stretches of a title (its intro, its end credits), in time order. Empty for live, recordings, watch rooms, sources that know none, and whenever looking them up failed: never a reason playback fails."
+        chapters:
+          type: array
+          items: {$ref: '#/components/schemas/Chapter'}
+          description: "The file's chapters in time order, from its library server (Plex) or, for a file the hub has probed, from the file itself. Empty when the file has none, for live, recordings and watch rooms, and whenever looking them up failed: never a reason playback fails. Chapters are never invented."
         show: {allOf: [{$ref: '#/components/schemas/ShowRef'}], nullable: true, description: "Episodes: the series (id opens its title page)."}
         season_number: {type: integer, nullable: true, description: "Episodes only."}
         episode_number: {type: integer, nullable: true, description: "Episodes only."}
@@ -1589,6 +1593,14 @@ components:
         type: {type: string, enum: [intro, credits]}
         start_ms: {type: integer}
         end_ms: {type: integer}
+    Chapter:
+      type: object
+      required: [title, start_ms]
+      properties:
+        title: {type: string, description: "The file's name for the chapter, else \"Chapter N\" (N counts from 1)."}
+        start_ms: {type: integer}
+        end_ms: {type: integer, nullable: true, description: "Where it ends; the next chapter's start when the file gives no end, null for a last chapter without one."}
+        thumb: {type: string, nullable: true, description: "An image URL to GET as it is (a signed, viewer-independent grant like artwork; never a library server credential): the server's chapter image, or a frame the hub takes from the file at start_ms. Null when the server has none and either the descriptor's thumbnails can show it (GET thumbnails.url?ms=<start_ms>) or no image can be offered."}
     ShowRef:
       type: object
       required: [id, title]

@@ -34,6 +34,7 @@ from app.services.auth import AuthService
 from app.services.availability import AvailabilityService
 from app.services.catalog import CatalogService
 from app.services.channels import ChannelService
+from app.services.chapter_frames import ChapterFrames
 from app.services.classification import ClassificationStore
 from app.services.classifier import ClassificationJob
 from app.services.content_policy import ContentPolicy
@@ -130,6 +131,7 @@ class Container:
     proxy: StreamProxy
     image_cache: ImageCache
     thumbnails: ThumbnailService
+    chapter_frames: ChapterFrames
     requests: RequestService
     notices: NoticeService
     rooms: RoomHub
@@ -251,6 +253,11 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     playback.recorder = recorder
     thumbnails = ThumbnailService(crypto, sources, http_factory)
     playback.thumbnails = thumbnails
+    image_cache = ImageCache(settings.image_cache_dir, settings.image_cache_max_mb * 1024 * 1024)
+    chapter_frames = ChapterFrames(crypto, settings.ffmpeg_path, image_cache)
+    if playback.probe.available:
+        chapter_frames.open_file = playback.open_for_frames
+    playback.chapter_frames = chapter_frames
     capture: Capture | None = None
     if settings.recordings_dir:
         # Recording is configured: captures run through the proxy's shared upstreams and admission.
@@ -339,8 +346,9 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         guard=GrantGuard(auth, content_policy, streams),
         playback=playback,
         proxy=proxy,
-        image_cache=ImageCache(settings.image_cache_dir, settings.image_cache_max_mb * 1024 * 1024),
+        image_cache=image_cache,
         thumbnails=thumbnails,
+        chapter_frames=chapter_frames,
         requests=requests,
         notices=NoticeService(db),
         rooms=rooms,

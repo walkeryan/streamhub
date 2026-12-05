@@ -22,6 +22,7 @@ from app.adapters.plex.guide import GuideSnapshot, read_guide
 from app.domain.entities import (
     CatalogItem,
     MediaKind,
+    PlaybackChapter,
     PlaybackExtras,
     PlaybackMarker,
     SourceDraft,
@@ -104,6 +105,29 @@ def plex_markers(meta: dict[str, Any]) -> list[PlaybackMarker]:
         if 0 <= start < end:
             out.append(PlaybackMarker(type=str(m["type"]), start_ms=start, end_ms=end))
     out.sort(key=lambda m: m.start_ms)
+    return out
+
+
+def plex_chapters(meta: dict[str, Any], server: str) -> list[PlaybackChapter]:
+    """``Chapter`` entries of one item (asked for with ``includeChapters=1``), in time order.
+
+    A chapter image is only kept when it is a path on this server (fetched through the hub with the
+    token); anything malformed is left out. A missing end is left for the next chapter's start.
+    """
+    out: list[PlaybackChapter] = []
+    for c in meta.get("Chapter") or []:
+        if not isinstance(c, dict):
+            continue
+        start, end = c.get("startTimeOffset"), c.get("endTimeOffset")
+        if isinstance(start, bool) or not isinstance(start, int) or start < 0:
+            continue
+        if isinstance(end, bool) or not isinstance(end, int) or end <= start:
+            end = None
+        title = str(c.get("tag") or "").strip()[:120] or None
+        thumb = c.get("thumb")
+        thumb_url = f"{server}{thumb}" if server and isinstance(thumb, str) and thumb.startswith("/") else None
+        out.append(PlaybackChapter(start_ms=start, end_ms=end, title=title, thumb_url=thumb_url))
+    out.sort(key=lambda c: c.start_ms)
     return out
 
 
@@ -414,12 +438,17 @@ class PlexSource:
         )
 
     async def playback_extras(self, item: CatalogItem) -> PlaybackExtras:
-        """PlaybackExtrasProvider: the intro and credits markers Plex detected, and the file's scrub
-        preview index when Plex generated one (``Part.indexes == "sd"``). One metadata request."""
-        mc = await self._get(f"/library/metadata/{item.ext_id}", includeMarkers=1)
+        """PlaybackExtrasProvider: the intro and credits markers Plex detected, the file's chapters,
+        and its scrub preview index when Plex generated one (``Part.indexes == "sd"``). One metadata
+        request."""
+        mc = await self._get(f"/library/metadata/{item.ext_id}", includeMarkers=1, includeChapters=1)
         rows = mc.get("Metadata") or []
         meta = rows[0] if rows and isinstance(rows[0], dict) else {}
-        return PlaybackExtras(markers=plex_markers(meta), preview_index_url=self._preview_index(meta))
+        return PlaybackExtras(
+            markers=plex_markers(meta),
+            preview_index_url=self._preview_index(meta),
+            chapters=plex_chapters(meta, self.server),
+        )
 
     def _preview_index(self, meta: dict[str, Any]) -> str | None:
         # The part stream_for_item plays: the first one of the first media.

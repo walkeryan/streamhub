@@ -167,6 +167,20 @@ class PlaybackMarker:
 
 
 @dataclass(slots=True)
+class PlaybackChapter:
+    """One chapter of a file as its library server lists it.
+
+    ``title`` is None when the server gives the chapter no name; ``thumb_url`` is the server's own
+    address for the chapter's image (fetched with the adapter's image headers), None without one.
+    """
+
+    start_ms: int
+    end_ms: int | None = None
+    title: str | None = None
+    thumb_url: str | None = None
+
+
+@dataclass(slots=True)
 class PlaybackExtras:
     """What a library server knows about a file beyond how to stream it.
 
@@ -176,6 +190,7 @@ class PlaybackExtras:
 
     markers: list[PlaybackMarker] = field(default_factory=list)
     preview_index_url: str | None = None
+    chapters: list[PlaybackChapter] = field(default_factory=list)
 
 
 @dataclass(slots=True)
