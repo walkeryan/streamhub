@@ -33,7 +33,7 @@ import { RequestStatus } from '../components/RequestStatus'
 import { useUi } from '../store/ui'
 import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
-import { handOff, inShell } from '../shell'
+import { handOff, inShell, prepareNativePlayback } from '../shell'
 import { ActivityLine, ActivityRow, CastMoreRow, CastRow, EpisodeCard, ExtrasRow, ReviewsRow, SimilarRow, StudioRow, personPath } from './title/Sections'
 import { AfterFirstPaint, TitleFrame, TitlePreviewBody } from './title/Preview'
 import { sizedBackdrop, titleSeed } from './title/seed'
@@ -71,6 +71,9 @@ function TitleDetails({ id }: { id: string }) {
   const location = useLocation()
   const navigate = useNavigate()
   const audio = usePlaybackOptions(t?.kind !== 'channel' && t?.sources.some((s) => s.playable_in_app) ? id : undefined)
+  // In the TV app: Play on this page should start at once (instant start; only a hint, nothing plays).
+  const playsHere = t?.kind !== 'channel' && t?.sources.some((s) => s.playable_in_app) === true
+  useEffect(() => { if (playsHere) prepareNativePlayback(id) }, [id, playsHere])
   // null until the viewer picks one: the server then plays the preferred language, else the file's default.
   const [editionTracks, setEditionTracks] = useState<Record<string, number>>({})
   const [rememberEdition, setRememberEdition] = useState(false)

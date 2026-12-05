@@ -39,6 +39,9 @@ import com.streamhub.tv.core.data.api.UserError
 import com.streamhub.tv.core.data.auth.WebTokenBroker
 import com.streamhub.tv.core.data.handoff.HandoffResult
 import com.streamhub.tv.core.data.repo.PlayEvent
+import com.streamhub.tv.core.data.perf.LaunchTimeline
+import com.streamhub.tv.core.player.PlayerFactory
+import com.streamhub.tv.shell.preloadPlayer
 import com.streamhub.tv.core.ui.components.AudioSourceDialog
 import com.streamhub.tv.core.ui.components.ErrorDialog
 import com.streamhub.tv.core.ui.components.HandoffQrDialog
@@ -120,6 +123,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var themes: ThemeRepository
     @Inject lateinit var tokenBroker: WebTokenBroker
     @Inject lateinit var api: StreamHubApi
+    @Inject lateinit var playerFactory: PlayerFactory
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
@@ -236,6 +240,8 @@ class MainActivity : ComponentActivity() {
         })
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         webView = createShellWebView(this)
+        // Once the page is up: the decoder lists read and an engine ready for the first Play (PlayerFactory.warm).
+        webView.postDelayed({ if (!isFinishing) playerFactory.warm() }, WARM_AFTER_START_MS)
         controller = ShellWebController(
             webView,
             sessionJson = { s -> s.refreshToken?.let { refresh -> s.profile?.let { webSessionJson(s.accessToken.orEmpty(), refresh, it) } } },
@@ -251,7 +257,8 @@ class MainActivity : ComponentActivity() {
                 capabilities = { capabilities },
                 pageAllowed = { val s = vm.session.value?.serverUrl; val url = webView.url; s != null && url != null && mayLoad(s, url) },
                 onCast = ::receiveCast,
-                onPlay = vm::play,
+                onPlay = { vm.play(it) },
+                onPrepare = { request -> vm.prepare(request); playerFactory.warm() },
                 onSignedOut = vm::signedOut,
                 onMiniPlayerCommand = PlayerLink::command,
                 onVoiceCommand = ::voice,
@@ -471,7 +478,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private val castRunner by lazy {
-        CastCommandRunner(lifecycleScope, PlayerLink.state, PlayerLink::closeOpenPlayer, vm::play, { PlayerLink.castControl })
+        CastCommandRunner(
+            lifecycleScope, PlayerLink.state, PlayerLink::closeOpenPlayer, { vm.play(it, via = "cast") }, { PlayerLink.castControl },
+            // What Play asks first is asked now, while the open player (a post-play screen included) closes:
+            // a load from the phone starts as fast as a local press of Play.
+            beforeLoad = { load -> (load as? ShellPlay.Title)?.let { vm.prepare(it.request) }; playerFactory.warm() },
+        )
     }
 
     private fun receiveCast(action: CastAction) = castRunner.run(action)
@@ -481,10 +493,14 @@ class MainActivity : ComponentActivity() {
         // One mini player at a time: a new title replaces the one in picture-in-picture.
         PlayerLink.closeOpenPlayer()
         launching = true
+        // The title starts loading on the engine the player takes, while the activity opens.
+        preloadPlayer(vm.coordinator, playerFactory, key)
+        LaunchTimeline.mark("start_activity")
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_KEY, key))
     }
 
     private companion object {
+        const val WARM_AFTER_START_MS = 4_000L
         /** View.setPreferKeepClearRects exists from Android 13 (API 33). */
         val KEEP_CLEAR_SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
