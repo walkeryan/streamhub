@@ -1,5 +1,5 @@
 import { CastPanel } from '../cast/CastPanel'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { Avatar } from './Avatar'
@@ -12,12 +12,14 @@ import { can, type Capability } from '../lib/can'
 import { useAccess, useMe } from '../api/me'
 import { useSwitchable } from '../api/people'
 import { useWho } from '../store/who'
-import { usePhone } from '../lib/layout'
+import { useLayout, usePhone } from '../lib/layout'
 import { useSlashToSearch } from '../lib/searchQuery'
 import { useSession } from '../store/session'
 import { JoinRoomDialog } from '../room/JoinRoomDialog'
 import { useRecordings } from '../api/hooks'
 import { NavRail } from '../ds/NavRail'
+import { useCastPanelUi } from '../cast/panelUi'
+import { TouchNav } from '../ds/TouchNav'
 
 interface Destination { to: string; label: string; icon: string; /** path prefixes that also count as being here */ at?: string[]; needs?: Capability }
 
@@ -55,9 +57,11 @@ function SlashOpensSearch() {
   return null
 }
 
-/** The one navigation: the left rail on a TV or a wide screen (ds/NavRail), a bar of five along the bottom of a phone. */
+/** The one navigation (lib/layout.ts chooses): a bar of five along the bottom of a phone, a labelled side navigation
+ *  on a touch screen wider than a phone (ds/TouchNav), the left rail on a TV, a desktop or in the TV app (ds/NavRail). */
 export function Rail() {
-  return usePhone() ? <BarRail /> : <NavRail />
+  const layout = useLayout()
+  return layout === 'phone' ? <BarRail /> : layout === 'tablet' ? <TouchNav /> : <NavRail />
 }
 
 /** The phone's bar (and, before the left rail, the wide screen's top bar). */
@@ -146,5 +150,26 @@ function BarRail() {
     </Modal>
     <JoinRoomDialog open={joinRoom} onClose={() => setJoinRoom(false)} />
     {phone && <SlashOpensSearch />}
+    {phone && HOME_TABS.some((p) => (p === '/' ? loc.pathname === '/' : loc.pathname.startsWith(p))) && <PhoneTop face={face('2rem')} onProfile={openProfile} profileName={profile?.name} />}
   </>
+}
+
+/** Home and its tabs on a phone open under a header, as the Plex app's do: the wordmark, then Watch on a TV and the
+ *  profile. It scrolls away with the page; the bar of five stays at the bottom. Every other screen opens on its own
+ *  title line, and keeps the profile in More. */
+const HOME_TABS = ['/', '/for-you', '/discover']
+function PhoneTop({ face, onProfile, profileName }: { face: ReactNode; onProfile: () => void; profileName?: string }) {
+  const showCast = useCastPanelUi((s) => s.show)
+  return (
+    <FocusGroup focusKey="PHONE_TOP" className="phone-top" data-testid="phone-top">
+      <span className="phone-top-title" data-testid="phone-top-title">Stream<b>Hub</b></span>
+      <Focusable focusKey="top:cast" className="phone-top-btn fx-none" label="Watch on a TV" data-testid="phone-top-cast" scroll={false} onEnter={showCast}>
+        <Icon name="tv" />
+      </Focusable>
+      <Focusable focusKey="top:profile" className="phone-top-btn fx-none" role="link" label={`Profile ${profileName ?? ''}`} title={profileName}
+        data-testid="phone-top-profile" scroll={false} onEnter={onProfile}>
+        {face}
+      </Focusable>
+    </FocusGroup>
+  )
 }

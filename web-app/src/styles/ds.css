@@ -338,6 +338,13 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .row-scroll::-webkit-scrollbar { display: none; }
 @media (max-width: 720px) { .row-scroll { padding-inline: 1rem; scroll-padding-inline: 1rem; } }
 
+/* A finger swipes a row: it comes to rest with a card at the page's gutter (not inside the TV app, where the
+   remote's focus moves the row). */
+@media (any-pointer: coarse) {
+  html:not([data-shell]) :is(.ds-row, .row-scroll) { scroll-snap-type: x proximity; }
+  html:not([data-shell]) :is(.ds-row, .row-scroll) > * { scroll-snap-align: start; }
+}
+
 /* ---------- tiles ---------- */
 .tile { display: block; flex: none; border-radius: var(--r-lg); overflow: hidden; background: var(--t-surface-alt); box-shadow: var(--shadow-card); }
 .tile-poster { width: calc(var(--tile-poster-w) * var(--box-art-scale, 1)); height: calc(var(--tile-poster-h) * var(--box-art-scale, 1)); }

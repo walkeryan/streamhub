@@ -391,22 +391,22 @@ test('More offers only what the profile may use, and closes back onto its opener
   await owner.context.close()
 })
 
-test('a tablet without hover reads every section name in the bar, on one row', async ({ browser }) => {
+test('a tablet without hover reads every section name in its drawer, and the page starts at its gutter', async ({ browser }) => {
   const tablet = await other(browser, { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true })
   await enter(tablet.page)
-  const rail = tablet.page.getByTestId('rail')
-  await expect(rail.locator('.rail-item .lbl').first()).toBeVisible()
   expect(await tablet.page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true)
-  await expect(rail.locator('.rail-item .lbl')).toHaveText(['Home', 'Live TV', 'Sports', 'Movies', 'Shows', 'My List'])
-  for (const label of await rail.locator('.rail-item .lbl').all()) await expect(label).toBeVisible()
-  const bar = (await rail.boundingBox())!
+  await expect(tablet.page.getByTestId('home')).toBeVisible()
+  // The header: the menu button, where the viewer is, Search and the profile, across the top. (A guest: no Sources, no Users.)
+  const bar = (await tablet.page.locator('.tn-bar').boundingBox())!
   expect([bar.x, bar.y, bar.width]).toEqual([0, 0, 820])
-  const entries = await rail.locator('.rail-item').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect))
-  expect(new Set(entries.map((e) => Math.round(e.y))).size).toBe(1)
-  for (const e of entries) expect(e.x + e.width).toBeLessThanOrEqual(820)
+  await expect(tablet.page.getByTestId('nav-where')).toHaveText('Home')
+  await tablet.page.getByTestId('nav-more').tap()
+  const panel = tablet.page.getByTestId('nav-panel')
+  await expect(panel.getByRole('link')).toHaveText(['Home', 'My List', 'Movies', 'TV Shows', 'Recordings', 'Live TV', 'Sports', 'For You', 'Requests', 'Settings'])
+  await tablet.page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
   expect(await fits(tablet.page)).toBe(true)
-  const rows = tablet.page.getByTestId('row')
-  for (const i of [0, 1, 2, 3]) expect(await bottom(rows.nth(i))).toBeLessThanOrEqual(1180)
+  expect((await tablet.page.locator('[data-testid="row"] .tile').first().boundingBox())!.x).toBeLessThanOrEqual(24)
   await tablet.context.close()
 })
 

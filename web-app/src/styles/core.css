@@ -53,6 +53,13 @@ h1, h2, h3, p { margin: 0; }
 .fx.fx-flat[data-focused='true'] { transform: scale(1.02); }
 .fx.fx-none[data-focused='true'] { transform: none; }
 .fx[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
+/* A finger on a touch screen (html[data-input='touch'], lib/layout.ts): the remote's focus ring, lift and glow do
+   not follow it onto what it tapped, nor sit on the control a screen focuses when it opens. A key press on the same
+   device brings them back. */
+html[data-input='touch'] .fx[data-focused='true'] { outline-color: transparent; box-shadow: none; transform: none; }
+html[data-input='touch'] :is(.fx[data-focused='true'] :is(.tile, .tile-poster), .tile[data-focused='true']) { outline-color: transparent; transform: none; }
+html[data-input='touch'] .px-pill.fx[data-focused='true'] { background: transparent; color: var(--t-text); border-color: transparent; }
+html[data-input='touch'] .px-pill.fx[data-focused='true'][data-chosen='true'] { border-color: var(--t-text); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }

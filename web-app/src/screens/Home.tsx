@@ -20,7 +20,7 @@ import { useGo, useRestoreFocus } from '../nav/back'
 import { useProfilePreference } from '../api/profilePreferences'
 import { useHomeRows } from '../api/viewingPreferences'
 import { useAdaptiveAccent } from '../lib/theme'
-import { usePhone } from '../lib/layout'
+import { useLayout } from '../lib/layout'
 
 export const isPlayable = (t: Tile) => t.kind === 'channel' || t.sources.some((s) => s.playable_in_app)
 
@@ -46,7 +46,9 @@ export function Home() {
   const visibility = useContinueVisibility()
   const { value: prefs } = useHomeRows()
   const go = useGo()
-  const phone = usePhone()
+  // A phone, and a tablet's browser, stack the hero over rows that scroll with the page, and open on the featured
+  // titles with Play in reach of a thumb; a TV and a desktop keep the hero still over rows that scroll under it.
+  const stacked = useLayout() !== 'tv'
   const [idx, setIdx] = useState(0)
   // The tile the hero shows: the one in focus once focus has rested on it for 120 ms. Focus moving along a row
   // re-renders nothing here until then (a ref and a timer, not state), so a key press costs only the tiles' own change.
@@ -85,7 +87,7 @@ export function Home() {
   }, [data, prefs])
 
   // Before focus first lands (a TV opens on the first poster), the hero already shows that poster's title.
-  const opening = !phone && !heroFocused && !driver ? rows[0]?.tiles[0] : undefined
+  const opening = !stacked && !heroFocused && !driver ? rows[0]?.tiles[0] : undefined
   const active = driver ?? opening ?? hero[idx % Math.max(1, hero.length)] ?? rows[0]?.tiles[0] ?? null
   useAdaptiveAccent(active?.backdrop ?? active?.poster)
   // The facts a tile does not carry (runtime, genres, rating, synopsis, cast), once focus rests on it.
@@ -105,18 +107,18 @@ export function Home() {
   const rowsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const box = rowsRef.current
-    if (!box || phone) return
+    if (!box || stacked) return
     const onFocus = (e: FocusEvent) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>('.home-rows > *')
       if (row) requestAnimationFrame(() => box.scrollTo({ top: row.offsetTop }))
     }
     box.addEventListener('focusin', onFocus)
     return () => box.removeEventListener('focusin', onFocus)
-  }, [phone, isLoading, error])
+  }, [stacked, isLoading, error])
 
   // As on the reference TV app, Home opens on the first poster of the first row; the hero follows it.
   const firstTile = rows[0] ? `${rows[0].id}::${rows[0].tiles[0]?.id}` : 'hero:play'
-  useRestoreFocus(!!data, phone ? 'hero:play' : firstTile)
+  useRestoreFocus(!!data, stacked ? 'hero:play' : firstTile)
 
   if (error) return <div className="page-pad"><ErrorState error={error} onRetry={() => void refetch()} /></div>
   if (isLoading) return <HomeSkeleton />
@@ -137,9 +139,9 @@ export function Home() {
   const synopsis = channel ? active.now_playing?.title : facts?.overview
   const cast = facts?.cast?.map((c) => c.name).filter(Boolean).slice(0, 3).join(', ')
   return (
-    <div data-testid="home" className="home home-tv">
+    <div data-testid="home" className={stacked ? 'home home-stacked' : 'home home-tv'}>
       <ArtBackdrop art={active.backdrop ?? active.poster} tintFrom={active.poster ?? active.backdrop} />
-      {!phone && <Clock />}
+      {!stacked && <Clock />}
       {/* The hero: the title in focus, as its logo (else its name in large type), one line of facts, the synopsis and the cast. */}
       <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite" data-art={active.backdrop || active.poster ? undefined : 'none'}>
         <HomeTabs />
@@ -182,7 +184,7 @@ export function Home() {
         {rows.map((r, i) => (
           <TileRow key={r.id} id={r.id} title={r.title} tiles={r.tiles} onRemove={r.id === 'continue_watching' ? visibility.remove : undefined}
             // Every row of titles is one poster size, Continue Watching included (its progress along each poster's foot).
-            layout={!phone && r.layout === 'landscape' ? 'poster' : r.layout} seeAll={r.browse_path} onFocusTile={setDriver} priority={i === 0} />
+            layout={!stacked && r.layout === 'landscape' ? 'poster' : r.layout} seeAll={r.browse_path} onFocusTile={setDriver} priority={i === 0} />
         ))}
       </div>
       <HomeFocusSentinel onClear={() => setDriver(null)} />
