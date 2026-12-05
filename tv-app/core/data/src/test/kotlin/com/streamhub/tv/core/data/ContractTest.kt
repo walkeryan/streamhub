@@ -2,6 +2,7 @@ package com.streamhub.tv.core.data
 
 import com.streamhub.tv.core.data.api.StreamHubJson
 import com.streamhub.tv.core.data.auth.normalizeServerUrl
+import com.streamhub.tv.core.data.auth.serverUrlCandidates
 import com.streamhub.tv.core.data.model.ChannelList
 import com.streamhub.tv.core.data.model.HomeResponse
 import com.streamhub.tv.core.data.model.PlaybackDescriptor
@@ -33,6 +34,18 @@ class ContractTest {
         assertEquals("http://192.168.1.10:8787", normalizeServerUrl("http://192.168.1.10:8787/"))
         assertEquals("http://tower:9000", normalizeServerUrl("tower:9000"))
         assertEquals("https://hub.example.com", normalizeServerUrl("https://hub.example.com/api/v1"))
+        // A bare public domain is a hub behind a reverse proxy: https, no port; home-network names keep http:8787.
+        assertEquals("https://streamhub.example.dev", normalizeServerUrl("streamhub.example.dev"))
+        assertEquals("https://streamhub.example.dev", normalizeServerUrl(" streamhub.example.dev/ "))
+        assertEquals("http://streamhub.example.dev:8787", normalizeServerUrl("streamhub.example.dev:8787"))
+        assertEquals("http://tower:8787", normalizeServerUrl("tower"))
+        assertEquals("http://nas.local:8787", normalizeServerUrl("nas.local"))
+        assertEquals("http://hub.example.com", normalizeServerUrl("http://hub.example.com"))
+        assertEquals("http://192.168.1.10:8787", normalizeServerUrl("http://192.168.1.10"))
+        assertEquals(listOf("https://streamhub.example.dev", "http://streamhub.example.dev:8787"), serverUrlCandidates("streamhub.example.dev"))
+        assertEquals(listOf("http://192.168.1.10:8787", "https://192.168.1.10"), serverUrlCandidates("192.168.1.10"))
+        assertEquals(listOf("https://hub.example.com"), serverUrlCandidates("https://hub.example.com"))
+        assertEquals(listOf("http://tower:9000"), serverUrlCandidates("tower:9000"))
     }
 
     @Test fun decodesHandoffDescriptor() {
