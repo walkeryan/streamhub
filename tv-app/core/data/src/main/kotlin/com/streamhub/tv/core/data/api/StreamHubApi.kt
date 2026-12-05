@@ -180,6 +180,21 @@ class StreamHubApi @Inject constructor(
     }
 
     suspend fun title(titleId: String): TitleDetail = get("/titles/${id(titleId)}")
+    suspend fun similar(titleId: String): SimilarTitles = get("/titles/${id(titleId)}/similar")
+    suspend fun person(personId: String): PersonDetail = get("/people/${id(personId)}")
+    /** The metadata provider's id of the person named [name], as the web app finds it (GET /search?kinds=actor). */
+    suspend fun findActor(name: String): String? {
+        val found: ActorSearch = get("/search") { parameter("q", name.take(200)); parameter("kinds", "actor"); parameter("limit", 1) }
+        return (found.actors.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: found.actors.firstOrNull())?.id
+    }
+    suspend fun actorCredits(personId: String): ActorFilmography = get("/people/${id(personId)}/credits") { parameter("kind", "all"); parameter("page", 1) }
+    suspend fun forYou(timezone: String): ForYouFeed = get("/for-you") { parameter("timezone", timezone) }
+
+    // ---- Cast receiver ---------------------------------------------------------------------------
+    suspend fun castReceiverSync(body: CastReceiverSyncRequest): CastReceiverState =
+        client.post(url("/cast/receiver/sync")) { setBody(body) }.ok()
+    suspend fun castReceiverDecision(body: CastDecision) =
+        client.post(url("/cast/receiver/decision")) { setBody(body) }.unit()
 
     suspend fun browse(
         section: String,
