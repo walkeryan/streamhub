@@ -47,17 +47,23 @@ object CastReceiver {
 
     @Volatile private var last: Pair<String, String>? = null
     private val results = linkedMapOf<String, String>()
-    fun begin(action: CastAction): Boolean {
+    @Synchronized fun begin(action: CastAction): Boolean {
         val previous = results[action.request]
         if (previous != null) { last = action.request to previous; return false }
         result(action, "pending")
         return true
     }
-    fun result(action: CastAction, state: String) {
+    @Synchronized fun result(action: CastAction, state: String) {
         results[action.request] = state
         if (results.size > 64) results.remove(results.keys.first())
         last = action.request to state
     }
+    /** The outcome of request [request] ("pending", "ok", "error"), or null when it is not known. */
+    @Synchronized fun resultOf(request: String): String? = results[request]
+
+    /** Forget everything (tests). */
+    @Synchronized fun reset() { results.clear(); last = null; info = null; requestedTitle = null; interactionAt = 0 }
+
     fun snapshot(): String {
         val state = StreamHubJson.parseToJsonElement(miniPlayerEventJson(info)).jsonObject
         val outcome = last
