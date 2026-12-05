@@ -30,6 +30,7 @@ import com.streamhub.tv.core.data.api.StreamHubApi
 import com.streamhub.tv.core.data.model.PlaybackDescriptor
 import com.streamhub.tv.core.data.model.PlaybackState
 import com.streamhub.tv.core.data.model.ProgressReport
+import com.streamhub.tv.core.data.perf.LaunchTimeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -185,6 +186,7 @@ class StreamHubPlayer(
         override fun onPlaybackStateChanged(playbackState: Int) {
             _state.value = _state.value.copy(buffering = playbackState == Player.STATE_BUFFERING, ended = playbackState == Player.STATE_ENDED && current?.live == false)
             if (playbackState == Player.STATE_READY) {
+                LaunchTimeline.mark("ready")
                 reconnectJob?.cancel()
                 _state.value = _state.value.copy(error = null, refusal = null, codecFailure = false, reconnectAttempt = 0)
                 enforceAudioLanguage()
@@ -194,6 +196,8 @@ class StreamHubPlayer(
                 else if (current?.live == true && allowLiveReconnect) scheduleReconnect("Stream ended") else if(current?.live==true) _state.value=_state.value.copy(error="Stream ended. Start a new pair.") else report(PlaybackState.STOPPED)
             }
         }
+
+        override fun onRenderedFirstFrame() { LaunchTimeline.finish() }
 
         override fun onPlayerError(error: PlaybackException) {
             val d = current
@@ -283,6 +287,7 @@ class StreamHubPlayer(
      * and [seekTo] are on the same stream timeline; progress is reported in title time.
      */
     fun play(d: PlaybackDescriptor, owner:Session?=null, startPositionMs: Long = d.resumePositionMs) {
+        LaunchTimeline.mark("player_play")
         reportJobs.retainFor(owner)
         if (current != null && current?.id != d.id) report(PlaybackState.STOPPED)
         updatingMedia=true

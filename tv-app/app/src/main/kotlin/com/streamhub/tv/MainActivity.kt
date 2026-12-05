@@ -39,6 +39,7 @@ import com.streamhub.tv.core.data.api.UserError
 import com.streamhub.tv.core.data.auth.WebTokenBroker
 import com.streamhub.tv.core.data.handoff.HandoffResult
 import com.streamhub.tv.core.data.repo.PlayEvent
+import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.ui.components.AudioSourceDialog
 import com.streamhub.tv.core.ui.components.ErrorDialog
 import com.streamhub.tv.core.ui.components.HandoffQrDialog
@@ -352,7 +353,7 @@ class MainActivity : ComponentActivity() {
                         PlayerLink.closeOpenPlayer()
                         PlayerLink.state.first { it == NativePlayer.None }
                     }
-                    vm.play(load)
+                    vm.play(load, via = "cast")
                 } else if (PlayerLink.castControl?.invoke(action) != true) return@withTimeoutOrNull false
                 while (true) {
                     val shown = CastReceiver.info
@@ -379,6 +380,7 @@ class MainActivity : ComponentActivity() {
         // One mini player at a time: a new title replaces the one in picture-in-picture.
         PlayerLink.closeOpenPlayer()
         launching = true
+        LaunchTimeline.mark("start_activity")
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_KEY, key))
     }
 
