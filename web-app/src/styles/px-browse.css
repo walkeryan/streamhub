@@ -3,7 +3,6 @@
    The phone layout keeps library.css as it was. */
 .px-browse-head { gap: 0.7rem; padding-top: 0.6rem; padding-bottom: 0.9rem; }
 .px-browse-bar { display: block; }
-.px-browse-lib { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.01em; margin-right: 0.35rem; }
 .browse-chips { gap: 0.5rem; }
 .browse-chips .chip svg { margin-left: 0.3rem; opacity: 0.8; }
 .browse-chips .px-count { margin-left: 0.2rem; }

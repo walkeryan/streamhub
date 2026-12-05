@@ -25,7 +25,8 @@
   font-size: 0.95rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap;
   color: var(--t-text); background: color-mix(in srgb, var(--t-bg) 30%, transparent);
 }
-.px-title { font-size: 1.35rem; font-weight: 750; letter-spacing: -0.01em; white-space: nowrap; }
+.px-title { margin: 0; font-size: 1.35rem; font-weight: 750; letter-spacing: -0.01em; white-space: nowrap; }
+.px-dim { color: var(--px-dim); font-weight: 650; }
 
 /* ---------- pill tabs ---------- */
 .px-pills {
@@ -175,7 +176,11 @@
   .px-hero-title { font-size: 1.5rem; }
   .px-hero-art { display: none; }
   .px-pills { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .px-top { flex-wrap: wrap; min-width: 0; }
+  .px-top-start { flex-wrap: wrap; max-width: 100%; }
+  .px-top-end:empty { display: none; }
   .px-clock { display: none; }
+  .px-chips { max-width: 100%; }
   .px-grid { --px-poster-w: 6.5rem; gap: 1rem 0.75rem; }
 }
 @media (prefers-reduced-motion: reduce) {

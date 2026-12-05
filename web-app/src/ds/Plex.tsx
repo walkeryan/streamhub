@@ -36,14 +36,16 @@ export interface PillTab { id: string; label: ReactNode; testId?: string; ariaLa
  * Tabs as pills in one frosted capsule: the chosen one is outlined, the focused one is white. OK chooses.
  * `tabs` role by default; `role="group"` makes them toggle buttons (aria-pressed) where they are filters.
  */
-export function PillTabs({ focusKey, label, tabs, value, onChange, role = 'tablist', className, testId }: {
+export function PillTabs({ focusKey, label, tabs, value, onChange, role = 'tablist', className, testId, panels }: {
   focusKey: string; label: string; tabs: PillTab[]; value: string; onChange: (id: string) => void
   role?: 'tablist' | 'group'; className?: string; testId?: string
+  /** Each tab names (aria-controls) a TabPanels panel `${focusKey}:${id}:panel`; the tab's id is its focus key. */
+  panels?: boolean
 }) {
   const asTabs = role === 'tablist'
   return <FocusGroup focusKey={focusKey} className={cn('px-pills', className)} role={role} label={label} preferred={`${focusKey}:${value}`} data-testid={testId}>
-    {tabs.map((t) => <Focusable key={t.id} focusKey={`${focusKey}:${t.id}`} role={asTabs ? 'tab' : 'button'} className="px-pill fx-none"
-      aria={asTabs ? { selected: value === t.id } : undefined} aria-pressed={asTabs ? undefined : value === t.id}
+    {tabs.map((t) => <Focusable key={t.id} focusKey={`${focusKey}:${t.id}`} id={panels ? `${focusKey}:${t.id}` : undefined} role={asTabs ? 'tab' : 'button'} className="px-pill fx-none"
+      aria={asTabs ? { selected: value === t.id, ...(panels ? { controls: `${focusKey}:${t.id}:panel` } : {}) } : undefined} aria-pressed={asTabs ? undefined : value === t.id}
       data={{ chosen: value === t.id }} label={t.ariaLabel} data-testid={t.testId} scroll={false} onEnter={() => onChange(t.id)}>
       {t.label}
     </Focusable>)}

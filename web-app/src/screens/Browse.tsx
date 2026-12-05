@@ -189,7 +189,7 @@ export function Browse() {
     <div className="page-pad browse-head px-browse-head">
       <FocusGroup focusKey="browse:filters" className="px-browse-bar" preferred={`browse:tab:${view}`}>
         <ScreenTop tools={<div className="px-chips">{onGrid && orderButton}{filterButton}</div>}>
-          <h1 className="px-browse-lib">{heading}</h1>
+          <h1 className="px-title">{heading}</h1>
           <PillTabs focusKey="browse:tab" label={`${heading} views`} tabs={TABS} value={view} onChange={(id) => setTab(id as BrowseTab)} />
         </ScreenTop>
       </FocusGroup>
