@@ -25,6 +25,7 @@ import { AwayFromHome, DisclaimerGate } from './screens/Gate'
 import { LoginGate } from './screens/GoogleLogin'
 import { InviteLanding } from './screens/Invite'
 import { Home } from './screens/Home'
+import { Search } from './screens/Search'
 import { SearchCollection } from './screens/SearchCollection'
 import { TitleScreen } from './screens/Title'
 import { Discover } from './screens/Discover'
@@ -45,11 +46,12 @@ const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ defa
 const Users = lazy(() => import('./screens/Users').then((m) => ({ default: m.Users })))
 const UserDetail = lazy(() => import('./screens/UserDetail').then((m) => ({ default: m.UserDetail })))
 // The big TV screens are chunks of their own, fetched once the app is idle so the first visit is instant.
+// (Search stays in the main bundle: the top bar's field navigates to it as the viewer types, and a route
+// still loading would hold that navigation back while the keys keep coming.)
 const screens = {
-  search: () => import('./screens/Search'), browse: () => import('./screens/Browse'),
+  browse: () => import('./screens/Browse'),
   live: () => import('./screens/LiveTV'), favorites: () => import('./screens/Favorites'),
 }
-const Search = lazy(() => screens.search().then((m) => ({ default: m.Search })))
 const Browse = lazy(() => screens.browse().then((m) => ({ default: m.Browse })))
 const LiveTV = lazy(() => screens.live().then((m) => ({ default: m.LiveTV })))
 const Favorites = lazy(() => screens.favorites().then((m) => ({ default: m.Favorites })))
