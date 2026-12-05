@@ -7,7 +7,7 @@ import { useUi } from './store/ui'
 import { useDock } from './player/dock'
 import { useVoice } from './lib/voiceSearch'
 import { guardFocus, reassertFocus } from './nav/focusGuard'
-import { bridgeOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseShellMessage, prepareMessage, shellViewport, titlePlay, type CssRect, type MiniPlayerCommandName, type ShellPlay, type StreamHubTVBridge } from './shellProtocol'
+import { bridgeOf, hostOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseShellMessage, prepareMessage, shellViewport, titlePlay, TOUCH_SHELL_VIEWPORT, webPlayerMessage, type CssRect, type MiniPlayerCommandName, type ShellHost, type ShellPlay, type StreamHubTVBridge } from './shellProtocol'
 
 /*
  * Shell mode: this web app inside the Android TV app (see shellProtocol.ts for the bridge). Every
@@ -17,10 +17,33 @@ import { bridgeOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseS
 export const shellBridge = (): StreamHubTVBridge | null => (typeof window === 'undefined' ? null : bridgeOf(window))
 export const inShell = (): boolean => shellBridge() !== null
 
+let host: ShellHost | undefined
+/** What the Android app runs on (null in a browser). Read once: it does not change while the page lives. */
+export function shellHost(): ShellHost | null {
+  const bridge = shellBridge()
+  if (!bridge) return null
+  if (host === undefined) { try { host = hostOf(bridge.capabilities()) } catch { host = 'tv' } }
+  return host
+}
+/** Inside the app on a TV: the remote, the TV's own player, phone control as a receiver. */
+export const inTvShell = (): boolean => shellHost() === 'tv'
+/**
+ * Inside the app on a phone or tablet: the touch layouts and the web player, as in the phone's browser,
+ * while the app keeps the session, Back, voice search and the system bars (see shellProtocol.ts).
+ */
+export const inTouchShell = (): boolean => { const h = shellHost(); return h === 'phone' || h === 'tablet' }
+
+/** On a phone or tablet: tells the app the web player went full screen or left it, started or stopped. */
+export function reportWebPlayer(active: boolean, playing: boolean): void {
+  const bridge = shellBridge()
+  if (!bridge || !inTouchShell() || typeof bridge.message !== 'function') return
+  try { bridge.message(webPlayerMessage(active, playing)) } catch { /* an older app: nothing to turn */ }
+}
+
 /** Asks the TV to play. True when the TV took it (its player opens over this page). */
 export function handOff(play: ShellPlay): boolean {
   const bridge = shellBridge()
-  if (!bridge) return false
+  if (!bridge || !inTvShell()) return false
   let taken: boolean
   try { taken = bridge.play(JSON.stringify(play)) === true } catch { taken = false }
   if (!taken) useUi.getState().toast('The TV could not start this.', 'error')
@@ -32,7 +55,7 @@ export function handOff(play: ShellPlay): boolean {
  * True when it was taken care of (handed over, or refused with a message); false outside the shell.
  */
 export function handOffUrl(to: string): boolean {
-  if (!inShell()) return false
+  if (!inTvShell()) return false
   const play = titlePlay(to, hasAudioConsent)
   if (!play) return false
   handOff(play)
@@ -50,7 +73,7 @@ let prepareTimer: ReturnType<typeof setTimeout> | undefined
  */
 export function prepareNativePlayback(id: string, sourceId?: string | null): void {
   const bridge = shellBridge()
-  if (!bridge || typeof bridge.prepare !== 'function') return
+  if (!bridge || !inTvShell() || typeof bridge.prepare !== 'function') return
   const json = prepareMessage(id, sourceId)
   clearTimeout(prepareTimer)
   if (!json) return
@@ -96,13 +119,16 @@ export function installShell(): void {
   const bridge = shellBridge()
   if (!bridge) return
   const root = document.documentElement
-  root.dataset.shell = 'android-tv'
+  const tv = inTvShell()
+  // A phone or tablet: the touch layouts (lib/layout.ts reads this) at the device's own width.
+  root.dataset.shell = tv ? 'android-tv' : 'android-touch'
+  if (!tv) root.dataset.shellHost = shellHost() ?? 'phone'
   // The layout a 1920×1080 desktop browser gets, whatever CSS width the TV's WebView reports.
   let meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta) }
   // The narrower of the two: a WebView that reports physical pixels for one of them still gets the right scale.
   const widths = [window.screen?.width, window.innerWidth].filter((w): w is number => typeof w === 'number' && w > 0)
-  meta.content = shellViewport(widths.length ? Math.min(...widths) : 0)
+  meta.content = tv ? shellViewport(widths.length ? Math.min(...widths) : 0) : TOUCH_SHELL_VIEWPORT
 
   window.streamhubShell = {
     // false only on the home screen with nothing to close: the TV then leaves the app.
@@ -134,8 +160,8 @@ export function installShell(): void {
     },
   }
 
-  // A remote always has a cursor (nav/focusGuard.ts).
-  guardFocus()
+  // A remote always has a cursor (nav/focusGuard.ts); a finger does not need one.
+  if (tv) guardFocus()
 
   // The TV signs in through its own pairing screen: a page with no session hands back to it.
   const signedOut = () => window.setTimeout(() => {

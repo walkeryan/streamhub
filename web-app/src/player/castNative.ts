@@ -1,4 +1,4 @@
-import { shellBridge } from '../shell'
+import { inTvShell, shellBridge } from '../shell'
 import { parseShellMessage, type StreamHubTVBridge } from '../shellProtocol'
 
 export interface CastPlayback {
@@ -28,7 +28,8 @@ interface ReceiverBridge extends StreamHubTVBridge {
   castCommand(payload: string): boolean
 }
 function bridge(): ReceiverBridge | null {
-  const b = shellBridge() as ReceiverBridge | null
+  // Phone control is a TV's: a phone or tablet running the app controls TVs, it is not one.
+  const b = inTvShell() ? shellBridge() as ReceiverBridge | null : null
   return b && typeof b.castState === 'function' && typeof b.castCommand === 'function' ? b : null
 }
 export const nativeCastAvailable = () => bridge() !== null

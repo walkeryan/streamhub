@@ -22,9 +22,13 @@ import com.streamhub.tv.core.data.auth.shellEntry
  * pop-up windows, no file or content access. `useWideViewPort` lets the web app's viewport meta set
  * the layout width (it asks for 1920 CSS pixels in the shell, see web-app/src/shell.ts), so the TV
  * gets the layout a 1920×1080 desktop browser gets rather than the ~960 px a TV WebView reports.
+ *
+ * [touch]: a phone or tablet (TouchShell.kt). The page asks for a device-width viewport there and plays
+ * in its own player, started by a tap (so media may start without a second gesture), and a long press
+ * in a text field gets the usual paste menu. Everything else is the same as on the TV.
  */
 @SuppressLint("SetJavaScriptEnabled")
-fun createShellWebView(context: Context): WebView = WebView(context).apply {
+fun createShellWebView(context: Context, touch: Boolean = false): WebView = WebView(context).apply {
     with(settings) {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -40,11 +44,13 @@ fun createShellWebView(context: Context): WebView = WebView(context).apply {
         allowContentAccess = false
         setGeolocationEnabled(false)
         // The web player never runs in the shell; nothing in the page should start sound on its own.
-        mediaPlaybackRequiresUserGesture = true
+        mediaPlaybackRequiresUserGesture = !touch
     }
-    isLongClickable = false
-    setOnLongClickListener { true }
-    isHapticFeedbackEnabled = false
+    if (!touch) {
+        isLongClickable = false
+        setOnLongClickListener { true }
+        isHapticFeedbackEnabled = false
+    }
     isVerticalScrollBarEnabled = false
     isHorizontalScrollBarEnabled = false
     overScrollMode = View.OVER_SCROLL_NEVER
@@ -72,6 +78,8 @@ class ShellWebController(
     private val handOver: (Session, (Boolean) -> Unit) -> Unit,
     private val onFailed: () -> Unit,
     private val onRendererGone: () -> Unit,
+    /** A phone or tablet: an address that is not the server's goes here (the browser). Null on the TV: it loads nowhere. */
+    private val openOutside: ((String) -> Unit)? = null,
 ) {
     private sealed interface Phase {
         data object Idle : Phase
@@ -135,8 +143,12 @@ class ShellWebController(
     val client = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val s = server ?: return true
-            // Only the paired server's pages load here; any other address loads nowhere.
-            return !mayLoad(s, request.url.toString())
+            val url = request.url.toString()
+            // Only the paired server's pages load here; any other address loads nowhere, or, on a phone
+            // or tablet, opens in the browser (only for a link someone followed, never for a page's redirect).
+            if (mayLoad(s, url)) return false
+            if (openOutside != null && request.isForMainFrame && (request.hasGesture() || !request.isRedirect) && originOf(url) != null) openOutside.invoke(url)
+            return true
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {

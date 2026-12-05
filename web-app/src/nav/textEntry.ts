@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { IME_HIDDEN_EVENT } from '../shellProtocol'
 import { useBackHandler } from './back'
 
@@ -15,7 +15,7 @@ type InputMode = 'text' | 'numeric' | 'search' | 'url' | 'none'
  * `inputProps` go on the `<input>`; `start` is what OK on the field does, `stop` ends editing.
  */
 export function useTextEntry(input: RefObject<HTMLInputElement | null>, opts: { readOnly?: boolean; inputMode?: Exclude<InputMode, 'none'> } = {}) {
-  const shell = inShell()
+  const shell = inTvShell()
   const [editing, setEditing] = useState(false)
   const start = useCallback(() => {
     const el = input.current

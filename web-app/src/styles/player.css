@@ -256,7 +256,7 @@
   }
   @keyframes pm-up { from { transform: translateY(2rem); opacity: 0; } }
   .pm-header { padding-top: 0.75rem; }
-  .pm-body { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .pm-body { padding-bottom: max(1rem, var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
 }
 
 /* ---------- stream information ---------- */
@@ -350,7 +350,7 @@
 .pstill .pupnext-btn { min-height: max(2.6rem, 44px); padding: 0 1.3rem; font-size: 0.9rem; }
 @media (max-width: 720px) {
   .pextras-skip, .pextras-card { right: 1rem; }
-  .pextras-skip { bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
+  .pextras-skip { bottom: calc(0.75rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
   .pextras-skip[data-chrome='true'] { bottom: calc(var(--player-bar, 9rem) + 0.5rem); }
   .pextras-card[data-chrome='true'] { bottom: calc(var(--player-bar, 9rem) + 0.5rem); }
   .pupnext-thumb { width: 7rem; }
@@ -360,8 +360,8 @@
 /* ---------- a phone, upright or on its side (data-compact, playerLayout.ts) ---------- */
 /* The picture dims under the controls, the transport sits in its middle, and the bars hug the edges. */
 .player-ui[data-compact]::before { content: ''; position: absolute; inset: 0; background: rgba(0,0,0,.32); pointer-events: none; }
-.player-ui[data-compact] .top { position: relative; gap: 0.25rem; padding: calc(0.375rem + env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) 2.5rem max(0.5rem, env(safe-area-inset-left)); }
-.player-ui[data-compact] .bottom { position: static; padding: 2.5rem max(0.75rem, env(safe-area-inset-right)) calc(0.375rem + env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left)); gap: 0; }
+.player-ui[data-compact] .top { position: relative; gap: 0.25rem; padding: calc(0.375rem + var(--shell-inset-top, env(safe-area-inset-top))) max(0.5rem, var(--shell-inset-right, env(safe-area-inset-right))) 2.5rem max(0.5rem, var(--shell-inset-left, env(safe-area-inset-left))); }
+.player-ui[data-compact] .bottom { position: static; padding: 2.5rem max(0.75rem, var(--shell-inset-right, env(safe-area-inset-right))) calc(0.375rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))) max(0.75rem, var(--shell-inset-left, env(safe-area-inset-left))); gap: 0; }
 .player-ui[data-compact] .ptitle-main { font-size: 1.0625rem; }
 .player-ui[data-compact] .ptitle-line { font-size: 0.8125rem; }
 .player-ui[data-compact] .ptimeline { gap: 0.625rem; }
@@ -387,7 +387,7 @@
 .player[data-compact] > .seek-hint { font-size: 1.0625rem; }
 .player[data-compact] > .seek-hint .seek-ring { width: 4.25rem; height: 4.25rem; }
 .player[data-compact] > .seek-hint .seek-ring svg { width: 2.5rem; height: 2.5rem; }
-.player[data-compact] > .player-flash { top: calc(env(safe-area-inset-top) + 4.25rem); }
+.player[data-compact] > .player-flash { top: calc(var(--shell-inset-top, env(safe-area-inset-top)) + 4.25rem); }
 .player[data-compact] > .osd { left: 0.75rem; right: 0.75rem; }
 .player[data-compact] > .numpad { right: 0.75rem; }
 /* On its side a phone has little height: the bars give up most of their padding. */

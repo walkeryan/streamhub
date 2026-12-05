@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTitleRecap, type TitleRecap } from '../../api/titleExtras'
 import { Icon, Section } from '../../ds'
 import { FocusGroup, Focusable } from '../../nav/Focusable'
-import { inShell } from '../../shell'
+import { inTvShell } from '../../shell'
 
 /** Whether a recap adds anything over the overview the page already shows. */
 export function recapWorthShowing(recap: TitleRecap | undefined, overview: string | null | undefined): recap is TitleRecap {
@@ -25,7 +25,7 @@ export function RecapSection({ id, overview, ready }: { id: string; overview?: s
   const bodyId = `recap-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`
   const wiki = data.source === 'wikipedia'
   // The TV app opens nothing outside the hub: the credit is text there, a link elsewhere.
-  const linked = !!data.source_url && !inShell()
+  const linked = !!data.source_url && !inTvShell()
   return (
     <Section className="tp-section tp-recap" title="Full plot" meta={open ? undefined : 'Contains spoilers'} testId="title-recap">
       <FocusGroup focusKey="title:recap" className="tp-recap-group" label="Full plot">
@@ -43,7 +43,7 @@ export function RecapSection({ id, overview, ready }: { id: string; overview?: s
               <p className="tp-recap-credit" data-testid="title-recap-credit">
                 {wiki ? 'From Wikipedia' : `From ${data.source_label}`}
                 {data.source_title && <>{' · '}{linked ? <a href={data.source_url!} target="_blank" rel="noopener noreferrer">{data.source_title}</a> : data.source_title}</>}
-                {data.license && <>{' · '}{data.license_url && !inShell() ? <a href={data.license_url} target="_blank" rel="noopener noreferrer license">{data.license}</a> : data.license}</>}
+                {data.license && <>{' · '}{data.license_url && !inTvShell() ? <a href={data.license_url} target="_blank" rel="noopener noreferrer license">{data.license}</a> : data.license}</>}
               </p>
             )}
           </div>

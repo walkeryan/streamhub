@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Tile } from '../api/types'
 import type { OverflowItem } from '../ds'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { useLongPress, type LongPressProps } from './longPress'
 
 /**
@@ -33,7 +33,7 @@ export const usePlayOnUi = create<PlayOnUi>((set) => ({
 }))
 
 /** Inside the Android TV app this device only receives: it never offers to play somewhere else. */
-export const canPlayOn = (): boolean => !inShell()
+export const canPlayOn = (): boolean => !inTvShell()
 
 /** Open the sheet for `request` (from a menu entry, say). Nothing happens inside the TV app. */
 export function openPlayOn(request: PlayOnRequest): void {

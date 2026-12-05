@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react'
 import { usePlayback } from './usePlayback'
 import { useChannelAudio } from './channelAudio'
 import { useUi } from '../store/ui'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { CanvasPicture } from './CanvasPicture'
 import { NO_POSTER } from './poster'
 
@@ -29,12 +29,12 @@ export function Preview({ channelId, off, onTurnOn }: {
     [channelId, audio.request, first],
   )
   const unavailable = !!channelId && audio.blocked && !audio.query.isPending && !first
-  const { state, error, desc } = usePlayback(ref, req, { muted: true, report: false, canvasAudio: canvas && !inShell() ? canvasAudioRef : undefined })
+  const { state, error, desc } = usePlayback(ref, req, { muted: true, report: false, canvasAudio: canvas && !inTvShell() ? canvasAudioRef : undefined })
   return (
     <div style={{ position: 'relative', aspectRatio: '16/9', width: 'min(100%, calc((100dvh - var(--bar-h, 0px) - 19rem) * 16 / 9))', minWidth: 'min(100%, 20rem)', background: '#000', borderRadius: 'var(--radius-lg)', overflow: 'hidden' }} data-testid="live-preview" data-state={state}>
       <audio ref={canvasAudioRef} muted hidden />
       <video ref={ref} muted playsInline poster={NO_POSTER} loop aria-label="Channel preview" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-      {canvas && !inShell() && channelId && <CanvasPicture key={channelId} videoRef={ref} audioRef={desc?.canvas ? canvasAudioRef : undefined} fit="contain" />}
+      {canvas && !inTvShell() && channelId && <CanvasPicture key={channelId} videoRef={ref} audioRef={desc?.canvas ? canvasAudioRef : undefined} fit="contain" />}
       {(state === 'resolving' || state === 'loading' || state === 'buffering' || state === 'reconnecting') && channelId && (
         <div className="grid place-items-center" style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.45)', color: '#fff' }} role="status">
           {state === 'reconnecting' ? 'Reconnecting…' : state === 'buffering' ? 'Buffering…' : 'Tuning…'}

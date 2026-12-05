@@ -36,6 +36,8 @@ class ShellBridge(
     private val onAttention: (kind: String, on: Boolean) -> Unit = { _, _ -> },
     /** Main thread. A native screen the page asks for: `tv_settings` or `phone_control`. */
     private val onOpenNative: (kind: String) -> Unit = {},
+    /** Main thread. A phone or tablet's web player went full screen or left it, started or stopped (see [parseWebPlayer]). */
+    private val onWebPlayer: (WebPlayerState) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -67,7 +69,8 @@ class ShellBridge(
     /**
      * A `{"v":1,"kind":…}` message from the page: `mini_player_command`, the web app's mini player bar
      * (see [parseMiniPlayerCommand]), `voice_command`, its microphone button (see [parseVoiceCommand]), or
-     * `keep_clear`, the page's rects for the picture-in-picture window to avoid (see [parseKeepClear]).
+     * `keep_clear`, the page's rects for the picture-in-picture window to avoid (see [parseKeepClear]), or
+     * `web_player`, a phone or tablet's own web player (see [parseWebPlayer]).
      * False when refused or of an unknown kind.
      */
     @JavascriptInterface
@@ -79,6 +82,10 @@ class ShellBridge(
         }
         parseVoiceCommand(json)?.let { command ->
             main.post { if (pageAllowed()) onVoiceCommand(command) }
+            return true
+        }
+        parseWebPlayer(json)?.let { state ->
+            main.post { if (pageAllowed()) onWebPlayer(state) }
             return true
         }
         parseKeepClear(json)?.let { report ->
