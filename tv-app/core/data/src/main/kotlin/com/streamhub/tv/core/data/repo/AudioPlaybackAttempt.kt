@@ -3,6 +3,7 @@ package com.streamhub.tv.core.data.repo
 import com.streamhub.tv.core.data.model.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import com.streamhub.tv.core.data.perf.LaunchTimeline
 
 sealed interface AudioPlaybackAttempt {
     data class Choice(val request: PlaybackRequest, val options: PlaybackOptions) : AudioPlaybackAttempt
@@ -37,6 +38,7 @@ suspend fun audioPlaybackAttempt(
     if (preflight && (request.id.startsWith("tmdb:") || request.id.startsWith("lib:") || channel)) {
         val choices = options(request.id, request.sourceId)
         currentCoroutineContext().ensureActive()
+        LaunchTimeline.mark("options")
         if (choices.options.isNotEmpty()) {
             val best = choices.options.firstOrNull { it.variantId == choices.automaticVariantId }
                 ?: choices.options.firstOrNull { it.preferredAudioAvailable }
@@ -49,5 +51,6 @@ suspend fun audioPlaybackAttempt(
     currentCoroutineContext().ensureActive()
     val descriptor = resolve(selected)
     currentCoroutineContext().ensureActive()
+    LaunchTimeline.mark("resolved")
     return AudioPlaybackAttempt.Ready(descriptor, selected)
 }

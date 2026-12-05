@@ -21,6 +21,7 @@ import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
 import com.streamhub.tv.core.data.auth.shellEntry
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
+import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MiniPlayerCommand
@@ -77,6 +78,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LaunchTimeline.mark("activity_create")
         // PlayerViewModel reads the key from its SavedStateHandle, which an activity fills from its extras.
         val key = intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
         CastReceiver.attach(coordinator.requestFor(key)?.id)

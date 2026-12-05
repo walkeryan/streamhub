@@ -84,6 +84,7 @@ import com.streamhub.tv.core.data.model.PlaybackDescriptor
 import com.streamhub.tv.core.data.model.PlaybackMode
 import com.streamhub.tv.core.data.repo.ChannelListCache
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
+import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.player.CaptionAppearance
 import com.streamhub.tv.core.player.AspectMode
 import com.streamhub.tv.core.player.PlayerFactory
@@ -285,7 +286,7 @@ class PlayerViewModel @Inject constructor(
     /** The paired server, for a scrub thumbnail address given relative to it. */
     var serverUrl: String? = null
         private set
-    val player: StreamHubPlayer = playerFactory.create()
+    val player: StreamHubPlayer = playerFactory.create().also { LaunchTimeline.mark("player_built") }
 
     private val _state = MutableStateFlow(PlayerScreenState())
     val state: StateFlow<PlayerScreenState> = _state.asStateFlow()
