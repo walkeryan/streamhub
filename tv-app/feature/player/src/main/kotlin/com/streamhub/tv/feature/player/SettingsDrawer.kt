@@ -129,6 +129,8 @@ internal data class SettingsModel(
     val autoplay: Boolean? = null,
     /** The profile's "Back shrinks to mini player"; null hides it (this player cannot minimise). */
     val backMinimises: Boolean? = null,
+    /** "Mini player": shrink into picture-in-picture (the overlay no longer has its own button). */
+    val miniPlayer: Boolean = false,
     val aspectLabel: String = "",
     val sleepOptions: List<Int?> = emptyList(),
     val sleepMinutes: Int? = null,
@@ -156,6 +158,7 @@ internal class SettingsActions(
     val onQuality: (QualityRow) -> Unit = {},
     val onToggleAutoplay: () -> Unit = {},
     val onToggleBackMinimises: () -> Unit = {},
+    val onMiniPlayer: () -> Unit = {},
     val onAspect: () -> Unit = {},
     val onSleep: (Int?) -> Unit = {},
     val onWatchTogether: () -> Unit = {},
@@ -355,6 +358,7 @@ private fun Menu(
     Divider()
     // A room for whatever is playing, with this TV as its host (the web player's "Watch together").
     if (m.watchTogether) GlassRow("Watch together", a.onWatchTogether, row, icon = GlassIcons.People)
+    if (m.miniPlayer) GlassRow("Mini player", a.onMiniPlayer, row, icon = GlassIcons.Minimise)
     if (m.canSaveScene) GlassRow("Save a scene", a.onSaveScene, row, icon = GlassIcons.Download)
     if (m.recording) GlassRow("Report a recording issue", a.onReport, row, icon = GlassIcons.Info)
     // What is on, as a small card over the picture: box art, year, cast, a few lines of the story.

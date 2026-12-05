@@ -129,7 +129,7 @@ class QualityAndAboutUiTest {
         press(Key.DirectionCenter)
         assertEquals(1, opened)
         // The other round buttons sit beside it, and Down goes to the timeline.
-        press(Key.DirectionRight); rule.onNodeWithContentDescription("Audio · English").assertIsFocused()
+        press(Key.DirectionRight); rule.onNodeWithContentDescription("Subtitles · Off").assertIsFocused()
         press(Key.DirectionDown); rule.onNodeWithContentDescription("Timeline", substring = true).assertIsFocused()
     }
 
