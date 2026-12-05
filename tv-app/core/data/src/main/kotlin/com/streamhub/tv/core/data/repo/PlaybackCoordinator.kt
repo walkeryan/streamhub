@@ -44,6 +44,8 @@ class PlaybackCoordinator @Inject constructor(
     private val api: StreamHubApi,
     private val launcher: DeepLinkLauncher,
     private val sessions: SessionStore,
+    /** Options asked when a title got focus (see [prepare]); Play takes them from here. */
+    val prewarm: PlaybackPrewarm,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cache = ConcurrentHashMap<String, PlaybackDescriptor>()
@@ -82,6 +84,13 @@ class PlaybackCoordinator @Inject constructor(
         submit(request.copy(variantId = variantId, allowUnverifiedAudio = confirmed), preflight = false, expectedOwner=choiceOwner ?: return)
     }
 
+    /**
+     * A title got focus in the web app (the bridge's `prepare()`), in the native browse screens, or is
+     * the Up next card's: what Play would ask first is asked now (see [PlaybackPrewarm]). Nothing that
+     * starts a stream or counts a play. False when there is nothing to prepare.
+     */
+    fun prepare(request: PlaybackRequest): Boolean = prewarm.prepare(request)
+
     fun cancelPending() { inFlight?.cancel(); choiceOwner=null }
 
     /** "Try again" on the error dialog. A no-op once the failure has been dismissed or superseded. */
@@ -101,6 +110,7 @@ class PlaybackCoordinator @Inject constructor(
         val stop=stopActive
         stop?.invoke()
         cache.clear(); requests.clear(); lastFailed = null
+        prewarm.clear()
         if(activeOwner==owner) { activeOwner=null; stopActive=null }
     }
 
@@ -111,7 +121,7 @@ class PlaybackCoordinator @Inject constructor(
             try {
                 val owner=sessions.current().catalogScope()
                 if(expectedOwner != null && expectedOwner != owner) return@launch
-                val result=audioPlaybackAttempt(request, preflight, api::playbackOptions, api::resolve, {
+                val result=audioPlaybackAttempt(request, preflight, prewarm::options, api::resolve, {
                     currentCoroutineContext().ensureActive()
                     if(sessions.current().catalogScope()!=owner) throw CancellationException("Profile changed")
                     stopActive?.invoke()

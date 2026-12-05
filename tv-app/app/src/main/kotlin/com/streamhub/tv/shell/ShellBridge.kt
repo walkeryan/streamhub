@@ -5,6 +5,7 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
 import com.streamhub.tv.core.data.auth.WebTokenBroker
+import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.feature.player.MiniPlayerCommand
 
 /**
@@ -20,6 +21,8 @@ class ShellBridge(
     private val pageAllowed: () -> Boolean,
     private val onCast: (CastAction) -> Unit = {},
     private val onPlay: (ShellPlay) -> Unit,
+    /** Main thread. A title got focus: what Play needs first is fetched ahead (see PlaybackPrewarm). */
+    private val onPrepare: (PlaybackRequest) -> Unit = {},
     private val onSignedOut: (reason: String?) -> Unit,
     /** Main thread. A mini player bar button; true when a player in picture-in-picture took it. */
     private val onMiniPlayerCommand: (MiniPlayerCommand) -> Boolean = { false },
@@ -35,6 +38,17 @@ class ShellBridge(
         val parsed = json?.let(::parseShellPlay) ?: ParsedPlay.Rejected("empty")
         if (parsed !is ParsedPlay.Ok) { Log.w(TAG, "play() refused: ${(parsed as ParsedPlay.Rejected).reason}"); return false }
         main.post { if (pageAllowed()) onPlay(parsed.play) }
+        return true
+    }
+
+    /**
+     * The page's title (or Continue Watching tile) got focus. Cheap and safe to call on every focus:
+     * only `GET /playback/options` is fetched ahead, never a resolve (no stream lease, no counted play).
+     */
+    @JavascriptInterface
+    fun prepare(json: String?): Boolean {
+        val request = json?.let(::parseShellPrepare) ?: return false
+        main.post { if (pageAllowed()) onPrepare(request) }
         return true
     }
 

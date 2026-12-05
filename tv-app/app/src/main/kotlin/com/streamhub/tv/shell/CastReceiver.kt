@@ -68,3 +68,18 @@ object CastReceiver {
         }.toString()
     }
 }
+
+/**
+ * Whether the player now shows what [action] asked for, so the phone is told "ok": the requested title
+ * playing ([requestedTitle] is the title the open player was started for), nothing playing after a
+ * stop, the title playing or paused, or within 2.5 s of where a seek asked to go.
+ */
+fun castApplied(action: CastAction, shown: MiniPlayerInfo?, requestedTitle: String?): Boolean = when (action.action) {
+    "load" -> action.id != null && action.id == requestedTitle && shown?.playing == true
+    "stop" -> shown == null
+    "play" -> shown?.id == action.id && shown?.playing == true
+    "pause" -> shown?.id == action.id && shown?.playing == false
+    "seek" -> shown != null && shown.id == action.id && action.position != null &&
+        kotlin.math.abs(shown.positionMs - action.position.coerceAtMost(shown.durationMs ?: Long.MAX_VALUE)) < 2500
+    else -> false
+}

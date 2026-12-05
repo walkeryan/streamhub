@@ -65,12 +65,23 @@ Version 1:
 | `signedOut(reason)` | The web app has no session any more |
 | `capabilities(): string` | `{"bridge":1,"shell":"1.2.0","version_code":7,"native_playback":true,"hdr":[…],"video_codecs":[…],"audio_passthrough":[…]}` |
 | `deliverToken(id, json)` | The answer to a token request: `{"access","profile"}`, or `null` |
+| `prepare(json): boolean` | Instant start: a title that may be played next (a focused tile, the title page). `{"v":1,"kind":"title","id","source_id"?}`, read like `play()` (`parseShellPrepare`); only `tmdb:` and `lib:` titles without a chosen copy are taken, false for anything else. Never a play (below). Capabilities say `"prepare":true`; the web app calls it through `prepareNativePlayback(id, sourceId?)` (`web-app/src/shell.ts`) after 350 ms of focus |
 
 | TV → page (`window.streamhubShell`) | |
 |---|---|
 | `back(): boolean` | One press of Back (above) |
 | `token(id, rejected)` | Asks for a current access token. The web app refreshes first when its token has expired or is the one the server just refused (`rejected`), and answers through `deliverToken` with the same id |
 | `playbackEnded()` | The player closed: the page reads progress on tiles again; screen and focus are where they were |
+
+`prepare()` gets the TV ready without starting anything the hub counts. `POST /playback/resolve` admits
+the stream against the person's stream limit (and makes this TV's previous stream give way), counts the
+play, asks the source for its stream and issues a stream token, so it is never made before Play.
+What is prepared is only what Play asks first: `GET /playback/options` (read-only; it may probe a file
+once, never taking a viewer's connection), kept for 60 s per person and session and dropped on a switch
+of person (`PlaybackPrewarm`). The TV also builds an idle player engine and reads its decoder lists off
+the main thread (`PlayerFactory.warm`); once Play has resolved, the title starts loading on that engine
+at its resume position while the player screen is still opening (`PlayerFactory.preload`). A cast
+`load` from the phone takes the same path.
 
 Nothing that arrives from the page is used as an address: `play()` carries only the inputs to a
 resolve, and the TV resolves them itself through the API with `client=android_tv` and the web app's
@@ -90,6 +101,17 @@ The player's API calls (resolve, progress, room descriptor, buffer leases) carry
 web app handed over. On a 401 the HTTP client asks the web app for a current one and repeats the call
 once (`createStreamHubHttpClient(webTokens = …)`); progress reports, which carry their token outside
 the bearer plugin, do the same. The TV never calls `/auth/refresh` itself.
+
+### Launch timing
+
+Every Play (bridge, cast `load`, Up next) logs one line from the press to the first frame, step by step
+(`LaunchTimeline`): `adb logcat -s StreamHubLaunch`. Debug builds also have a bench that presses Play
+repeatedly against a stand-in hub without the web app:
+
+```bash
+adb shell am start -n com.streamhub.tv.debug/com.streamhub.tv.bench.LaunchBenchActivity \
+  --es server http://10.0.2.2:8799 --es id lib:bench:1 --ei runs 6 [--el prepare_ms 800] [--ez warm false]
+```
 
 ## Build
 

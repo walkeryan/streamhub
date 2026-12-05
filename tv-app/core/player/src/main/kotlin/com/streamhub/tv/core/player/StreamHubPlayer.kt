@@ -123,6 +123,7 @@ class StreamHubPlayer(
     private val reportProgress: Boolean = true,
     private val handleAudioFocus:Boolean=true,
     private val allowLiveReconnect:Boolean=true,
+    engine: PlayerEngine? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
@@ -143,39 +144,9 @@ class StreamHubPlayer(
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private val httpFactory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(10_000)
-        .setReadTimeoutMs(LoadingPolicy.READ_TIMEOUT_MS)
-        .setUserAgent(DEFAULT_UA)
-
-    private val mediaSourceFactory = DefaultMediaSourceFactory(
-        httpFactory,
-        // A 4K Blu-ray's Dolby Vision this TV has no decoder for plays as the HDR10 picture it carries (DolbyVisionBaseLayer).
-        BaseLayerExtractorsFactory(streamExtractors()) { DolbyVisionBaseLayer.deviceDecodes(context, it) },
-    )
-        .setLoadErrorHandlingPolicy(RefusalAwareLoadErrorPolicy(6))
-
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
-        .setRenderersFactory(
-            // An FFmpeg audio decoder (if bundled, see README) plays only what the TV's own decoders
-            // and passthrough cannot, e.g. DTS. No-op without one.
-            SoftwareAudioRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
-        )
-        .setMediaSourceFactory(mediaSourceFactory)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    LoadingPolicy.BUFFER_MS,
-                    LoadingPolicy.BUFFER_MS,
-                    LoadingPolicy.START_AFTER_MS,
-                    LoadingPolicy.START_AFTER_STALL_MS,
-                )
-                .build(),
-        )
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), handleAudioFocus)
-        .setHandleAudioBecomingNoisy(true)
-        .build()
+    /** The ExoPlayer side; a warmed (or preloaded) one when [PlayerFactory] had it ready. */
+    private val engine: PlayerEngine = engine ?: PlayerEngine(context, handleAudioFocus)
+    val exoPlayer: ExoPlayer = this.engine.exo
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -196,8 +167,6 @@ class StreamHubPlayer(
                 else if (current?.live == true && allowLiveReconnect) scheduleReconnect("Stream ended") else if(current?.live==true) _state.value=_state.value.copy(error="Stream ended. Start a new pair.") else report(PlaybackState.STOPPED)
             }
         }
-
-        override fun onRenderedFirstFrame() { LaunchTimeline.finish() }
 
         override fun onPlayerError(error: PlaybackException) {
             val d = current
@@ -255,10 +224,7 @@ class StreamHubPlayer(
             if(progressOwner?.let {!sameSwitchSession(it,latest)}==true) progressOwner=null
         }}
         exoPlayer.addListener(listener)
-        // Subtitles off by default; user enables from the Menu overlay.
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .build()
+        // Subtitles off by default (PlayerEngine); the viewer turns them on from the Menu overlay.
         // The session's token is renewed by the player itself while it plays (see PlayerToken.kt): the
         // page that owns the session is hidden behind it and cannot be relied on to answer.
         tokenJob = scope.launch {
@@ -297,20 +263,17 @@ class StreamHubPlayer(
         scope.launch { renewToken() }
         mediaEpoch++;trackRevision++;audioApproval.clear();requestedPreferredAudio=null
         wantsPlayback=true;waitingForAudio=needsRuntimeAudioCheck(d.audioLanguageRequired,d.preferredAudioLanguages)
-        exoPlayer.playWhenReady=false
-        exoPlayer.trackSelectionParameters=exoPlayer.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .setPreferredAudioLanguages(*d.preferredAudioLanguages.toTypedArray()).build()
         reconnectJob?.cancel()
         _state.value = _state.value.copy(error = null, refusal = null, incompatibleVariant = null, incompatibleHevc = true, codecFailure = false, reconnectAttempt = 0,audioBlocked=false,audioNotice=null,audioTracks=emptyList(),ended=false)
-        httpFactory.setDefaultRequestProperties(d.headers.filterKeys { !it.equals("User-Agent", true) })
-        httpFactory.setUserAgent(d.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: DEFAULT_UA)
-        val item = MediaItemMapper.toMediaItem(d)
-        // A growing playlist started without a position would open at its newest end.
-        if (MediaItemMapper.pinsPosition(d)) exoPlayer.setMediaItem(item, startPositionMs.coerceAtLeast(0))
-        else if (d.live || startPositionMs <= 0) exoPlayer.setMediaItem(item) else exoPlayer.setMediaItem(item, startPositionMs)
-        exoPlayer.prepare()
+        // Loaded already while the player screen opened (PlayerFactory.preload): it carries on from there.
+        val preloaded = engine.takePreloaded(d, startPositionMs)
+        if (!preloaded) engine.load(d, startPositionMs)
         updatingMedia=false
+        if (preloaded) {
+            // What happened before this player listened: its state and tracks are taken as they are now.
+            listener.onTracksChanged(exoPlayer.currentTracks)
+            listener.onPlaybackStateChanged(exoPlayer.playbackState)
+        }
         exoPlayer.playWhenReady = !waitingForAudio
         enforceAudioLanguage()
         startProgressLoop()
@@ -531,6 +494,9 @@ class StreamHubPlayer(
      * episode taken), so the final report marks it watched instead of leaving a resume position.
      */
     fun stop(completed: Boolean = false) {
+        // Nothing of this player's is playing yet: the engine may hold a preload (PlayerFactory.preload)
+        // that the next play() takes, so it is left alone.
+        if (current == null && engine.preloaded != null) { wantsPlayback=false; return }
         cancelReports()
         report(PlaybackState.STOPPED, completed)
         progressOwner=null
