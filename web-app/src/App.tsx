@@ -38,6 +38,7 @@ import { ShellPlay } from './screens/ShellPlay'
 import { inShell, useShellAttention } from './shell'
 import { ShortcutHelp } from './player/ShortcutHelp'
 import { PlayerHost } from './player/PlayerHost'
+import { PlayOnHost } from './cast/PlayOnHost'
 
 const Sports = lazy(() => import('./screens/Sports').then((m) => ({ default: m.Sports })))
 const ForYou = lazy(() => import('./screens/ForYou').then(m => ({ default: m.ForYou })))
@@ -211,6 +212,7 @@ export function App() {
           </Route>
         </Routes>
         <PlayerHost key={`player:${profile.id}`} />
+        <PlayOnHost key={`play-on:${profile.id}`} />
         {who.open && switchable.data && <WhoIsWatching users={switchable.data} />}
       </Suspense>
     )

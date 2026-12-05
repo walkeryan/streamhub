@@ -17,7 +17,7 @@ const ALL: Permission[] = [
 ]
 const WATCH: Permission[] = ['watch.library', 'watch.vod', 'watch.live']
 const FAMILY: Permission[] = [...WATCH, 'rooms.join', 'rooms.create', 'recordings.view', 'recordings.schedule', 'requests.create', 'requests.auto_approve', 'remote.access', 'users.invite']
-const OPEN: Limits = { max_streams: null, rating_ceiling_movie: null, rating_ceiling_tv: null, allow_unrated: true }
+const OPEN: Limits = { max_streams: null, rating_ceiling_movie: null, rating_ceiling_tv: null, allow_unrated: true, iptv: true, max_iptv_streams: null }
 const MOVIE = ['G', 'PG', 'PG-13', 'R', 'NC-17'], TV = ['TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA']
 
 interface StoredUser extends User {
@@ -255,7 +255,9 @@ const cleanLimits = (raw: unknown): Partial<Limits> | null => {
   const okStreams = l.max_streams === undefined || l.max_streams === null || (Number.isInteger(l.max_streams) && (l.max_streams as number) >= 1 && (l.max_streams as number) <= 100)
   const okMovie = l.rating_ceiling_movie === undefined || l.rating_ceiling_movie === null || MOVIE.includes(l.rating_ceiling_movie as string)
   const okTv = l.rating_ceiling_tv === undefined || l.rating_ceiling_tv === null || TV.includes(l.rating_ceiling_tv as string)
-  return okStreams && okMovie && okTv ? (l as Partial<Limits>) : null
+  const okIptv = l.iptv === undefined || typeof l.iptv === 'boolean'
+  const okIptvStreams = l.max_iptv_streams === undefined || l.max_iptv_streams === null || (Number.isInteger(l.max_iptv_streams) && (l.max_iptv_streams as number) >= 1 && (l.max_iptv_streams as number) <= 100)
+  return okStreams && okMovie && okTv && okIptv && okIptvStreams ? (l as Partial<Limits>) : null
 }
 const wider = (db: Db, a: StoredUser, b: StoredUser) => { const held = permissionsOf(db, b); return permissionsOf(db, a).some((p) => !held.includes(p)) }
 const switchable = (db: Db) => db.users.filter((u) => u.status === 'active' && sharedOf(db, u))

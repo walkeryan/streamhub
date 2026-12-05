@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
 
 /**
  * Carries out one phone command on this TV (what `MainActivity.receiveCast` did inline): a load closes
@@ -21,6 +20,7 @@ class CastCommandRunner(
     private val play: (ShellPlay) -> Unit,
     private val castControl: () -> ((CastAction) -> Boolean)?,
     private val pollMs: Long = 120,
+    private val beforeLoad: (ShellPlay) -> Unit = {},
 ) {
     fun run(action: CastAction) {
         if (!CastReceiver.begin(action)) return
@@ -28,6 +28,7 @@ class CastCommandRunner(
             val result = withTimeoutOrNull(if (action.play != null) 85_000L else 6_000L) {
                 val load = action.play
                 if (load != null) {
+                    beforeLoad(load)
                     if (playerState.value != NativePlayer.None) {
                         closeOpenPlayer()
                         playerState.first { it == NativePlayer.None }
@@ -45,15 +46,6 @@ class CastCommandRunner(
     }
 
     private fun applied(action: CastAction): Boolean {
-        val shown = CastReceiver.info
-        return when (action.action) {
-            "load" -> CastReceiver.playingRequestedTitle(action)
-            "stop" -> shown == null
-            "play" -> shown?.id == action.id && shown?.playing == true
-            "pause" -> shown?.id == action.id && shown?.playing == false
-            "seek" -> shown != null && shown.id == action.id &&
-                abs(shown.positionMs - action.position!!.coerceAtMost(shown.durationMs ?: Long.MAX_VALUE)) < 2500
-            else -> false
-        }
+        return castApplied(action, CastReceiver.info, CastReceiver.requestedTitle)
     }
 }

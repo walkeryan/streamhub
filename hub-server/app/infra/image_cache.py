@@ -55,6 +55,30 @@ class ImageCache:
         content_type, _, mark = head.decode("latin-1").partition("\t")
         return body, content_type, mark == "fit"
 
+    async def has(self, source_id: str, url: str) -> bool:
+        """An entry within its age limit exists (read nothing, touch nothing)."""
+        if self._max_bytes <= 0:
+            return False
+        return await asyncio.to_thread(self._fresh, self._path(source_id, url))
+
+    def _fresh(self, path: Path) -> bool:
+        try:
+            return time.time() - path.stat().st_mtime <= self._max_age_s
+        except OSError:
+            return False
+
+    async def usage(self) -> tuple[int, int]:
+        """(bytes on disk, the cap)."""
+        if self._size is None:
+            self._size = await asyncio.to_thread(self._count)
+        return self._size, self._max_bytes
+
+    def _count(self) -> int:
+        try:
+            return sum(st.st_size for _, st in self._stats())
+        except OSError:
+            return 0
+
     async def put(self, source_id: str, url: str, body: bytes, content_type: str, *, fitted: bool = False) -> None:
         head = content_type.replace("\n", " ").replace("\r", " ").replace("\t", " ").encode("latin-1", "replace")
         data = head + (b"\tfit" if fitted else b"") + b"\n" + body

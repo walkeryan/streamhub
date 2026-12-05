@@ -30,6 +30,7 @@ import { SPEEDS, loadPrefs, nextSpeed, nextVolume, savePrefs, speedLabel, type P
 import { useSeekControl } from '../player/useSeekControl'
 import { chosenQuality, loadQuality, qualityOptions, saveQuality, savingData, type QualityHeight } from '../player/quality'
 import { busyHeading, busyLines } from '../player/sourceBusy'
+import { useRemotePlayerHandle } from '../player/remotePlayer'
 import { RecordingIssueDialog } from '../recordings/RecordingIssueDialog'
 import { saveLiveBookmark } from '../player/liveBookmark'
 import { LocalBufferControls, type LiveSeek } from '../player/LocalBufferControls'
@@ -756,6 +757,17 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
     } catch { /* artwork this browser will not take */ }
     return () => { navigator.mediaSession.metadata = null }
   }, [sessionTitle, sessionSubtitle, artwork])
+  // Another of this account's devices may have started this here and drive it as a remote (cast/WebReceiver).
+  useRemotePlayerHandle({
+    snapshot: () => ({
+      id: activeId.current, title: sessionTitle, poster: artwork, playing: !!videoRef.current && !videoRef.current.paused,
+      position_ms: Math.max(0, Math.round(positionMs)), duration_ms: !live && duration > 0 ? Math.round(duration * 1000) : null, live, state,
+    }),
+    play: () => apiRef.current.run({ type: 'play' }),
+    pause: () => apiRef.current.run({ type: 'pause' }),
+    seek: (ms) => { if (!live) apiRef.current.seek.seekNow(ms / 1000) },
+    stop: () => exit(),
+  })
 
   // Back: close an overlay (leaving the control bar also hides it), then hide the controls, then leave.
   // Live with a previous channel: a second Back within BACK_TWICE_MS returns to that channel instead of leaving.

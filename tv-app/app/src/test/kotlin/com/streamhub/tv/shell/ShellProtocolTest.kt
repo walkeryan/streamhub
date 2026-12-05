@@ -290,4 +290,26 @@ class ShellProtocolTest {
         val on = StreamHubJson.parseToJsonElement(capabilitiesJson("1.4.1", 22, emptyList(), emptyList(), emptyList(), voiceSearch = true)) as JsonObject
         assertEquals(true, on["voice_search"]!!.jsonPrimitive.content.toBoolean())
     }
+
+    // ---- Prepare (instant start) ----------------------------------------------------------------
+
+    @Test fun capabilitiesSayThatTitlesCanBePrepared() {
+        val c = StreamHubJson.parseToJsonElement(capabilitiesJson("1.5.0", 30, emptyList(), emptyList(), emptyList())) as JsonObject
+        assertEquals(true, c["prepare"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test fun prepareTakesATitleAndItsSourceOnly() {
+        val r = parseShellPrepare("""{"v":1,"kind":"title","id":"tmdb:movie:603","source_id":"plex-home"}""")
+        assertEquals("tmdb:movie:603", r?.id)
+        assertEquals("plex-home", r?.sourceId)
+        assertEquals("lib:plex:9", parseShellPrepare("""{"v":1,"kind":"title","id":"lib:plex:9"}""")?.id)
+    }
+
+    @Test fun prepareRefusesWhatHasNothingToPrepare() {
+        assertEquals(null, parseShellPrepare("""{"v":1,"kind":"room","room_code":"abc234","member_token":"mt.abc-123"}"""))
+        assertEquals(null, parseShellPrepare("""{"v":1,"kind":"title","id":"ch:bbc1"}"""))
+        assertEquals(null, parseShellPrepare("""{"v":1,"kind":"title","id":"lib:plex:9","variant_id":"lib:plex:9:v2"}"""))
+        assertEquals(null, parseShellPrepare("not json"))
+        assertEquals(null, parseShellPrepare("""{"v":99,"kind":"title","id":"lib:plex:9"}"""))
+    }
 }

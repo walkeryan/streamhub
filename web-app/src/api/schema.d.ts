@@ -80,6 +80,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cast/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Play on another device
+         * @description Connect to one of this account's receivers and queue a load in one call ("Play on…"). The sender's permissions, rating ceiling and the title's availability are checked first; the receiver then resolves the title itself under its own session, so its profile, permissions and stream limits apply exactly as if Play had been pressed there. A receiver with asks_first holds the load until its viewer allows the connection. This device stops controlling any other receiver, and a receiver another of the account's devices was controlling changes hands. Afterwards /cast/commands, /cast/session and DELETE /cast/session/{id} work as for a connection made with /cast/connect.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CastPlayOn"];
+                };
+            };
+            responses: {
+                /** @description Connected (or pending approval) with the load queued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CastPlayOnState"];
+                    };
+                };
+                /** @description The receiver is gone or belongs to another profile */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The title can no longer be played */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cast/session": {
         parameters: {
             query?: never;
@@ -4998,7 +5055,16 @@ export interface paths {
                         "application/json": components["schemas"]["PlaybackDescriptor"];
                     };
                 };
-                /** @description user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. Also audio_selection_required and the other playback conflicts. */
+                /** @description iptv_disabled: the title or channel comes from an IPTV source (Xtream, M3U) and the user's limits switch IPTV off (Limits.iptv false). The message reads "Live TV isn't enabled for your account.". Also the permission and content refusals. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. user_iptv_limit: the same, for the user's max_iptv_streams and their streams from IPTV sources (iptv is true). Also audio_selection_required and the other playback conflicts. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -5093,7 +5159,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. */
+                /** @description remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. iptv_disabled: the user's IPTV access was switched off. */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6487,6 +6553,45 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/media_analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Background scrub previews and intro detection, as they stand (system.manage)
+         * @description Titles by state per kind (queued, running, fingerprinted: waiting for the rest of its season, done, skipped: the source has its own or the file cannot be opened here, failed: given up after three tries), the job running now, how episode audio is fingerprinted and the preview cache's use.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaAnalysisStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8010,7 +8115,10 @@ export interface components {
             /** Seq */
             seq: number;
         };
-        /** CastDisplay */
+        /**
+         * CastDisplay
+         * @description A device of this account that can receive playback (a paired TV, or any signed-in browser while the app is open there).
+         */
         CastDisplay: {
             /**
              * Id
@@ -8019,6 +8127,22 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /**
+             * @description What the receiver is, for its icon. A paired TV is always tv; a browser says what it runs on.
+             * @default tv
+             * @enum {string}
+             */
+            kind: "tv" | "xbox" | "phone" | "tablet" | "desktop" | "browser";
+            /**
+             * @description Synced within the last 10 seconds. Listed receivers that are not online have stopped responding and drop off at 30 seconds.
+             * @default true
+             */
+            online: boolean;
+            /**
+             * @description The receiver's viewer approves each new connection. false means this account's devices start playback there directly.
+             * @default true
+             */
+            asks_first: boolean;
         };
         /** CastSequence */
         CastSequence: {
@@ -8202,10 +8326,45 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** @description Play a title on another of this account's devices and become its remote. The load fields are those of CastCommand. */
+        CastPlayOn: {
+            /** Format: uuid */
+            target_id: string;
+            /**
+             * Format: uuid
+             * @description Idempotency key; the same request again answers the same seq.
+             */
+            request_id: string;
+            id: string;
+            variant_id?: string | null;
+            source_id?: string | null;
+            position_ms?: number | null;
+            audio_track?: number | null;
+            catchup_programme_id?: string | null;
+            /** Format: date-time */
+            rewind_at?: string | null;
+            /** Format: date-time */
+            buffer_at?: string | null;
+        };
+        CastPlayOnState: {
+            session: components["schemas"]["CastSession"];
+            /** @description The queued load's sequence number; done once session.last_ack reaches it. */
+            seq: number;
+        };
         /** Sync */
         CastSync: {
             /** Enabled */
             enabled: boolean;
+            /**
+             * @description What this receiver is. Ignored for a paired TV (always tv).
+             * @enum {string|null}
+             */
+            kind?: "tv" | "xbox" | "phone" | "tablet" | "desktop" | "browser" | null;
+            /**
+             * @description Let this account's other devices start playback here without asking. Applies to /cast/connect and /cast/play.
+             * @default false
+             */
+            auto_accept: boolean;
             /** Name */
             name?: string | null;
             playback?: components["schemas"]["CastPlayback"] | null;
@@ -8247,10 +8406,12 @@ export interface components {
             message: string;
             /** @description A previously saved edition or verified audio changed and must be chosen again. */
             remembered_edition_changed?: boolean;
-            /** @description On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit. */
+            /** @description On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit. On user_iptv_limit: the user's own IPTV streams that use up their max_iptv_streams. */
             active?: components["schemas"]["ActiveStream"][];
-            /** @description On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams. */
+            /** @description On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams. On user_iptv_limit: the user's max_iptv_streams. */
             limit?: number | null;
+            /** @description On user_iptv_limit: true (the IPTV allowance, not the overall stream limit, was reached). */
+            iptv?: boolean;
             /** @description 403 forbidden only: the permissions the caller lacks */
             missing?: components["schemas"]["Permission"][];
         };
@@ -8277,6 +8438,10 @@ export interface components {
             /** @enum {string|null} */
             rating_ceiling_tv: "TV-Y" | "TV-Y7" | "TV-G" | "TV-PG" | "TV-14" | "TV-MA" | null;
             allow_unrated: boolean;
+            /** @description May play streams from IPTV sources (Xtream, M3U: live channels and their VOD). false refuses them with 403 iptv_disabled, whatever the permissions say. */
+            iptv: boolean;
+            /** @description Concurrent streams from IPTV sources, inside max_streams; null = no cap of its own. Over it a resolve on another device gets 409 user_iptv_limit. */
+            max_iptv_streams: number | null;
         };
         /** @description Only the fields present are set. Null lifts that limit; on a user an empty object clears every override. */
         LimitsInput: {
@@ -8284,6 +8449,8 @@ export interface components {
             rating_ceiling_movie?: string | null;
             rating_ceiling_tv?: string | null;
             allow_unrated?: boolean;
+            iptv?: boolean;
+            max_iptv_streams?: number | null;
         };
         RoleRef: {
             id: string;
@@ -9442,6 +9609,8 @@ export interface components {
             } | null;
             /** @description Skippable stretches of a title (its intro, its end credits), in time order. Empty for live, recordings, watch rooms, sources that know none, and whenever looking them up failed: never a reason playback fails. */
             markers?: components["schemas"]["PlaybackMarker"][];
+            /** @description The file's chapters in time order, from its library server (Plex) or, for a file the hub has probed, from the file itself. Empty when the file has none, for live, recordings and watch rooms, and whenever looking them up failed: never a reason playback fails. Chapters are never invented. */
+            chapters?: components["schemas"]["Chapter"][];
             /** @description Episodes: the series (id opens its title page). */
             show?: components["schemas"]["ShowRef"] | null;
             /** @description Episodes only. */
@@ -9460,6 +9629,15 @@ export interface components {
             type: "intro" | "credits";
             start_ms: number;
             end_ms: number;
+        };
+        Chapter: {
+            /** @description The file's name for the chapter, else "Chapter N" (N counts from 1). */
+            title: string;
+            start_ms: number;
+            /** @description Where it ends; the next chapter's start when the file gives no end, null for a last chapter without one. */
+            end_ms?: number | null;
+            /** @description An image URL to GET as it is (a signed, viewer-independent grant like artwork; never a library server credential): the server's chapter image, or a frame the hub takes from the file at start_ms. Null when the server has none and either the descriptor's thumbnails can show it (GET thumbnails.url?ms=<start_ms>) or no image can be offered. */
+            thumb?: string | null;
         };
         ShowRef: {
             id: string;
@@ -9575,6 +9753,40 @@ export interface components {
             home_shelves?: string[] | null;
             /** @description The entries of home_shelves that name no shelf of an enabled source right now. They are kept (the shelf may arrive with a later sync) and skipped by Home. Null for callers without system.manage. */
             readonly home_shelves_unknown?: string[] | null;
+            /** @description Default true. For files this server can open itself whose source offers no scrub previews (Jellyfin/Emby, VOD, a Plex file it has not analysed), a background job makes them with ffmpeg (one 320 px frame every 10 s from the key frames, at the lowest CPU and I/O priority, one job at a time, giving way to viewers on connection-limited sources) for titles played, in Continue Watching or recently added. They are served as the descriptor's usual thumbnails. Kept in a size-capped cache (PREVIEW_CACHE_MAX_MB, default 2048). */
+            scrub_previews?: boolean;
+            /** @description Default true. For episodes this server can open itself whose source marks no intro or credits, a background job fingerprints the audio of each episode's first 10 and last 5 minutes (chromaprint fpcalc when installed, else ffmpeg's band filters) and, per season, the stretch the episodes share becomes their intro and credits markers in the descriptor. */
+            intro_detection?: boolean;
+        };
+        MediaAnalysisKind: {
+            enabled: boolean;
+            /** @description titles by state: queued, running, fingerprinted, done, skipped, failed */
+            states: {
+                [key: string]: number;
+            };
+        };
+        MediaAnalysisStatus: {
+            /** @description ffmpeg is installed and files can be opened here */
+            available: boolean;
+            /** @enum {string} */
+            fingerprint: "chromaprint" | "bands";
+            previews: components["schemas"]["MediaAnalysisKind"];
+            intro: components["schemas"]["MediaAnalysisKind"];
+            running?: {
+                /** @enum {string} */
+                kind: "previews" | "intro";
+                title: string;
+                /** Format: date-time */
+                started_at: string;
+            } | null;
+            cache_bytes: number;
+            cache_max_bytes: number;
+            recent_failures: {
+                kind: string;
+                error?: string | null;
+                /** Format: date-time */
+                at?: string | null;
+            }[];
         };
         Disclaimer: {
             version: string;

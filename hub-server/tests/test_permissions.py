@@ -119,6 +119,8 @@ async def test_tokens_carry_user_and_version_and_me_reports_access(api: Api) -> 
         "rating_ceiling_movie": "PG",
         "rating_ceiling_tv": "TV-PG",
         "allow_unrated": False,
+        "iptv": True,
+        "max_iptv_streams": None,
     }
     assert body["shared_device"] is False and body["adult_unlocked"] is False
     mine = (await api.get("/auth/me")).json()
@@ -128,6 +130,8 @@ async def test_tokens_carry_user_and_version_and_me_reports_access(api: Api) -> 
         "rating_ceiling_movie": None,
         "rating_ceiling_tv": None,
         "allow_unrated": True,
+        "iptv": True,
+        "max_iptv_streams": None,
     }
 
 

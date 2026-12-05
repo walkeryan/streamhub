@@ -1018,6 +1018,12 @@ class Settings(_M):
     home_shelves_unknown: list[str] | None = Field(
         default=None, description="system.manage only: the home_shelves entries no shelf has right now"
     )
+    scrub_previews: bool = Field(
+        default=True, description="make scrub previews with ffmpeg for files whose source has none"
+    )
+    intro_detection: bool = Field(
+        default=True, description="find intros and credits of episodes whose source marks none"
+    )
 
 
 class SettingsPatch(_M):
@@ -1036,12 +1042,46 @@ class SettingsPatch(_M):
     home_shelves: list[Annotated[str, Field(max_length=200)]] | None = Field(
         default=None, max_length=24, description="null or empty lets Home choose its shelves"
     )
+    scrub_previews: StrictBool | None = None
+    intro_detection: StrictBool | None = None
 
 
 class ClassificationRun(_M):
     classified: int
     failed: int
     remaining: int = Field(description="titles with a TMDB id still lacking fresh rating evidence")
+
+
+class MediaAnalysisKind(_M):
+    enabled: bool
+    states: dict[str, int] = Field(
+        description="titles by state: queued, running, fingerprinted (waiting for its season), done, skipped, failed"
+    )
+
+
+class MediaAnalysisJob(_M):
+    kind: Literal["previews", "intro"]
+    title: str
+    started_at: str
+
+
+class MediaAnalysisFailure(_M):
+    kind: str
+    error: str | None = None
+    at: str | None = None
+
+
+class MediaAnalysisStatus(_M):
+    available: bool = Field(description="ffmpeg is installed and files can be opened here")
+    fingerprint: Literal["chromaprint", "bands"] = Field(
+        description="how episode audio is fingerprinted: chromaprint (fpcalc) or ffmpeg's band filters"
+    )
+    previews: MediaAnalysisKind
+    intro: MediaAnalysisKind
+    running: MediaAnalysisJob | None = None
+    cache_bytes: int
+    cache_max_bytes: int
+    recent_failures: list[MediaAnalysisFailure] = Field(default_factory=list)
 
 
 class TvAppRelease(_M):
@@ -1334,6 +1374,8 @@ class Limits(_M):
     rating_ceiling_movie: str | None = None
     rating_ceiling_tv: str | None = None
     allow_unrated: bool = True
+    iptv: bool = True
+    max_iptv_streams: int | None = None
 
 
 class LimitsWrite(_M):
@@ -1344,6 +1386,8 @@ class LimitsWrite(_M):
     rating_ceiling_movie: str | None = None
     rating_ceiling_tv: str | None = None
     allow_unrated: bool | None = None
+    iptv: bool | None = None
+    max_iptv_streams: int | None = None
 
 
 class RoleRef(_M):

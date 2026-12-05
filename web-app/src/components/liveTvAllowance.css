@@ -1,0 +1,4 @@
+.iptv-stepper { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.iptv-count { min-width: 2.5ch; text-align: center; font-size: var(--fs-body, 1rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+.iptv-sign { font-size: 1.25rem; line-height: 1; font-weight: 600; }
+.iptv-allowance [aria-disabled='true'] .iptv-stepper { opacity: 0.6; }

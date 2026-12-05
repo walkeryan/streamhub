@@ -2,21 +2,27 @@ import type { ActiveStream } from '../api/types'
 
 /** A `source_busy` answer: who holds the source's connections, and how many it allows. `own` marks the
  *  other refusal with the same shape, `user_stream_limit`: the streams are the viewer's own. */
-export interface SourceBusy { active: ActiveStream[]; limit: number | null; own?: boolean }
+export interface SourceBusy { active: ActiveStream[]; limit: number | null; own?: boolean; iptv?: boolean }
 
 /** The body of a 409 from resolve or from the stream itself; null unless it says source_busy or user_stream_limit. */
 export function parseSourceBusy(body: unknown): SourceBusy | null {
   const code = typeof body === 'object' && body !== null ? (body as { code?: unknown }).code : undefined
-  if (code !== 'source_busy' && code !== 'user_stream_limit') return null
+  // `user_iptv_limit` is the same refusal for the user's live TV (IPTV) allowance.
+  if (code !== 'source_busy' && code !== 'user_stream_limit' && code !== 'user_iptv_limit') return null
   const { active, limit } = body as { active?: unknown; limit?: unknown }
   return {
     active: Array.isArray(active) ? active.filter((a): a is ActiveStream => typeof a === 'object' && a !== null) : [],
     limit: typeof limit === 'number' && limit > 0 ? limit : null,
     ...(code === 'user_stream_limit' ? { own: true } : {}),
+    ...(code === 'user_iptv_limit' ? { own: true, iptv: true } : {}),
   }
 }
 
 export function busyHeading(busy: SourceBusy): string {
+  if (busy.own && busy.iptv) {
+    const most = busy.limit ?? busy.active.length
+    return most > 0 ? `You're using all ${most} of your live TV stream${most === 1 ? '' : 's'}` : 'You have reached your live TV limit'
+  }
   if (busy.own) {
     const most = busy.limit ?? busy.active.length
     return most === 1 ? 'You are already watching something' : most > 1 ? `You are already watching ${most} streams` : 'You have reached your stream limit'
@@ -49,6 +55,7 @@ export function streamRefusal(body: unknown): StreamRefusal | null {
   if (busy) return { busy }
   const { code, message } = (typeof body === 'object' && body !== null ? body : {}) as { code?: unknown; message?: unknown }
   if (code === 'remote_access_denied') return { denied: AWAY_FROM_HOME }
+  if (code === 'iptv_disabled') return { denied: typeof message === 'string' && message ? message : "Live TV isn't enabled for your account." }
   if (code === 'content_restricted') return { denied: typeof message === 'string' && message ? message : 'This is no longer available to this account.' }
   return typeof code === 'string' && SESSION_CODES.has(code) ? { session: true } : null
 }

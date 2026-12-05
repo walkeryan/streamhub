@@ -9,6 +9,7 @@ import { DeviceRow } from '../components/DeviceRow'
 import { Icon } from '../components/Icon'
 import { LinkToCopy } from '../components/LinkToCopy'
 import { LimitsEditor, PermissionSwitches, Toggle } from '../components/PeopleControls'
+import { LiveTvAllowance } from '../components/LiveTvAllowance'
 import { SecretControls, type PinKind } from '../components/SignInSecret'
 import { Button, Chip, ErrorState, Modal, Skeleton } from '../components/ui'
 import { GlassIconButton } from '../ds'
@@ -23,7 +24,7 @@ type Change = Parameters<typeof people.patch>[1]
 type Method = components['schemas']['SignInMethod']
 const METHODS: Method[] = ['google', 'plex', 'password']
 const HISTORY_SHOWN = 8
-const LIMIT_KEYS = ['max_streams', 'rating_ceiling_movie', 'rating_ceiling_tv', 'allow_unrated'] as const
+const LIMIT_KEYS = ['max_streams', 'rating_ceiling_movie', 'rating_ceiling_tv', 'allow_unrated', 'iptv', 'max_iptv_streams'] as const
 
 /**
  * One person: role, permissions, limits, PIN, devices, history, and the ways to stop them. Every
@@ -70,7 +71,7 @@ export function UserDetail() {
     apply(next)
   }
   // The overrides are sent whole: the fields present are the ones that stay overridden (an empty object clears
-  // them all), and null in one lifts that limit for this person. Only the four fields the contract takes are sent.
+  // them all), and null in one lifts that limit for this person. Only the fields the contract takes are sent.
   const overrides: Partial<Limits> = Object.fromEntries(LIMIT_KEYS.filter((k) => k in u.limit_overrides).map((k) => [k, u.limit_overrides[k]]))
   const resetLimit = (key: keyof Limits) => apply({ limits: Object.fromEntries(Object.entries(overrides).filter(([k]) => k !== key)) })
   const methods: Method[] = u.sign_in_methods ?? []
@@ -109,6 +110,14 @@ export function UserDetail() {
         <h2 className="ds-section-title">Limits</h2>
         <LimitsEditor scope="ud:limit" limits={u.limits} onChange={(c) => apply({ limits: { ...overrides, ...c } })}
           overridden={{ max_streams: 'max_streams' in overrides, rating_ceiling_movie: 'rating_ceiling_movie' in overrides, rating_ceiling_tv: 'rating_ceiling_tv' in overrides, allow_unrated: 'allow_unrated' in overrides }} onReset={resetLimit} />
+      </section>
+
+      <section className="ds-panel acct-group" data-testid="user-iptv">
+        <h2 className="ds-section-title">Live TV (IPTV)</h2>
+        <p className="acct-small">Separate from the role: switch IPTV off for {u.display_name}, or cap how many of their streams use the IPTV provider's connections.</p>
+        <LiveTvAllowance scope="ud:iptv" limits={u.limits} role={role?.limits}
+          overridden={{ iptv: 'iptv' in overrides, max_iptv_streams: 'max_iptv_streams' in overrides }}
+          onChange={(c) => apply({ limits: { ...overrides, ...c } })} onReset={resetLimit} />
       </section>
 
       <section className="ds-panel acct-group" data-testid="user-sharing">
