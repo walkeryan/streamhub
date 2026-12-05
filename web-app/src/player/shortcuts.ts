@@ -9,7 +9,7 @@
  */
 import { MID_STEP_S } from './seekSteps.ts'
 
-export type MenuSection = 'all' | 'audio' | 'subs' | 'settings'
+export type MenuSection = 'all' | 'tracks' | 'audio' | 'subs' | 'settings'
 
 export type ShortcutAction =
   | { type: 'toggle-play' }

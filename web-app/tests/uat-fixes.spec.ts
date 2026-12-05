@@ -5,10 +5,11 @@ const focusedKeyIn = (page: Page, testId: string) =>
   page.evaluate((id) => !!document.querySelector(`[data-testid="${id}"] .fx[data-focused="true"]`), testId)
 
 const barFocus = (page: Page) => page.locator('[data-testid="player-bar"] .fx[data-focused="true"]')
-/** Right along the control bar until the Audio button has focus: the buttons are icons, named by their labels. */
-/** Audio is the first control of the bar, left of the transport. */
+const AUDIO = 'Audio and subtitles'
+/** Right along the control bar until the audio and subtitles button has focus: the buttons are icons, named by their labels.
+ *  It is the first control right of the transport. */
 async function walkToAudio(page: Page) {
-  for (let i = 0; i < 10 && (await barFocus(page).getAttribute('aria-label')) !== 'Audio'; i++) await page.keyboard.press('ArrowLeft')
+  for (let i = 0; i < 10 && (await barFocus(page).getAttribute('aria-label')) !== AUDIO; i++) await page.keyboard.press('ArrowRight')
 }
 
 async function openLiveChannel(page: Page) {
@@ -49,7 +50,7 @@ test('UAT P1-2: live player control bar is reachable and usable with the D-pad',
   const before = path()
   // Left/Right move between buttons and do not zap; Enter activates the focused button
   await walkToAudio(page)
-  await expect(barFocus(page)).toHaveAttribute('aria-label', 'Audio')
+  await expect(barFocus(page)).toHaveAttribute('aria-label', AUDIO)
   expect(path()).toBe(before)
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('player-menu')).toBeVisible()
@@ -107,7 +108,7 @@ test('closing Audio restores focus immediately and cannot steal the next Up acti
   await expect.poll(() => focusedKeyIn(page, 'player-menu')).toBe(true)
   await page.clock.install()
   await page.keyboard.press('Escape')
-  await expect(barFocus(page)).toHaveAttribute('aria-label', 'Audio')
+  await expect(barFocus(page)).toHaveAttribute('aria-label', AUDIO)
   await page.keyboard.press('ArrowUp')
   await expect.poll(() => focusedKeyIn(page, 'player-bar')).toBe(false)
   await page.clock.fastForward(50)

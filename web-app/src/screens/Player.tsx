@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { reportPlayerActivity } from '../session/useIdleSignOut'
 import { createRoom, useChannels } from '../api/hooks'
@@ -42,7 +42,11 @@ import { useSession } from '../store/session'
 import { useCan } from '../api/me'
 import { useUi } from '../store/ui'
 import { fmtDuration, fmtTime, progressOf, useNow } from '../lib/util'
-import { usePhone } from '../lib/layout'
+import { usePlayerCompact, useTouchOnly } from '../player/playerLayout'
+import { HoldSkip, SeekIndicator } from '../player/PlayerControls'
+import { OverflowMenu, type OverflowItem } from '../ds'
+import { canPlayOn, openPlayOn, usePlayOnUi } from '../cast/usePlayOn'
+import { disarmPlayOn, playOnArmed, startPlayOn } from '../cast/controller'
 import { CanvasPicture } from '../player/CanvasPicture'
 import { PlayerSettingPicker, type PlayerSetting } from '../player/PlayerSettingPicker'
 import { inShell } from '../shell'
@@ -251,8 +255,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   const [together, setTogether] = useState<Room | null>(null)
   const [startingRoom, setStartingRoom] = useState(false)
   const mayStartRoom = useCan('rooms.create')
-  // A phone's bar has two rows of 44 px targets: what does not fit moves into the settings menu.
-  const phone = usePhone()
+  // A phone (upright or on its side): the transport sits in the middle of the picture and the seldom-used
+  // actions go behind ⋯. Only a finger to point with: no volume control (the device's buttons are the volume).
+  const compact = usePlayerCompact()
+  const touchOnly = useTouchOnly()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const playOnOpen = usePlayOnUi((s) => !!s.request)
   const [lockId, setLockId] = useState<string | null>(null)
   const locked = lockId === id && !mini
   useEffect(() => { if (locked) void setFocus('pt:unlock') }, [locked])
@@ -262,7 +270,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   // Someone holding a game controller is shown its buttons beside the controls.
   const padRecent = useControllerRecent()
   // A dialog has the keys. The control bar does not: only its arrows and OK are navigation there.
-  const blocking = audio.blocked || overlay === 'menu' || overlay === 'list' || help || state === 'error' || state === 'handoff' || !!roomCtl?.modal || !!together
+  const blocking = audio.blocked || overlay === 'menu' || overlay === 'list' || help || moreOpen || playOnOpen || state === 'error' || state === 'handoff' || !!roomCtl?.modal || !!together
   const blockingRef = useRef(false)
   blockingRef.current = blocking || activeId.current !== id
   const [backHint, setBackHint] = useState(false)
@@ -824,6 +832,32 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   const miniTitle = current?.show?.title ?? (live ? channel?.name ?? title : title)
   const miniLine = episodic ? [episodeCode(current?.season_number, current?.episode_number), title].filter(Boolean).join(' · ') : live ? channel?.now?.title ?? null : null
   const mayTogether = mayStartRoom && !room && !catchup && !rewindAt && !isRecording
+  // A screen with a finger can lock the controls against stray touches (a phone keeps the lock behind ⋯).
+  const lockable = compact || (!tv && navigator.maxTouchPoints > 0)
+  // Play on…: what plays here, from where it is, on another of this account's devices; this one becomes its remote.
+  const mayPlayOn = canPlayOn() && !room && !previewScene && desc?.id === id && state !== 'error'
+  const playOnElsewhere = () => openPlayOn({
+    title,
+    start: () => {
+      // This device chosen: it already plays here.
+      const target = playOnArmed()
+      if (!target) return
+      disarmPlayOn()
+      const track = desc?.id === id && desc.audio_track != null ? desc.audio_track : audioTrack
+      void startPlayOn(target, {
+        id, source_id: sourceId ?? undefined, variant_id: variantId, audio_track: track ?? undefined,
+        position_ms: live ? undefined : Math.max(0, Math.round(positionMs)),
+        catchup_programme_id: catchup ?? undefined, rewind_at: rewindAt ?? undefined, buffer_at: bufferAt ?? undefined,
+      }).then((started) => { if (started) pb.pause() })
+    },
+  })
+  // A phone's ⋯: what the transport row has no room for.
+  const moreItems: OverflowItem[] = [
+    ...(mayTogether ? [{ key: 'together', icon: 'people', label: 'Watch together', onEnter: () => void startTogether(), testId: 'player-together-btn', disabled: startingRoom } as OverflowItem] : []),
+    ...(mayPlayOn ? [{ key: 'play-on', icon: 'tv', label: 'Play on…', onEnter: playOnElsewhere, testId: 'player-play-on' } as OverflowItem] : []),
+    ...(lockable ? [{ key: 'lock', icon: 'lock', label: 'Lock player controls', onEnter: () => setLockId(id), testId: 'player-lock', group: 1 } as OverflowItem] : []),
+    ...(!tv ? [{ key: 'fs', icon: 'fullscreen', label: 'Full screen', onEnter: fullscreen, group: 1 } as OverflowItem] : []),
+  ]
   // Back to full screen from the mini player: the controls show, as on opening a film.
   const wasMini = useRef(mini)
   useEffect(() => {
@@ -914,7 +948,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   }
 
   return (
-    <div className="player" ref={rootRef} data-testid="player" data-mini={mini || undefined} data-state={audio.blocked ? 'checking-audio' : state === 'playing' && desc?.id !== id ? 'resolving' : state} data-stream-start={restartable ? desc.start_position_ms ?? 0 : undefined} role="main"
+    <div className="player" ref={rootRef} data-testid="player" data-mini={mini || undefined} data-compact={compact || undefined} data-state={audio.blocked ? 'checking-audio' : state === 'playing' && desc?.id !== id ? 'resolving' : state} data-stream-start={restartable ? desc.start_position_ms ?? 0 : undefined} role="main"
       // A finger's taps are read on the picture (below); its drags on the controls keep them up through pointerdown.
       onPointerMove={(e) => { if (e.pointerType !== 'touch' && !mini) poke() }} onPointerDown={() => { if (!mini && !locked) poke() }} style={{ cursor: showChrome || mini ? 'default' : 'none' }}>
       {/* focus target for "the video itself": Up from the control bar lands here, so no hidden button keeps focus */}
@@ -971,11 +1005,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
 
       {backHint && <div className="numpad label" role="status" aria-live="assertive" data-testid="back-hint" style={{ fontSize: 'var(--text-body)', color: '#fff' }}>Press Back again for the last channel</div>}
       {digits && <div className="numpad" role="status" aria-live="assertive" data-testid="digits">{digits}</div>}
-      {seek.pending && hint && (
-        <div className="seek-hint" data-side={seek.pending.target < seek.pending.base ? 'left' : 'right'} role="status" data-testid="seek-hint">
-          <Icon name={seek.pending.target < seek.pending.base ? 'back10' : 'fwd10'} size={28} />{hint}
-        </div>
-      )}
+      {seek.pending && hint && <SeekIndicator side={seek.pending.target < seek.pending.base ? 'left' : 'right'} hint={hint} />}
       {flash && <div className="player-flash" role="status" aria-live="polite" data-testid="player-flash">{flash}</div>}
       {sleepAt && <div className="label" style={{ position: 'absolute', zIndex: 4, top: '1rem', right: 'var(--safe-x)', background: 'rgba(8,10,16,.7)', padding: '0.25rem 0.75rem', borderRadius: 999, color: '#fff' }}>Sleep in {Math.max(1, Math.round((sleepAt - now) / 60_000))} min</div>}
 
@@ -992,34 +1022,36 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
           onLeave={backToShow} leaveLabel={showPage ? 'Back to the show' : 'Back'} />
       )}
 
-      {/* top bar + controls */}
-      <div className="player-ui" data-show={showChrome} data-testid="player-ui">
+      {/* The controls over the picture, laid out as a web player's: the top bar (leave, the titles, minimise),
+          then the timeline with its times and the transport row along the bottom. A phone has the transport
+          in the middle of the picture and the seldom-used actions behind ⋯. */}
+      <div className="player-ui" data-show={showChrome} data-testid="player-ui" data-compact={compact || undefined}>
         <div className="top">
+          <FocusGroup focusKey="ptl" className="ptop-lead">
+            <GlassButton focusKey="pt:back" icon={room ? 'exit' : 'back'} label={room ? 'Leave room' : 'Close player'} onEnter={leaveOrExit} testId="player-close" className="pbtn" />
+          </FocusGroup>
           <div className="ptitle min-w-0">
-            {topLine && <p className="ptitle-line truncate" data-testid="player-line">{topLine}</p>}
             <h1 className="ptitle-main truncate" data-testid="player-title">{title}</h1>
+            {topLine && <p className="ptitle-line truncate" data-testid="player-line">{topLine}</p>}
             {!topLine && desc?.subtitle && <p className="ptitle-line truncate">{desc.subtitle}</p>}
           </div>
           {roomCtl?.top}
           <FocusGroup focusKey="pt" className="ptop-actions">
             {!live && !room && !previewScene && current?.progress_session_id && <SaveSceneButton key={current.progress_session_id} session={current.progress_session_id} position={positionMs} video={pictureRef} />}
-            {(phone || (!tv && navigator.maxTouchPoints > 0)) && <GlassButton focusKey="pt:lock" icon="lock" label="Lock player controls" onEnter={() => setLockId(id)} testId="player-lock" />}
-            {canMinimise && <GlassButton focusKey="pt:mini" icon="minimise" label="Minimise" title="Minimise: keep playing while you browse" onEnter={minimise} testId="player-minimise" />}
-            <GlassButton focusKey="pt:back" icon="x" label={room ? 'Leave room' : 'Close player'} onEnter={leaveOrExit} testId="player-close" />
+            {lockable && !compact && <GlassButton focusKey="pt:lock" icon="lock" label="Lock player controls" onEnter={() => setLockId(id)} testId="player-lock" className="pbtn" />}
+            {canMinimise && <GlassButton focusKey="pt:mini" icon="chevD" label="Minimise" title="Minimise: keep playing while you browse" onEnter={minimise} testId="player-minimise" className="pbtn" />}
           </FocusGroup>
         </div>
-        <div className="bottom" ref={bottomRef} onPointerEnter={() => { overChrome.current = true }} onPointerLeave={() => { overChrome.current = false }}>
+        <div className="bottom" ref={bottomRef} onPointerEnter={(e) => { if (e.pointerType === 'mouse') overChrome.current = true }} onPointerLeave={() => { overChrome.current = false }}>
           {zappable && live && !previewScene && desc?.id === id && !pb.audioBlocked && state !== 'error' &&
             <LocalBufferControls key={desc.url ?? id} window={pb.bufferWindow} media={videoRef} programmeTime={pb.programmeTime}
               playbackAt={pb.bufferPlaybackAt} seekServer={pb.seekBuffer} resume={pb.resume} control={liveSeek} />}
           {!live && (
-            <Scrubber position={position} duration={duration} loaded={loaded} target={seek.pending?.target ?? null} hint={hint}
-              busy={seek.heading !== null} disabled={!canSeek} onSeek={seek.seekNow} onStep={(dir) => seek.step(dir)}
-              onEnter={() => { if (seek.hasPending()) seek.commit(); else playFromBar() }} marks={marks} preview={preview} />
-          )}
-          {!live && (
-            <div className="ptimes">
-              <span data-testid="player-elapsed">{fmtDuration(position)}</span>
+            <div className="ptimeline">
+              <span className="ptime-el" data-testid="player-elapsed">{fmtDuration(position)}</span>
+              <Scrubber position={position} duration={duration} loaded={loaded} target={seek.pending?.target ?? null} hint={hint}
+                busy={seek.heading !== null} disabled={!canSeek} onSeek={seek.seekNow} onStep={(dir) => seek.step(dir)}
+                onEnter={() => { if (seek.hasPending()) seek.commit(); else playFromBar() }} marks={marks} preview={preview} />
               <span role="button" tabIndex={-1} className="ptime" data-testid="player-time" onClick={() => setPrefs({ remaining: !prefs.remaining })}
                 aria-label={`${fmtDuration(position)} of ${fmtDuration(duration)}. Select to show ${prefs.remaining ? 'the length' : 'the time remaining'}.`}
                 title={prefs.remaining ? 'Show the length' : 'Show the time remaining'}>
@@ -1031,32 +1063,37 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
           <FocusGroup focusKey="pb" className="pbar" data-testid="player-bar" preferred="pb:play">
             <div className="pbar-row">
               <div className="pbar-group pbar-start">
-                <GlassButton focusKey="pb:audio" icon="audio" label="Audio" title="Audio (A)" onEnter={() => openMenu('audio')} testId="player-audio-btn" />
-                {!phone && <span className="pbar-value truncate" data-testid="player-audio-value">{audioValue}</span>}
-                <GlassButton focusKey="pb:subs" icon="cc" pressed={tr.subs.some((t) => t.active)} label="Subtitles" title="Subtitles (C turns them on or off)" onEnter={() => openMenu('subs')} testId="player-subs-btn" />
-                {!phone && <span className="pbar-value truncate" data-testid="player-subs-value">{subsValue}</span>}
-              </div>
-              <div className="pbar-group pbar-center">
-                {episodic && <GlassButton focusKey="pb:prev" icon="prev" label="Previous episode" disabled={!prevEp} onEnter={goPrevious} testId="player-prev" />}
-                {!live && <GlassButton focusKey="pb:back10" disabled={!canSeek} icon="back10" label="Back 10 seconds" title="Back 10 seconds (←)" onEnter={() => seek.step(-1)} />}
-                {zappable && <GlassButton focusKey="pb:ch-" icon="prev" label="Channel down" title="Channel down (↓)" onEnter={() => zap(-1)} />}
-                <GlassButton focusKey="pb:play" big icon={paused ? 'play' : 'pause'} label={paused ? 'Play' : 'Pause'} title={`${paused ? 'Play' : 'Pause'} (Space)`} onEnter={playFromBar} testId="player-play" />
-                {zappable && <GlassButton focusKey="pb:ch+" icon="next" label="Channel up" title="Channel up (↑)" onEnter={() => zap(1)} />}
-                {!live && <GlassButton focusKey="pb:fwd30" disabled={!canSeek} icon="fwd30" label="Forward 30 seconds" title="Forward 30 seconds (Shift+→)" onEnter={() => seek.step(1, { stepS: 30 })} />}
-                {episodic && <GlassButton focusKey="pb:next" icon="next" label="Next episode" disabled={!nextEp} onEnter={() => goNext('manual')} testId="player-next" />}
-              </div>
-              <div className="pbar-group pbar-end">
-                <div className="pvol">
-                  <GlassButton focusKey="pb:mute" icon={prefs.muted || prefs.volume === 0 ? 'mute' : 'volume'} pressed={prefs.muted} label={prefs.muted ? 'Unmute' : 'Mute'} title={`${prefs.muted ? 'Unmute' : 'Mute'} (M)`} onEnter={toggleMute} testId="player-mute" />
+                {/* One volume control: a slider beside it for a mouse; a phone's own buttons are its volume. */}
+                {!touchOnly && <div className="pvol">
+                  <GlassButton focusKey="pb:mute" icon={prefs.muted || prefs.volume === 0 ? 'mute' : 'volume'} pressed={prefs.muted} label={prefs.muted ? 'Unmute' : 'Mute'} title={`${prefs.muted ? 'Unmute' : 'Mute'} (M)`} onEnter={toggleMute} testId="player-mute" className="pbtn" />
                   <input type="range" className="pvol-slider" min={0} max={100} step={5} tabIndex={-1} aria-label="Volume" data-testid="player-volume"
                     value={prefs.muted ? 0 : Math.round(prefs.volume * 100)} onChange={(e) => changeVolume(Number(e.target.value) / 100)}
+                    style={{ '--pvol': `${prefs.muted ? 0 : Math.round(prefs.volume * 100)}%` } as CSSProperties}
                     // The arrows are seek and volume keys, not this slider's: give the keyboard back once the mouse lets go.
                     onPointerUp={(e) => e.currentTarget.blur()} />
-                </div>
-                {zappable && <GlassButton focusKey="pb:list" icon="episodes" label="Channels" title="Channels (OK)" onEnter={() => setOverlay('list')} testId="player-list-btn" />}
-                {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" />}
-                {!tv && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} />}
-                <GlassButton focusKey="pb:menu" icon="gear" label="Settings" title="Settings (S)" onEnter={() => openMenu('settings')} testId="player-menu-btn" />
+                </div>}
+                {live && <span className="plive" data-behind={pb.timeshifted || undefined} data-testid="player-live">{pb.timeshifted ? 'Behind live' : 'Live'}</span>}
+              </div>
+              <div className="pbar-group pbar-center">
+                {episodic && <GlassButton focusKey="pb:prev" icon="prev" label="Previous episode" disabled={!prevEp} onEnter={goPrevious} testId="player-prev" className="pbtn pbtn-ep" />}
+                {!live && <HoldSkip focusKey="pb:back10" disabled={!canSeek} icon="back10" label="Back 10 seconds" title="Back 10 seconds (←, hold to go faster)" onStep={(held) => seek.step(-1, { held })} />}
+                {zappable && <GlassButton focusKey="pb:ch-" icon="chevD" label="Channel down" title="Channel down (↓)" onEnter={() => zap(-1)} className="pbtn" />}
+                <GlassButton focusKey="pb:play" icon={paused ? 'play' : 'pause'} label={paused ? 'Play' : 'Pause'} title={`${paused ? 'Play' : 'Pause'} (Space)`} onEnter={playFromBar} testId="player-play" className="pbtn pbtn-play" />
+                {zappable && <GlassButton focusKey="pb:ch+" icon="up" label="Channel up" title="Channel up (↑)" onEnter={() => zap(1)} className="pbtn" />}
+                {!live && <HoldSkip focusKey="pb:fwd30" disabled={!canSeek} icon="fwd30" label="Forward 30 seconds" title="Forward 30 seconds (Shift+→, hold to go faster)" onStep={(held) => seek.step(1, { stepS: 30, held })} />}
+                {episodic && <GlassButton focusKey="pb:next" icon="next" label="Next episode" disabled={!nextEp} onEnter={() => goNext('manual')} testId="player-next" className="pbtn pbtn-ep" />}
+              </div>
+              <div className="pbar-group pbar-end">
+                <GlassButton focusKey="pb:subs" icon="cc" pressed={tr.subs.some((t) => t.active)} label="Audio and subtitles" title={`Audio and subtitles · ${audioValue} · Subtitles ${subsValue.toLowerCase() === 'off' ? 'off' : subsValue} (A, C)`} onEnter={() => openMenu('tracks')} testId="player-subs-btn" className="pbtn" />
+                <GlassButton focusKey="pb:menu" icon="gear" label="Settings" title="Settings (S)" onEnter={() => openMenu('settings')} testId="player-menu-btn" className="pbtn" />
+                {zappable && <GlassButton focusKey="pb:list" icon="episodes" label="Channels" title="Channels (OK)" onEnter={() => setOverlay('list')} testId="player-list-btn" className="pbtn" />}
+                {!compact && <>
+                  {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" className="pbtn" />}
+                  {mayPlayOn && <GlassButton focusKey="pb:playon" icon="tv" label="Play on…" title="Play on another of your devices" onEnter={playOnElsewhere} testId="player-play-on" className="pbtn" />}
+                  {!tv && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
+                </>}
+                {compact && <OverflowMenu focusKey="pb:more" menuKey="pmore" items={moreItems} title={title} label="More playback actions" tip={false}
+                  testId="player-more" menuTestId="player-more-menu" onOpenChange={setMoreOpen} />}
                 {roomCtl?.bar}
               </div>
             </div>
@@ -1101,7 +1138,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
 
       {/* audio / subtitles / settings menu: one panel, opened on the part its button named */}
       {overlay === 'menu' && (() => {
-        const shows = (section: MenuSection) => menuSection === 'all' || menuSection === section
+        const shows = (section: MenuSection) => menuSection === 'all' || menuSection === section || (menuSection === 'tracks' && (section === 'audio' || section === 'subs'))
         // Focus starts on the first choice of whichever part is showing.
         let given = false
         const first = (key: string) => { if (given) return key; given = true; return 'pm:first' }
@@ -1201,7 +1238,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   )
 }
 
-const MENU_TITLE: Record<MenuSection, string> = { all: 'Playback', audio: 'Audio', subs: 'Subtitles', settings: 'Settings' }
+const MENU_TITLE: Record<MenuSection, string> = { all: 'Playback', tracks: 'Audio & subtitles', audio: 'Audio', subs: 'Subtitles', settings: 'Settings' }
 
 /** Where remote focus is in the control bar: on the scrubber, in the first row of buttons, in a row below it, or elsewhere. */
 function barRow(): 'scrub' | 'first' | 'lower' | 'out' {

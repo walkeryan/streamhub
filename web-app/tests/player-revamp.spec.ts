@@ -23,10 +23,16 @@ test('an episode shows its show, season and episode over its title, and the new 
   await expect(page.getByTestId('player-line')).toHaveText(/ · Season 2 · Episode 1$/)
   await expect(page.getByTestId('player-title')).toHaveText('Landfall')
   const bar = page.getByTestId('player-bar')
-  for (const name of ['Audio', 'Subtitles', 'Previous episode', 'Back 10 seconds', 'Forward 30 seconds', 'Next episode', 'Watch together', 'Settings']) {
+  for (const name of ['Audio and subtitles', 'Previous episode', 'Back 10 seconds', 'Forward 30 seconds', 'Next episode', 'Watch together', 'Settings']) {
     await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
   }
-  await expect(page.getByTestId('player-subs-value')).toHaveText('Off')
+  // The one tracks button names what is chosen in its tooltip, and opens audio and subtitles together.
+  await expect(page.getByTestId('player-subs-btn')).toHaveAttribute('title', /Subtitles off/)
+  await page.getByTestId('player-subs-btn').click()
+  await expect(page.getByTestId('player-menu')).toHaveAttribute('data-section', 'tracks')
+  await expect(page.getByTestId('player-menu')).toContainText('Subtitles')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('player-menu')).toHaveCount(0)
   // Intro and credits are marked on the timeline.
   await expect(page.getByTestId('scrub-mark')).toHaveCount(2)
   // A pointer over the timeline shows a preview frame of that place, named by its position.
