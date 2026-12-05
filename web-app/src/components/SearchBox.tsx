@@ -41,7 +41,11 @@ let handoff: SearchInteraction | null = null
  * where speaking beats an on-screen keyboard; selecting it again types. Moving through the bar and the
  * / shortcut keep the mic off everywhere.
  */
-export function SearchBox({ label, page = false }: { label: string; page?: boolean }) {
+export function SearchBox({ label, page = false, mic = true }: {
+  label: string; page?: boolean
+  /** The microphone button beside the field; off where another one is on screen (the TV search keyboard's key). */
+  mic?: boolean
+}) {
   const box = useSearchQuery()
   const location = useLocation()
   const prior = interaction?.pathname === location.pathname ? interaction : null
@@ -51,7 +55,7 @@ export function SearchBox({ label, page = false }: { label: string; page?: boole
   const voice = useVoice()
   // Selecting the field speaks only in the TV shell; a browser's microphone is the button beside the field.
   const voiceFirst = entry.shell && inlineVoice()
-  const micButton = voiceSource() !== null && !voiceFirst
+  const micButton = mic && voiceSource() !== null && !voiceFirst
   const listening = voice.status === 'listening'
   const key = page ? SEARCH_BOX.page : SEARCH_BOX.bar
   const voiceAttempted = useRef(prior?.voiceAttempted ?? false)

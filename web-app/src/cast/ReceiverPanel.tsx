@@ -92,7 +92,7 @@ export function ReceiverPanel({ profile }: { profile: string }) {
   }
   const pending = info?.session?.status === 'pending'
   return <>
-    <Modal open={menu && !pending} title="TV controls" onClose={closeMenu} firstFocusKey={enabled ? 'cast:receiver:on' : 'cast:receiver:off'}>
+    <Modal open={menu && !pending} title="TV controls" onClose={closeMenu} firstFocusKey={enabled ? 'cast:receiver:on' : 'cast:receiver:off'} className="cast-sheet" testId="receiver-panel">
       <p className="acct-note">Allow a phone using this profile to request control of this TV. Each new connection needs your approval.</p>
       <div className="acct-field">
         <FocusGroup focusKey="cast:receiver:choice" className="acct-chips" role="group" label="Phone control">
@@ -107,7 +107,8 @@ export function ReceiverPanel({ profile }: { profile: string }) {
         {info?.session?.status === 'connected' && <Button focusKey="cast:receiver:remove" ghost disabled={deciding} onEnter={() => void decide(false)}>Remove controller</Button>}
       </div>
     </Modal>
-    <Modal open={!!pending} title="Allow this phone to control the TV?" onClose={() => void decide(false)} firstFocusKey="cast:decline">
+    <Modal open={!!pending} title="Allow this phone to control the TV?" onClose={() => void decide(false)} firstFocusKey="cast:decline" className="cast-sheet cast-ask" testId="receiver-ask">
+      <div className="cast-ask-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5" /><path d="M11 18h2" /></svg></div>
       <p className="acct-note">{info?.controller_name || 'A phone'} wants to choose and control playback on this TV.</p>
       {error && <p role="alert" className="acct-error">{error}</p>}
       {/* The focus opens on Decline, not on the main action: a stray press on the remote must not let a phone in. */}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openDiscover, signIn } from './helpers'
+import { openDiscover, signIn, navTo } from './helpers'
 
 async function setup(page:Page) {
   await page.addInitScript(()=>{
@@ -147,7 +147,7 @@ test('profile change uses its own saved discovery filters and never reuses the p
 test('default metadata fixtures support bar navigation and source scope without filtering out titles',async({page})=>{
   await signIn(page)
   // Movies and Shows in the bar are the library; the metadata catalog is a step from the search page.
-  await page.getByRole('link',{name:'Movies',exact:true}).click()
+  await navTo(page, 'Movies')
   await expect(page).toHaveURL(/\/browse\/movies$/)
   await openDiscover(page)
   await expect(page.getByTestId('tile')).toHaveCount(12)

@@ -1,0 +1,4 @@
+/* Inter, shipped with the app (the tokens always named it; the TV WebView has no copy of its own).
+   One variable file per script subset; the browser fetches only the subsets a page uses. */
+@import '@fontsource-variable/inter/wght.css';
+:root { --font-sans: 'Inter Variable', Inter, Roboto, system-ui, sans-serif; }

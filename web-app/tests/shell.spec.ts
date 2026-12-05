@@ -92,10 +92,11 @@ test('Back from the TV remote closes an open dialog first, goes back next, and s
   await enter(page)
   await page.goto('/')
   await expect(page.getByTestId('home')).toBeVisible()
+  // The left rail's menu is the dialog here: Back closes it first.
   await page.getByTestId('nav-more').click()
-  await expect(page.getByTestId('more-menu')).toBeVisible()
+  await expect(page.getByTestId('rail')).toHaveAttribute('data-open', 'true')
   expect(await page.evaluate(() => window.streamhubShell!.back())).toBe(true)
-  await expect(page.getByTestId('more-menu')).toHaveCount(0)
+  await expect(page.getByTestId('rail')).not.toHaveAttribute('data-open', 'true')
 
   await openMore(page, 'Settings')
   await expect(page).toHaveURL(/\/settings/)
@@ -168,8 +169,8 @@ test.describe('on a TV WebView that reports 960×540 CSS pixels', () => {
     await page.goto('/')
     await expect(page.getByTestId('home')).toBeVisible()
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1920)
-    // The wide layout: the top bar with its search box, not the phone's bottom bar.
-    await expect(page.getByRole('textbox', { name: 'Search', exact: true })).toBeVisible()
+    // The wide layout: the left rail and its menu button, not the phone's bottom bar.
+    await expect(page.getByTestId('nav-more')).toBeVisible()
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe('24px')
   })
 

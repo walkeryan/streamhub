@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
-import { activeFilter, closeLiveOptions, openFilters, openLiveOptions } from './helpers'
+import { activeFilter, closeLiveOptions, openFilters, openLiveOptions, navTo } from './helpers'
 
 // Phase 2b: the app opens on content, on a phone, a tablet and a TV browser, by touch and by remote.
 const PROFILES = {
@@ -471,7 +471,7 @@ test('the Filter panel leaves out source and language when either has one value'
 
 test('My List gathers favorites, watchlist and history as tabs', async ({ page }) => {
   await enter(page)
-  await page.getByTestId('nav-my-list').click()
+  await navTo(page, 'My List')
   await expect(page).toHaveURL(/\/favorites$/)
   await expect(page.getByRole('heading', { name: 'My List', exact: true })).toBeVisible()
   const list = page.getByTestId('favorites')
@@ -641,7 +641,8 @@ test.describe('review of the first pass', () => {
     await expect(page.getByRole('button', { name: 'Add profile', exact: true })).toHaveCount(0)
     await expect(page.getByLabel('Profile name', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
-    // By remote: from the tab down to Open Users.
+    // By remote: from the tab across into its section, then down to Open Users.
+    await page.keyboard.press('ArrowRight')
     await walk(page, 'ArrowDown', page.getByTestId('open-users'))
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('users')).toBeVisible()
@@ -693,7 +694,8 @@ test.describe('review of the first pass', () => {
     await page.reload()
     await expect(entry.locator('img')).toHaveAttribute('src', picture)
     const face = (await entry.locator('img').boundingBox())!
-    expect([Math.round(face.width), Math.round(face.height)]).toEqual([28, 28])
+    // (the left rail's profile disc at 1280 px)
+    expect([Math.round(face.width), Math.round(face.height)]).toEqual([34, 34])
     // A picture that will not load falls back quietly.
     await withPicture('/api/v1/images/refused-token')
     await page.reload()

@@ -1,0 +1,37 @@
+/* Library on a TV (Browse.tsx): Recommended / Browse / Categories pills with the clock, a row of filter chips
+   over a grid of captioned posters with the A-Z rail on the right, and Categories as big coloured tiles.
+   The phone layout keeps library.css as it was. */
+.px-browse-head { gap: 0.7rem; padding-top: 0.6rem; padding-bottom: 0.9rem; }
+.px-browse-bar { display: block; }
+.browse-chips { gap: 0.5rem; }
+.browse-chips .chip svg { margin-left: 0.3rem; opacity: 0.8; }
+.browse-chips .px-count { margin-left: 0.2rem; }
+
+/* poster grid: seven or eight across at 1080p, title and year under each */
+.px-browse .browse-body .px-grid { --px-poster-w: 7.4rem; padding: 0.4rem 0.4rem 3rem; gap: 1.5rem 1.25rem; }
+.px-browse .browse-grid-wrap { gap: 1rem; }
+
+/* the A-Z rail: a slim column of letters on the right edge, no panel; the current letter bright, focus filled */
+.px-browse .browse-jumps { background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 0.2rem 0; margin-top: 0.4rem; gap: 0; }
+.px-browse .browse-jump { min-width: 1.7rem; padding: 0.06rem 0.3rem; font-size: 0.68rem; font-weight: 700; color: var(--px-dim); border-radius: 999px; line-height: 1.35; }
+.px-browse .browse-jump[aria-current='true'] { color: var(--t-text); background: var(--px-glass-hi); }
+.px-browse .browse-jump.fx[data-focused='true'] { outline: none; background: var(--px-fill); color: var(--px-on-fill); }
+
+/* Categories: genre tiles, four or five across, a colour of their own each */
+.px-cats-wrap { display: flex; flex-direction: column; gap: 1.6rem; padding-bottom: 3rem; }
+.px-cats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.15rem 1.35rem; padding-top: 0.3rem; }
+.px-cats-wrap .px-row-title { margin: 0 0 0.6rem; }
+/* Flat, bright tiles with the name in the middle (the count under it); a white ring with a gap in focus. */
+.px-cat {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem; aspect-ratio: 1.85;
+  padding: 0.9rem 1rem; border-radius: var(--px-radius-lg); overflow: hidden; cursor: pointer; color: #fff; text-align: center;
+  background: linear-gradient(160deg, var(--px-cat-a, #3b5bdb), var(--px-cat-b, #2f4bc0));
+  transition: transform var(--px-move) var(--px-ease);
+}
+.px-cat-name { position: relative; z-index: 1; font-size: 1.2rem; font-weight: 800; letter-spacing: -0.01em; line-height: 1.15; text-shadow: 0 1px 8px rgb(0 0 0 / .3); }
+.px-cat-count { position: relative; z-index: 1; font-size: 0.72rem; font-weight: 700; opacity: 0.85; font-variant-numeric: tabular-nums; }
+.px-cat.fx[data-focused='true'] { transform: scale(1.04); outline: 0.2rem solid var(--px-fill); outline-offset: 0.2rem; box-shadow: 0 0.8rem 2rem rgb(0 0 0 / .45); }
+@media (max-width: 1100px) { .px-cats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .px-cats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.px-cat-skel { background: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .px-cat { transition: none; } .px-cat.fx[data-focused='true'] { transform: none; } }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { activeFilter, closeFilters, openFilters, searchBox, signIn } from './helpers'
+import { activeFilter, closeFilters, openFilters, searchBox, signIn, navTo } from './helpers'
 
 test('Alt arrows leave focus alone; browser history restores filters and plain Up reaches the bar', async ({ page }) => {
   const errors: string[] = []
@@ -9,12 +9,12 @@ test('Alt arrows leave focus alone; browser history restores filters and plain U
   const inBar = page.getByTestId('rail').locator('[data-focused="true"]')
   await page.keyboard.press('ArrowUp')
   await expect(inBar).toHaveCount(1)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   await page.getByRole('button', { name: 'Release date', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Release date', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await closeFilters(page)
-  await page.getByRole('link', { name: 'Shows', exact: true }).click()
+  await navTo(page, 'Shows')
   await expect(page).toHaveURL(/\/browse\/shows$/)
   // The screen takes focus from the bar once its shelves are in.
   await expect(inBar).toHaveCount(0)

@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
-import { activeFilter, closeFilters, openFilters, signIn } from './helpers'
+import { activeFilter, closeFilters, openFilters, signIn, navTo } from './helpers'
 
 test('movies sort either way and jump from the side rail', async ({ page }) => {
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   const sheet = page.getByTestId('browse-filters')
   await sheet.getByRole('button', { name: 'Title', exact: true }).click()
@@ -46,7 +46,7 @@ for (const width of [1280, 1920]) {
   test(`the date rail keeps the full selected marker visible at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width * 9 / 16 })
     await signIn(page)
-    await page.getByRole('link', { name: 'Movies', exact: true }).click()
+    await navTo(page, 'Movies')
     await openFilters(page)
     await page.getByTestId('browse-filters').getByRole('button', { name: 'Release date', exact: true }).click()
     await closeFilters(page)

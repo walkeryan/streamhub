@@ -93,7 +93,8 @@ test('the results page has no filters, chips or notes: sections of results and n
   await expect(screen.getByRole('button', { name: /language|filter|sort|source|room|popular/i })).toHaveCount(0)
   await expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toHaveCount(1)
   await expect(screen.getByRole('button', { name: /^More actions for / }).first()).toBeVisible()
-  for (const button of await screen.getByRole('button').all()) await expect(button).toHaveAccessibleName(/^(More actions for |Show more)/i)
+  // (On a TV the on-screen keyboard and recent searches sit beside the results.)
+  for (const button of await results(page).getByRole('button').all()) await expect(button).toHaveAccessibleName(/^(More actions for |Show more)/i)
   await expect(screen.getByText(/coverage|metadata|not in your library|type at least/i)).toHaveCount(0)
   // Results start right under the bar.
   const bar = await rect(page.getByTestId('rail'))
@@ -313,10 +314,9 @@ test('Movies and Shows have no search field of their own, and their header close
     await expect(page.getByTestId('row').first()).toBeVisible()
     await expect(browse.getByRole('textbox')).toHaveCount(0)
     await expect(browse.getByText(/search/i)).toHaveCount(0)
-    // The title and Filter, side by side, and the first shelf right under them.
+    // The title, its view pills and Filter on one line, and the first shelf right under them.
     const heading = await rect(browse.getByRole('heading', { level: 1 })), filter = await rect(page.getByTestId('browse-filter'))
     expect(Math.abs(heading.y + heading.height / 2 - (filter.y + filter.height / 2))).toBeLessThan(6)
-    expect(filter.x - (heading.x + heading.width)).toBeLessThan(40)
     expect((await rect(page.getByTestId('row').first())).y - (filter.y + filter.height)).toBeLessThan(40)
   }
   // Nor does the metadata catalog.
@@ -421,7 +421,8 @@ test('arrows: Down from the box into the first result, through every section, Up
   await expect(page).toHaveURL(/\/search\?q=harbor$/)
   await expect(searchBox(page)).toHaveValue('harbor')
   await expect(page.getByTestId('search-titles').getByTestId('tile')).toHaveAttribute('data-focused', 'true')
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrolled)
+  // (OK may nudge the page by the poster's grown focus ring before it opens: where it was left, give or take that.)
+  await expect.poll(async () => Math.abs(await page.evaluate(() => window.scrollY) - scrolled)).toBeLessThan(14)
   await expect(page.locator('.fx[data-focused="true"]')).toHaveCount(1)
 })
 
@@ -489,7 +490,7 @@ test('nothing found says so with a hint; loading shows skeletons in the page, no
   await expect(page.getByTestId('search').getByText('Check the spelling, or try fewer words.')).toBeVisible()
   await expect(page.getByTestId('search-loading')).toHaveCount(0)
   await expect(sections(page)).toHaveCount(0)
-  await expect(page.getByTestId('search').getByRole('button')).toHaveCount(0)
+  await expect(results(page).getByRole('button')).toHaveCount(0)
   // While the next query loads, the answer on screen stays up instead of flashing empty.
   await searchBox(page).fill('harbor')
   await expect(page.getByTestId('search-titles')).toBeVisible()

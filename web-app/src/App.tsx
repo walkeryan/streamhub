@@ -13,6 +13,7 @@ import { WhoIsWatching } from './components/WhoIsWatching'
 import { Button, ErrorState, Skeleton, Toasts } from './components/ui'
 import { ControllerHint } from './components/PadHints'
 import { FocusGroup } from './nav/Focusable'
+import { PickerSkeleton, ShellSkeleton } from './ds/Skeleton'
 import { useGlobalBack } from './nav/back'
 import { useIdleSignOut } from './session/useIdleSignOut'
 import { useViewingAppearance } from './api/viewingPreferences'
@@ -30,9 +31,6 @@ import { SearchCollection } from './screens/SearchCollection'
 import { TitleScreen } from './screens/Title'
 import { PersonScreen } from './screens/Person'
 import { Discover } from './screens/Discover'
-import { Browse } from './screens/Browse'
-import { LiveTV } from './screens/LiveTV'
-import { Favorites } from './screens/Favorites'
 import { Requests } from './screens/Requests'
 import { Sources } from './screens/Sources'
 import { Pair } from './screens/Pair'
@@ -50,6 +48,21 @@ const RoomScreen = lazy(() => import('./screens/Room').then((m) => ({ default: m
 const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
 const Users = lazy(() => import('./screens/Users').then((m) => ({ default: m.Users })))
 const UserDetail = lazy(() => import('./screens/UserDetail').then((m) => ({ default: m.UserDetail })))
+// The big TV screens are chunks of their own, fetched once the app is idle so the first visit is instant.
+// (Search stays in the main bundle: the top bar's field navigates to it as the viewer types, and a route
+// still loading would hold that navigation back while the keys keep coming.)
+const screens = {
+  browse: () => import('./screens/Browse'),
+  live: () => import('./screens/LiveTV'), favorites: () => import('./screens/Favorites'),
+}
+const Browse = lazy(() => screens.browse().then((m) => ({ default: m.Browse })))
+const LiveTV = lazy(() => screens.live().then((m) => ({ default: m.LiveTV })))
+const Favorites = lazy(() => screens.favorites().then((m) => ({ default: m.Favorites })))
+const prefetchScreens = () => { for (const load of Object.values(screens)) void load().catch(() => undefined) }
+if (typeof window !== 'undefined') {
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+  if (idle) idle(prefetchScreens, { timeout: 4000 }); else window.setTimeout(prefetchScreens, 2500)
+}
 
 bootTheme()
 
@@ -152,7 +165,7 @@ export function App() {
   // Away from home without remote.access the server answers nothing else: say so in one place.
   else if (away) body = <AwayFromHome name={profile.name} onSignOut={signOut} />
   // Nothing is offered before the server has said what this user may do.
-  else if (current.isPending || me.isPending) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  else if (current.isPending || me.isPending) body = <ShellSkeleton />
   else if (current.error || me.error) body = (
     <div className="page-pad">
       <ErrorState error={current.error ?? me.error} onRetry={() => { void current.refetch(); void me.refetch() }}>
@@ -160,11 +173,11 @@ export function App() {
       </ErrorState>
     </div>
   )
-  else if (asks && switchable.isPending) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  else if (asks && switchable.isPending) body = <div className="who-screen"><PickerSkeleton /></div>
   else if (asks) body = <WhoIsWatching mandatory users={switchable.data ?? undefined} error={switchable.error} onRetry={() => void switchable.refetch()} />
   else if (disclaimer.data && profile.disclaimer_accepted_version !== disclaimer.data.version) {
     body = <DisclaimerGate onAccepted={() => setProfile({ ...profile, disclaimer_accepted_version: disclaimer.data!.version })} />
-  } else if (disclaimer.isLoading) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  } else if (disclaimer.isLoading) body = <ShellSkeleton />
   else {
     body = (
       <Suspense fallback={null}>

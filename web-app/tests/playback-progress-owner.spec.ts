@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 
 test('late player events cannot report the old title with a newly selected profile token', async ({ page }) => {
   await page.addInitScript(() => {
@@ -16,7 +16,7 @@ test('late player events cannot report the old title with a newly selected profi
     }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await page.getByTestId('channel-row').first().click()
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
   await page.getByTestId('video').evaluate((video: HTMLVideoElement) => video.pause())

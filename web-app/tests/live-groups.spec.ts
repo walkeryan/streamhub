@@ -1,3 +1,4 @@
+import { navTo } from './helpers'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // Channel groups have two levels. The fixture's Sports has a channel of its own and three children;
@@ -47,7 +48,7 @@ async function longRow(page: Page) {
       c.group = i < 15 ? `Fixture Group ${i + 1}` : i === 15 ? 'Regional' : i === 16 ? 'Regional / North Coast' : 'Regional / The Longest Running Regional Network Of Them All'
     })
   })
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(rows(page).first()).toBeVisible()
 }
 
@@ -86,7 +87,8 @@ test('chips are the top level; a parent is one chip whose menu opens under it an
   expect(await inRow(page)).toEqual(TOP_LEVEL)
   await expect(groups(page).getByRole('button')).toHaveCount(TOP_LEVEL.length)
   await expect(page.getByRole('button', { name: /clear/i })).toHaveCount(0)
-  expect(await groups(page).evaluate((row) => new Set(Array.from(row.children, (el) => (el as HTMLElement).offsetTop + (el as HTMLElement).offsetHeight / 2)).size)).toBe(1)
+  // One column down the left of the guide and the list: every entry starts at the same edge.
+  expect(await groups(page).evaluate((row) => new Set(Array.from(row.children, (el) => (el as HTMLElement).offsetLeft)).size)).toBe(1)
 
   // A child: the same chip names it, and the menu marks it.
   await sports(page).click()
@@ -152,7 +154,7 @@ test('the group and the child survive a reload and Back, in the guide too, until
   await expect(rows(page)).toHaveText([/Court Vision/])
 
   // Away and Back.
-  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await navTo(page, 'Home')
   await expect(page.getByTestId('home')).toBeVisible()
   await page.goBack()
   await expect(sports(page)).toHaveAttribute('aria-pressed', 'true')
@@ -175,9 +177,9 @@ test('by keyboard alone: Enter opens the menu, arrows and Tab stay in it, Enter 
   await expect(rows(page).first()).toBeVisible()
   await expect(page.locator('.fx[data-focused="true"]')).not.toHaveCount(0)
   const everything = await rows(page).count()
-  // Up from the channels is the row of chips, on the one in force; along the row to Sports.
-  await walk(page, 'ArrowUp', chip(page, 'All'))
-  await walk(page, 'ArrowRight', sports(page))
+  // Left from the channels is the column of groups, on the one in force; down it to Sports.
+  await walk(page, 'ArrowLeft', chip(page, 'All'))
+  await walk(page, 'ArrowDown', sports(page))
   await page.keyboard.press('Enter')
   // The menu, on its first entry; nothing is chosen yet.
   await expect(entry(page, 'All Sports')).toHaveAttribute('data-focused', 'true')
@@ -233,7 +235,7 @@ test('by keyboard alone: Enter opens the menu, arrows and Tab stay in it, Enter 
   await expect(rows(page)).toHaveText([/Sunday League/])
 
   // Tab along the row: News, Sports, Movies. Nothing stands between the chips; Shift+Tab back the same way.
-  await walk(page, 'ArrowLeft', chip(page, 'News'))
+  await walk(page, 'ArrowUp', chip(page, 'News'))
   for (const stop of [sports(page), chip(page, 'Movies')]) {
     await page.keyboard.press('Tab')
     await expect(stop).toHaveAttribute('data-focused', 'true')
@@ -242,8 +244,8 @@ test('by keyboard alone: Enter opens the menu, arrows and Tab stay in it, Enter 
     await page.keyboard.press('Shift+Tab')
     await expect(stop).toHaveAttribute('data-focused', 'true')
   }
-  // Down from the chips still leaves the row for what is under it.
-  await page.keyboard.press('ArrowDown')
+  // Right from the column leaves it for the channels beside it.
+  await page.keyboard.press('ArrowRight')
   await expect(groups(page).locator('[data-focused="true"]')).toHaveCount(0)
   await expect(page.locator('.fx[data-focused="true"]')).not.toHaveCount(0)
 })
@@ -251,17 +253,16 @@ test('by keyboard alone: Enter opens the menu, arrows and Tab stay in it, Enter 
 test('the menu stays inside the window: moved left at the end of the scrolled row, above the chip when there is no room below', async ({ page }) => {
   await longRow(page)
   const regional = groups(page).getByRole('button', { name: /^Regional/ }), list = page.locator('.chip-menu')
-  // The row overflows and the parent is its last chip, out of view until the row is scrolled to it.
-  expect(await groups(page).evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(true)
+  // The column overflows and the parent is its last entry, out of view until the column is scrolled to it.
+  expect(await groups(page).evaluate((row) => row.scrollHeight > row.clientHeight)).toBe(true)
   await regional.click()
   await expect(menu(page, 'Regional')).toBeVisible()
-  expect(await groups(page).evaluate((row) => row.scrollLeft)).toBeGreaterThan(0)
-  const at = (await regional.boundingBox())!, box = (await list.boundingBox())!
-  expect(at.x + at.width).toBeGreaterThan(1280 - 120)
+  expect(await groups(page).evaluate((row) => row.scrollTop)).toBeGreaterThan(0)
+  const box = (await list.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(1280)
-  expect(box.x).toBeLessThan(at.x) // too wide to start at the chip's left edge
-  expect(box.y).toBeGreaterThanOrEqual(at.y + at.height)
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(720)
   // A long name is shortened on the chip and whole in its accessible name.
   await entry(page, 'The Longest Running Regional Network Of Them All').click()
   await expect(regional).toHaveAccessibleName('Regional · The Longest Running Regional Network Of Them All')
@@ -276,7 +277,8 @@ test('the menu stays inside the window: moved left at the end of the scrolled ro
   const chipAt = (await regional.boundingBox())!, above = (await list.boundingBox())!
   expect(above.y).toBeGreaterThanOrEqual(0)
   expect(above.y + above.height).toBeLessThanOrEqual(chipAt.y)
-  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  // (In the column the chip sits low enough that the whole list may fit above it; when it does not, it scrolls.)
+  expect(await list.evaluate((el) => el.scrollHeight <= el.clientHeight || getComputedStyle(el).overflowY !== 'visible')).toBe(true)
   // The entry in force is brought into view inside it.
   await expect(entry(page, 'The Longest Running Regional Network Of Them All')).toBeInViewport()
   await page.keyboard.press('Escape')
@@ -355,7 +357,7 @@ test('Settings lists a child by its path, and a hidden parent takes its children
   await expect(page.getByTestId('group-hidden-with-parent')).toHaveText(['Hidden with Sports · Hockey'])
   await page.getByLabel('Search channel groups').fill('')
 
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(rows(page).first()).toBeVisible()
   await expect(groups(page).getByRole('button')).toHaveText(TOP_LEVEL.filter((name) => name !== 'Sports'))
   await expect(rows(page).filter({ hasText: /Metro Sports 1|Court Vision|Sunday League/ })).toHaveCount(0)

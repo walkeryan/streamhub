@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { HomeTabs } from '../ds/HomeTabs'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router'
 import { z } from 'zod'
@@ -70,6 +71,7 @@ export function Discover() {
   const changed = sort !== defaults.sort || year !== '' || source !== '' || language !== defaults.language
   const reset = () => { saved.update(defaults); void setFocus('discover:sort:pick') }
   return <div className="page-pad lib-page" data-testid="discover">
+    <div className="page-tabs"><HomeTabs /></div>
     <PageHeader title={heading} meta={total !== null ? `${total.toLocaleString()} titles` : undefined} className="lib-head"><CatalogMode section={section} mode="discover" /></PageHeader>
     <p className="muted lib-intro">Titles from the wider catalog, including ones your sources do not have yet. Languages and Source only change which titles are marked as playable here.</p>
     {!saved.ready ? (saved.error ? <div className="ds-empty" role="alert">

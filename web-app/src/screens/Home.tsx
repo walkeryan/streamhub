@@ -1,11 +1,18 @@
 import { HomeNotices } from '../components/Notices'
 import { useContinueVisibility } from '../components/ContinueVisibility'
 import { WatchingNow } from '../components/WatchingNow'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useHome } from '../api/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useHome, useTitle } from '../api/hooks'
 import type { Tile } from '../api/types'
-import { Button, Crossfade, Empty, ErrorState, Skeleton, useLoadedImage } from '../components/ui'
-import { GlassIconButton, Icon, SkeletonRow } from '../ds'
+import { Button, Empty, ErrorState } from '../components/ui'
+import { GlassIconButton, Icon } from '../ds'
+import { ArtBackdrop } from '../ds/ArtBackdrop'
+import { artTint } from '../ds/pageTint'
+import { Clock } from '../ds/Clock'
+import { HomeSkeleton } from '../ds/Skeleton'
+import { HomeTabs } from '../ds/HomeTabs'
+import { useSettled } from '../ds/Plex'
+import { seedTitle } from './title/seed'
 import { SafeImg } from '../components/SafeImg'
 import { TileBadge, TileRow, namesSource } from '../components/Tile'
 import { FocusGroup } from '../nav/Focusable'
@@ -13,16 +20,47 @@ import { useGo, useRestoreFocus } from '../nav/back'
 import { useProfilePreference } from '../api/profilePreferences'
 import { useHomeRows } from '../api/viewingPreferences'
 import { useAdaptiveAccent } from '../lib/theme'
+import { usePhone } from '../lib/layout'
 
 export const isPlayable = (t: Tile) => t.kind === 'channel' || t.sources.some((s) => s.playable_in_app)
+
+/** Fetch the art (and read the colours) of the titles beside the focused one, so the hero is ready when focus gets there. */
+function warmNeighbours(rows: { tiles: Tile[] }[], t: Tile) {
+  const row = rows.find((r) => r.tiles.includes(t))
+  if (!row) return
+  const i = row.tiles.indexOf(t)
+  for (const n of [row.tiles[i + 1], row.tiles[i - 1], row.tiles[i + 2]]) {
+    if (!n) continue
+    const art = n.backdrop ?? n.poster
+    if (art) new Image().src = art
+    const tint = n.poster ?? n.backdrop
+    if (tint) void artTint(tint)
+  }
+}
+
+const runtime = (min: number | null | undefined) => (min ? (min >= 100 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${min}m`) : null)
+const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase())
 
 export function Home() {
   const { data, isLoading, error, refetch } = useHome()
   const visibility = useContinueVisibility()
   const { value: prefs } = useHomeRows()
   const go = useGo()
+  const phone = usePhone()
   const [idx, setIdx] = useState(0)
-  const [driver, setDriver] = useState<Tile | null>(null)
+  // The tile the hero shows: the one in focus once focus has rested on it for 120 ms. Focus moving along a row
+  // re-renders nothing here until then (a ref and a timer, not state), so a key press costs only the tiles' own change.
+  const [driver, setDriverNow] = useState<Tile | null>(null)
+  const settle = useRef<number | undefined>(undefined)
+  const rowsNow = useRef<{ tiles: Tile[] }[]>([])
+  const setDriver = useCallback((t: Tile | null) => {
+    window.clearTimeout(settle.current)
+    if (!t) { setDriverNow(null); return }
+    // The title page may open next: leave it what the tile knows and start fetching its backdrop and logo.
+    if (t.kind !== 'channel') seedTitle(t)
+    settle.current = window.setTimeout(() => { setDriverNow(t); warmNeighbours(rowsNow.current, t) }, 120)
+  }, [])
+  useEffect(() => () => window.clearTimeout(settle.current), [])
   const [heroFocused, setHeroFocused] = useState(false)
 
   const [reduceMotion, setReduceMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -46,11 +84,15 @@ export function Home() {
     return [...list].sort((a, b) => pos(a.id) - pos(b.id))
   }, [data, prefs])
 
-  const active = driver ?? hero[idx % Math.max(1, hero.length)] ?? rows[0]?.tiles[0] ?? null
+  // Before focus first lands (a TV opens on the first poster), the hero already shows that poster's title.
+  const opening = !phone && !heroFocused && !driver ? rows[0]?.tiles[0] : undefined
+  const active = driver ?? opening ?? hero[idx % Math.max(1, hero.length)] ?? rows[0]?.tiles[0] ?? null
   useAdaptiveAccent(active?.backdrop ?? active?.poster)
-  // with no usable backdrop the hero shrinks instead of leaving an empty band
-  const art = useLoadedImage(active?.backdrop ?? active?.poster)
-  const noArt = art.settled && !art.url
+  // The facts a tile does not carry (runtime, genres, rating, synopsis, cast), once focus rests on it.
+  const settledId = useSettled(active && active.kind !== 'channel' ? active.id : undefined, 200)
+  useEffect(() => { rowsNow.current = rows }, [rows])
+  const detail = useTitle(settledId).data
+  const facts = detail && detail.id === active?.id ? detail : undefined
 
   // Auto-advance every 8 s; paused while a hero button is focused or a row tile is driving the hero.
   useEffect(() => {
@@ -59,15 +101,25 @@ export function Home() {
     return () => window.clearInterval(id)
   }, [rotating, hero.length, heroFocused, driver])
 
-  useRestoreFocus(!!data, 'hero:play')
+  // The rows scroll a row at a time under the hero: the row taking focus moves up to the top of the rows.
+  const rowsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const box = rowsRef.current
+    if (!box || phone) return
+    const onFocus = (e: FocusEvent) => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('.home-rows > *')
+      if (row) requestAnimationFrame(() => box.scrollTo({ top: row.offsetTop }))
+    }
+    box.addEventListener('focusin', onFocus)
+    return () => box.removeEventListener('focusin', onFocus)
+  }, [phone, isLoading, error])
+
+  // As on the reference TV app, Home opens on the first poster of the first row; the hero follows it.
+  const firstTile = rows[0] ? `${rows[0].id}::${rows[0].tiles[0]?.id}` : 'hero:play'
+  useRestoreFocus(!!data, phone ? 'hero:play' : firstTile)
 
   if (error) return <div className="page-pad"><ErrorState error={error} onRetry={() => void refetch()} /></div>
-  if (isLoading) return (
-    <div data-testid="home-loading" className="home">
-      <div className="home-hero"><Skeleton style={{ position: 'absolute', inset: 0, borderRadius: 0 }} /></div>
-      <div className="home-rows"><SkeletonRow layout="landscape" count={5} /><SkeletonRow layout="poster" /></div>
-    </div>
-  )
+  if (isLoading) return <HomeSkeleton />
   if (!active) return (
     <div className="page-pad">
       {visibility.notice}
@@ -78,31 +130,44 @@ export function Home() {
   )
 
   const playable = isPlayable(active)
+  const openTitle = () => { seedTitle(active); go(`/title/${encodeURIComponent(active.id)}`) }
   const shown = idx % Math.max(1, hero.length)
+  const channel = active.kind === 'channel'
+  const genres = channel ? null : facts?.genres?.length ? facts.genres.slice(0, 2).map(titleCase).join(', ') : active.subtitle
+  const synopsis = channel ? active.now_playing?.title : facts?.overview
+  const cast = facts?.cast?.map((c) => c.name).filter(Boolean).slice(0, 3).join(', ')
   return (
-    <div data-testid="home" className="home">
-      <WatchingNow />
-      <HomeNotices />
-      {/* The billboard: art under the clear top bar, the title, one line of facts, Play and Details. */}
-      <section className="home-hero" aria-label="Featured" data-testid="hero" data-art={noArt ? 'none' : undefined}>
-        <Crossfade src={active.backdrop ?? active.poster} priority />
+    <div data-testid="home" className="home home-tv">
+      <ArtBackdrop art={active.backdrop ?? active.poster} tintFrom={active.poster ?? active.backdrop} />
+      {!phone && <Clock />}
+      {/* The hero: the title in focus, as its logo (else its name in large type), one line of facts, the synopsis and the cast. */}
+      <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite" data-art={active.backdrop || active.poster ? undefined : 'none'}>
+        <HomeTabs />
         <div className="home-hero-body">
-          <h1 className="home-hero-title" data-testid="hero-title"><SafeImg key={active.id} src={active.logo} alt={active.title} fallback={active.title} priority /></h1>
-          <p className="ds-meta">
+          <h1 className="home-hero-title" data-testid="hero-title" data-logo={!!active.logo && !channel}>
+            {/* a channel's logo is its badge, not a title treatment: a channel is named in type */}
+            {channel ? <span>{active.title}</span> : <SafeImg key={active.id} src={active.logo} alt={active.title} fallback={<span>{active.title}</span>} priority />}
+          </h1>
+          <p className="home-hero-facts" data-testid="hero-facts">
+            {channel && active.subtitle ? <span>Channel {active.subtitle}</span> : null}
             {active.year ? <span>{active.year}</span> : null}
-            {active.subtitle ? <span>{active.subtitle}</span> : null}
-            {active.rating ? <span className="ds-star"><b>★</b> {active.rating.toFixed(1)}</span> : null}
+            {runtime(facts?.runtime_min) ? <span>{runtime(facts?.runtime_min)}</span> : null}
+            {genres ? <span>{genres}</span> : null}
+            {facts?.content_rating ? <span className="home-hero-rating">{facts.content_rating}</span> : null}
+            {active.rating ? <span className="home-hero-star"><b>★</b> {active.rating.toFixed(1)}</span> : null}
+            {/* The same rule as a tile: one ordinary source says nothing. */}
+            {namesSource(active.sources) && <span className="home-hero-sources" data-testid="hero-sources"><TileBadge sources={active.sources} max={3} /></span>}
           </p>
-          {/* The same rule as a tile: one ordinary source says nothing. */}
-          {namesSource(active.sources) && <div className="flex gap-2 flex-wrap" data-testid="hero-sources"><TileBadge sources={active.sources} max={3} /></div>}
+          <p className="home-hero-synopsis" data-testid="hero-synopsis">{synopsis ?? ''}</p>
+          <p className="home-hero-cast">{cast ?? ''}</p>
           <FocusGroup focusKey="hero" className="home-hero-actions" onFocusChange={setHeroFocused} remember={false} preferred="hero:play">
-            <Button focusKey="hero:play" primary lg testId="hero-play"
-              onEnter={() => go(playable ? `/play/${encodeURIComponent(active.id)}` : `/title/${encodeURIComponent(active.id)}`)}>
+            <Button focusKey="hero:play" primary testId="hero-play"
+              onEnter={() => (playable ? go(`/play/${encodeURIComponent(active.id)}`) : openTitle())}>
               <Icon name="play" />{playable ? 'Play' : 'Open in app'}
             </Button>
-            <GlassIconButton focusKey="hero:details" icon="info" label="Details" testId="hero-details" onEnter={() => go(`/title/${encodeURIComponent(active.id)}`)} />
-            {hero.length > 1 && <GlassIconButton focusKey="hero:rotate" icon={rotating ? 'pause' : 'refresh'} label={rotating ? 'Pause featured rotation' : 'Resume featured rotation'} disabled={!rotation.ready} onEnter={toggleRotation} />}
-            {hero.length > 1 && (
+            <GlassIconButton focusKey="hero:details" size="sm" icon="info" label="Details" testId="hero-details" onEnter={openTitle} />
+            {hero.length > 1 && <GlassIconButton focusKey="hero:rotate" size="sm" icon={rotating ? 'pause' : 'refresh'} label={rotating ? 'Pause featured rotation' : 'Resume featured rotation'} disabled={!rotation.ready} onEnter={toggleRotation} />}
+            {hero.length > 1 && !driver && (
               <div className="home-hero-dots" aria-hidden="true">
                 {hero.map((h, i) => <i key={h.id} data-on={i === shown} />)}
               </div>
@@ -110,10 +175,14 @@ export function Home() {
           </FocusGroup>
         </div>
       </section>
-      <div className="home-rows">
+      <div className="home-rows" data-testid="home-rows" ref={rowsRef}>
+        <WatchingNow />
+        <HomeNotices />
         {visibility.notice}
         {rows.map((r, i) => (
-          <TileRow key={r.id} id={r.id} title={r.title} tiles={r.tiles} onRemove={r.id === 'continue_watching' ? visibility.remove : undefined} layout={r.layout} seeAll={r.browse_path} onFocusTile={setDriver} priority={i === 0} />
+          <TileRow key={r.id} id={r.id} title={r.title} tiles={r.tiles} onRemove={r.id === 'continue_watching' ? visibility.remove : undefined}
+            // Every row of titles is one poster size, Continue Watching included (its progress along each poster's foot).
+            layout={!phone && r.layout === 'landscape' ? 'poster' : r.layout} seeAll={r.browse_path} onFocusTile={setDriver} priority={i === 0} />
         ))}
       </div>
       <HomeFocusSentinel onClear={() => setDriver(null)} />
@@ -126,7 +195,7 @@ function HomeFocusSentinel({ onClear }: { onClear: () => void }) {
   const ref = useRef(onClear)
   ref.current = onClear
   useEffect(() => {
-    const el = document.querySelector('[data-testid="hero"]')
+    const el = document.querySelector('[data-testid="hero"] .home-hero-actions')
     if (!el) return
     const h = () => ref.current()
     el.addEventListener('focusin', h)

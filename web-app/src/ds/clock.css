@@ -1,0 +1,13 @@
+/* The one clock (ds/Clock.tsx): a small pill, top right, at the height of a screen's first line (the pill tabs
+   of ScreenTop, Home's tabs), the page's right gutter from the edge. Same place on every screen, under the
+   left rail's menu and dialogs. Hidden on a phone. */
+.sh-clock {
+  position: fixed; z-index: 30; right: var(--safe-x);
+  /* centred on a screen kit first line (ScreenTop), which starts under the top gap (--bar-h) */
+  top: calc(var(--bar-h, var(--safe-y)) + 0.95rem);
+  display: inline-flex; align-items: center; height: 1.9rem; padding: 0 0.7rem; border-radius: 999px;
+  font-family: var(--font-sans); font-size: 0.95rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap;
+  color: #fff; background: rgb(0 0 0 / 0.28); text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+@media (max-width: 720px) { .sh-clock { display: none; } }

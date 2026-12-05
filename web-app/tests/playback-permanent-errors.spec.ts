@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 
 for (const status of [400, 401, 403, 404, 410, 422]) {
   test(`resolution ${status} stops automatic reconnect but permits an explicit retry`, async ({ page }) => {
@@ -26,7 +26,7 @@ for (const status of [400, 401, 403, 404, 410, 422]) {
     }, status)
     await signIn(page)
     await page.clock.install()
-    await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+    await navTo(page, 'Live TV')
     await page.getByTestId('channel-row').first().click()
     await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'error')
     await expect(page.getByText('Connection lost. Reconnecting…', { exact: true })).toHaveCount(0)

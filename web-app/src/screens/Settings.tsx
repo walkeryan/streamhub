@@ -32,6 +32,7 @@ import { Avatar } from '../components/Avatar'
 import { GlassIconButton, GlassPanel, PageHeader, SectionHeader } from '../ds'
 import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
+import { setFocus } from '../nav/spatial'
 import { setTheme } from '../lib/theme'
 import { LANG_NAMES } from '../lib/util'
 import { themes } from '../tokens'
@@ -39,39 +40,92 @@ import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 import { nativeCastAvailable } from '../player/castNative'
 import { CastSettingsButton } from '../cast/CastPanel'
+import { usePhone } from '../lib/layout'
+import { Icon } from '../components/Icon'
+import { Clock } from '../ds/Clock'
+import { StreamingServicesPicker } from './SettingsServices'
+import '../styles/px-settings.css'
 import { ReceiveSettings } from '../cast/ReceiveSettings'
 
 const TABS = [
   ['profiles', 'Profile'], ['appearance', 'Appearance'], ['languages', 'Languages'], ['rows', 'Home rows'],
-  ['parental', 'Parental'], ['playback', 'Playback'], ['about', 'About'], ['devices', 'Devices'],
+  ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['about', 'About'], ['devices', 'Devices'],
 ] as const
 type Tab = (typeof TABS)[number][0]
+/** On a TV the sections are a grouped list beside the one that is open. */
+const GROUPS: Array<[string, Tab[]]> = [
+  ['Account', ['profiles', 'devices']],
+  ['Experience', ['appearance', 'languages', 'rows', 'playback', 'services']],
+  ['Family', ['parental']],
+  ['Advanced', ['about']],
+]
+
+/** Right from the open section's name goes to the top of that section (its first control in reading order),
+ *  wherever the list beside it is scrolled. */
+const firstInPane = () => document.querySelector<HTMLElement>('.px-set-pane [data-focus-key]:not([aria-disabled="true"])')?.dataset.focusKey ?? null
 
 export function Settings() {
   const { openShortcuts } = useOutletContext<{ openShortcuts: () => void }>()
   const [sp, setSp] = useSearchParams()
-  const tab = (TABS.find((t) => t[0] === sp.get('tab'))?.[0] ?? 'profiles') as Tab
-  useRestoreFocus(true, `set:tab:${tab}`)
+  const phone = usePhone()
   // Signed-in devices are the server's users-and-sessions model; a server without it has none to list.
   const sessions = useMe().data !== null
-  const tabs = TABS.filter(([id]) => id !== 'devices' || sessions)
+  // Streaming services are sources: whoever may manage sources picks them.
+  const services = useCan('sources')
+  const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services))
+  const tab = (tabs.find((t) => t[0] === sp.get('tab'))?.[0] ?? 'profiles') as Tab
+  useRestoreFocus(true, `set:tab:${tab}`)
+  const open = (id: Tab) => setSp({ tab: id }, { replace: true })
+  const panels = <TabPanels tabs={tabs.map(([id]) => `set:tab:${id}`)} active={`set:tab:${tab}`} className="acct-body">
+    {/* (the tab names the panel; this only shows it) */}
+    {!phone && <div className="px-set-title" aria-hidden="true">{tabs.find((t) => t[0] === tab)?.[1]}</div>}
+    {tab === 'profiles' && <><ProfilesTab /><IdleSetting /></>}
+    {tab === 'appearance' && <><AppearanceTab /><ViewingAppearance /></>}
+    {tab === 'languages' && <LanguagesTab />}
+    {tab === 'rows' && <RowsTab />}
+    {tab === 'parental' && <ParentalTab />}
+    {tab === 'playback' && <PlaybackTab />}
+    {tab === 'services' && services && <StreamingServicesPicker />}
+    {tab === 'about' && <AboutTab />}
+    {tab === 'devices' && sessions && <DevicesTab />}
+  </TabPanels>
+  // A TV: the sections, grouped, in a panel on the left; the open one beside it (OK opens, Right goes in).
+  if (!phone) return (
+    <div className="page-pad acct-page px-settings" data-testid="settings">
+      <Clock />
+      <div className="px-set-cols">
+        <nav className="px-set-nav" aria-label="Settings sections">
+          <h1 className="px-set-head">Settings</h1>
+          <FocusGroup focusKey="set:tabs" className="px-set-list" role="tablist" label="Settings" preferred={`set:tab:${tab}`}>
+            {GROUPS.map(([group, ids]) => {
+              const shown = ids.filter((id) => tabs.some((t) => t[0] === id))
+              if (!shown.length) return null
+              return <div key={group} className="px-set-group" role="presentation">
+                <span className="px-set-group-head" aria-hidden="true">{group}</span>
+                {shown.map((id) => <Focusable key={id} focusKey={`set:tab:${id}`} id={`set:tab:${id}`} role="tab" className="px-set-item fx-none"
+                  aria={{ selected: tab === id, controls: `set:tab:${id}:panel` }} data-testid={`tab-${id}`} onEnter={() => open(id)}
+                  onArrow={(d) => { if (d !== 'right' || id !== tab) return true; const first = firstInPane(); if (first) void setFocus(first); return !first }}>
+                  <span>{tabs.find((t) => t[0] === id)![1]}</span><Icon name="chevR" size={16} />
+                </Focusable>)}
+              </div>
+            })}
+          </FocusGroup>
+          <FocusGroup className="px-set-extra">
+            <Button focusKey="set:shortcuts" ghost icon="list" className="px-set-item" onEnter={openShortcuts}>Controls and shortcuts</Button>
+          </FocusGroup>
+        </nav>
+        <FocusGroup focusKey="set:pane" className="px-set-pane">{panels}</FocusGroup>
+      </div>
+    </div>
+  )
   return (
     <div className="page-pad acct-page" data-testid="settings">
       <PageHeader title="Settings"><Button focusKey="set:shortcuts" ghost icon="list" onEnter={openShortcuts}>Controls and shortcuts</Button></PageHeader>
       {/* The tabs scroll sideways on a phone rather than wrapping into a wall of chips. */}
       <FocusGroup focusKey="set:tabs" className="chip-scroll" role="tablist" label="Settings">
-        {tabs.map(([id, label]) => <Chip tab key={id} focusKey={`set:tab:${id}`} pressed={tab === id} onEnter={() => setSp({ tab: id }, { replace: true })} testId={`tab-${id}`}>{label}</Chip>)}
+        {tabs.map(([id, label]) => <Chip tab key={id} focusKey={`set:tab:${id}`} pressed={tab === id} onEnter={() => open(id)} testId={`tab-${id}`}>{label}</Chip>)}
       </FocusGroup>
-      <TabPanels tabs={tabs.map(([id]) => `set:tab:${id}`)} active={`set:tab:${tab}`} className="acct-body">
-        {tab === 'profiles' && <><ProfilesTab /><IdleSetting /></>}
-        {tab === 'appearance' && <><AppearanceTab /><ViewingAppearance /></>}
-        {tab === 'languages' && <LanguagesTab />}
-        {tab === 'rows' && <RowsTab />}
-        {tab === 'parental' && <ParentalTab />}
-        {tab === 'playback' && <PlaybackTab />}
-        {tab === 'about' && <AboutTab />}
-        {tab === 'devices' && sessions && <DevicesTab />}
-      </TabPanels>
+      {panels}
     </div>
   )
 }
