@@ -18,6 +18,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.streamhub.tv.core.ui.components.DeviceKind
 import com.streamhub.tv.shell.RootBack
 import com.streamhub.tv.shell.SafeArea
+import com.streamhub.tv.shell.Bounds
+import com.streamhub.tv.shell.touchPageFrame
 import com.streamhub.tv.shell.WebPlayerState
 import com.streamhub.tv.shell.PAUSE_MEDIA_SCRIPT
 import com.streamhub.tv.shell.drawsEdgeToEdge
@@ -560,23 +562,33 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The page is drawn under the system bars and told their size (`--shell-inset-*`); while the keyboard
-     * is up the WebView ends above it, so the field being typed in stays in view (adjustResize does not
-     * resize an edge-to-edge window).
+     * Outside the web player the page sits inside the system bars (the window background shows behind them),
+     * so no screen has to pad itself for a status bar. The web player is drawn under the bars, which it hides,
+     * and is told their size (`--shell-inset-*`). While the keyboard is up the WebView ends above it, so the
+     * field being typed in stays in view (adjustResize does not resize an edge-to-edge window).
      */
     private fun applyTouchInsets(insets: WindowInsetsCompat, imeShown: Boolean) {
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val frame = touchPageFrame(
+            Bounds(bars.left, bars.top, bars.right, bars.bottom), if (imeShown) ime.bottom else 0, webPlayer.value.active,
+        )
         val params = webView.layoutParams as? FrameLayout.LayoutParams
-        val margin = if (imeShown) ime.bottom else 0
-        if (params != null && params.bottomMargin != margin) { params.bottomMargin = margin; webView.layoutParams = params }
-        val area = safeAreaCss(bars.top, bars.right, bars.bottom, bars.left, resources.displayMetrics.density, imeShown)
+        if (params != null && (params.leftMargin != frame.margins.left || params.topMargin != frame.margins.top ||
+                params.rightMargin != frame.margins.right || params.bottomMargin != frame.margins.bottom)) {
+            params.setMargins(frame.margins.left, frame.margins.top, frame.margins.right, frame.margins.bottom)
+            webView.layoutParams = params
+        }
+        val u = frame.underBars
+        val area = safeAreaCss(u.top, u.right, u.bottom, u.left, resources.displayMetrics.density, imeShown)
         if (area != safeArea) { safeArea = area; sendToPage(safeAreaScript(area)) }
     }
 
     /** The web player went full screen or left it, started or stopped. */
     private fun onWebPlayer(state: WebPlayerState) {
         applyOrientation()
+        // In and out of the player the page moves under the bars or back inside them.
+        ViewCompat.requestApplyInsets(webView)
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         if (hidesSystemBars(kind, state.active)) {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

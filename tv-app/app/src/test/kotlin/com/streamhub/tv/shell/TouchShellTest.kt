@@ -106,4 +106,20 @@ class TouchShellTest {
         assertEquals("phone", phone["host"]!!.jsonPrimitive.content)
         assertEquals("false", phone["native_playback"]!!.jsonPrimitive.content)
     }
+
+    @Test fun pagesSitInsideTheSystemBarsOutsideThePlayer() {
+        val bars = Bounds(0, 84, 0, 126)
+        val browse = touchPageFrame(bars, imeBottom = 0, inWebPlayer = false)
+        assertEquals(Bounds(0, 84, 0, 126), browse.margins)
+        assertEquals(Bounds.ZERO, browse.underBars)
+        // The keyboard is taller than the navigation bar: the page ends above it.
+        assertEquals(Bounds(0, 84, 0, 900), touchPageFrame(bars, imeBottom = 900, inWebPlayer = false).margins)
+    }
+
+    @Test fun theWebPlayerFillsTheScreenAndIsToldTheBars() {
+        val bars = Bounds(0, 84, 0, 126)
+        val playing = touchPageFrame(bars, imeBottom = 0, inWebPlayer = true)
+        assertEquals(Bounds.ZERO, playing.margins)
+        assertEquals(bars, playing.underBars)
+    }
 }
