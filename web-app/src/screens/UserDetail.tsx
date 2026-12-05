@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
-import { useTitle } from '../api/hooks'
+import { NAME_MAX, cleanName, nameProblem, useRenameProfile, useTitle } from '../api/hooks'
 import { useCan, useMe } from '../api/me'
 import { people, usePeopleChange, useRoles, useUser, type UserDetail as Detail } from '../api/people'
 import type { components } from '../api/schema'
@@ -13,7 +13,7 @@ import { LiveTvAllowance } from '../components/LiveTvAllowance'
 import { SecretControls, type PinKind } from '../components/SignInSecret'
 import { Button, Chip, ErrorState, Modal, Skeleton } from '../components/ui'
 import { GlassIconButton } from '../ds'
-import { FocusGroup, Focusable } from '../nav/Focusable'
+import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
 import { setFocus } from '../nav/spatial'
 import { SIGN_IN, STATUS, ago, signInSummary, type Limits } from '../lib/people'
@@ -48,6 +48,9 @@ export function UserDetail() {
   const [asking, setAsking] = useState<'suspend' | 'remove' | 'reset' | null>(null)
   const [unlinking, setUnlinking] = useState<Method | null>(null)
   const [setupLink, setSetupLink] = useState<string | null>(null)
+  const rename = useRenameProfile()
+  const [naming, setNaming] = useState<string | null>(null)
+  const [nameRefused, setNameRefused] = useState<string | null>(null)
   const unlink = usePeopleChange((method: Method) => people.unlinkMethod(id!, method))
   const reset = usePeopleChange(() => people.resetPassword(id!))
   useRestoreFocus(!!user.data && !!roles.data, 'ud:back')
@@ -76,6 +79,16 @@ export function UserDetail() {
   const resetLimit = (key: keyof Limits) => apply({ limits: Object.fromEntries(Object.entries(overrides).filter(([k]) => k !== key)) })
   const methods: Method[] = u.sign_in_methods ?? []
   const sharedOverridden = u.on_shared_devices_override !== null && u.on_shared_devices_override !== undefined
+  const saveName = () => {
+    if (naming === null || !u.profile_id || rename.isPending) return
+    const problem = nameProblem(naming)
+    if (problem) { setNameRefused(problem); return }
+    if (cleanName(naming) === u.display_name) { setNaming(null); return }
+    rename.mutate({ profileId: u.profile_id, name: naming }, {
+      onSuccess: () => { toast(`Renamed to ${cleanName(naming)}.`, 'success'); setNaming(null); void setFocus('ud:rename') },
+      onError: (e) => setNameRefused(e.message),
+    })
+  }
 
   return (
     <div className="page-pad acct-page acct-body-wide" data-testid="user-detail" data-user={u.id}>
@@ -83,7 +96,10 @@ export function UserDetail() {
       <header className="ud-head">
         <span className="ud-face"><Avatar name={u.display_name} avatar={u.avatar} picture={u.picture} size={5} /></span>
         <div className="ud-head-who">
-          <h1 className="ud-name">{u.display_name}{u.id === me?.user.id && <span className="ds-pill acct-pill ds-pill-accent">You</span>}</h1>
+          <div className="ud-name-row">
+            <h1 className="ud-name">{u.display_name}{u.id === me?.user.id && <span className="ds-pill acct-pill ds-pill-accent">You</span>}</h1>
+            {u.profile_id && <FocusGroup><Button focusKey="ud:rename" ghost className="btn-chip" onEnter={() => { setNameRefused(null); setNaming(u.display_name) }} testId="user-rename" label={`Rename ${u.display_name}`}>Rename</Button></FocusGroup>}
+          </div>
           <p className="acct-row-meta">{[u.email, signInSummary(u), `Last seen ${ago(u.last_seen_at)}`].filter(Boolean).join(' · ')}</p>
           <div className="acct-chips">
             {role && <span className="ds-pill acct-pill">{role.name}</span>}
@@ -186,6 +202,16 @@ export function UserDetail() {
         </FocusGroup>
       </section>
 
+      <Modal open={naming !== null} onClose={() => setNaming(null)} title={`Rename ${u.display_name}`} firstFocusKey="udname:input" variant="sheet" testId="user-rename-dialog">
+        <p className="acct-note">The name everyone in the household sees. How {u.display_name} signs in does not change.</p>
+        <FocusableInput focusKey="udname:input" id="ud-name-input" label="Name" maxLength={NAME_MAX} autoCapitalize="words" value={naming ?? ''}
+          invalid={!!nameRefused} describedBy={nameRefused ? 'ud-name-error' : undefined} onChange={(v) => { setNaming(v); setNameRefused(null) }} onSubmit={saveName} />
+        {nameRefused && <p id="ud-name-error" role="alert" className="acct-error" data-testid="user-rename-error">{nameRefused}</p>}
+        <div className="acct-actions">
+          <Button focusKey="udname:save" primary disabled={rename.isPending || !cleanName(naming ?? '')} onEnter={saveName} testId="user-rename-save">Save name</Button>
+          <Button focusKey="udname:cancel" onEnter={() => setNaming(null)}>Cancel</Button>
+        </div>
+      </Modal>
       <Modal open={asking === 'suspend'} onClose={() => setAsking(null)} title={`Suspend ${u.display_name}?`} firstFocusKey="ask:cancel" variant="sheet">
         <p>They are signed out everywhere and anything they are watching stops. Their history and settings are kept, and you can reinstate them at any time.</p>
         <div className="acct-actions">

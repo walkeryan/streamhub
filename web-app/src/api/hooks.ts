@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { z } from 'zod'
-import { api, ok, tokenless, unwrap } from './client'
+import { api, ok, refreshMe, tokenless, unwrap } from './client'
 import { useCan } from './me'
 import { useSession } from '../store/session'
 import { mergeProgrammes } from '../lib/guideWindow'
@@ -357,6 +357,32 @@ export function usePatchProfile() {
       ok(api.PATCH('/profiles/{id}', { params: { path: { id: v.id } }, body: v.patch as Profile })),
     onSuccess: () => {
       for (const queryKey of [qk.profiles, ['current-profile'], qk.home, ['channels'], ['channel-groups'], ['search'], ['browse'], ['epg'], ['playback-options']]) void qc.invalidateQueries({ queryKey })
+    },
+  })
+}
+
+/** The longest name the hub keeps (PATCH /profiles/{id}: 400 invalid_name past it). */
+export const NAME_MAX = 40
+/** A name as the hub stores it: trimmed, with inner runs of spaces made one. */
+export const cleanName = (raw: string) => raw.trim().replace(/\s+/g, ' ')
+/** Why a typed name would be refused before asking, or null. Taken names are the hub's to say (409 name_taken). */
+export const nameProblem = (raw: string) => !cleanName(raw) ? 'Enter a name.' : cleanName(raw).length > NAME_MAX ? `A name can be at most ${NAME_MAX} characters.` : null
+
+/**
+ * Rename the person behind a profile: oneself, or anyone for a user manager. The hub keeps the user's name in
+ * step; everything that shows it is refreshed here, so the top bar, the profile picker, Who's watching and
+ * Users read the new name without a reload.
+ */
+export function useRenameProfile() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { profileId: string; name: string }) =>
+      ok(api.PATCH('/profiles/{id}', { params: { path: { id: v.profileId } }, body: { name: cleanName(v.name) } as Profile })),
+    onSuccess: (_done, v) => {
+      const { profile, setProfile } = useSession.getState()
+      if (profile?.id === v.profileId) setProfile({ ...profile, name: cleanName(v.name) })
+      for (const queryKey of [qk.profiles, ['current-profile'], ['users'], ['switchable'], ['audit']]) void qc.invalidateQueries({ queryKey })
+      refreshMe()
     },
   })
 }

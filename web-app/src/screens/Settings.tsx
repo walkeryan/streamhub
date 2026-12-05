@@ -18,19 +18,19 @@ import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
 import { HomeNetworkSettings } from '../components/HomeNetworkSettings'
 import { MediaAnalysisSettings } from '../components/MediaAnalysisSettings'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IdleSetting } from '../session/IdleSetting'
 import { ViewingAppearance } from '../components/ViewingAppearance'
 import { useHomeRows } from '../api/viewingPreferences'
 import { useProfilePreference } from '../api/profilePreferences'
-import { useOutletContext, useSearchParams } from 'react-router'
+import { Navigate, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ok, refreshMe } from '../api/client'
-import { qk, useChannelGroups, useDisclaimer, useHome, useLanguages, usePatchProfile, useSettings, useTvRelease } from '../api/hooks'
+import { NAME_MAX, cleanName, nameProblem, qk, useRenameProfile, useChannelGroups, useDisclaimer, useHome, useLanguages, usePatchProfile, useSettings, useTvRelease } from '../api/hooks'
 import type { Profile } from '../api/types'
 import { TabPanels, Button, Chip, ErrorState, Modal } from '../components/ui'
 import { Avatar } from '../components/Avatar'
-import { GlassIconButton, GlassPanel, PageHeader, SectionHeader } from '../ds'
+import { GlassIconButton, GlassPanel, SectionHeader } from '../ds'
 import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
 import { setFocus } from '../nav/spatial'
@@ -41,8 +41,8 @@ import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 import { nativeCastAvailable } from '../player/castNative'
 import { CastSettingsButton } from '../cast/CastPanel'
-import { usePhone } from '../lib/layout'
-import { Icon } from '../components/Icon'
+import { useLayout, useTouchNavMode } from '../lib/layout'
+import { Icon, type IconName } from '../components/Icon'
 import { Clock } from '../ds/Clock'
 import { StreamingServicesPicker } from './SettingsServices'
 import '../styles/px-settings.css'
@@ -53,22 +53,34 @@ const TABS = [
   ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['analysis', 'Previews & intros'], ['about', 'About'], ['devices', 'Devices'],
 ] as const
 type Tab = (typeof TABS)[number][0]
-/** On a TV the sections are a grouped list beside the one that is open. */
+/** The sections, grouped: in a list beside the open one (a TV, a desktop, a landscape tablet), or as a page of their own. */
 const GROUPS: Array<[string, Tab[]]> = [
   ['Account', ['profiles', 'devices']],
   ['Experience', ['appearance', 'languages', 'rows', 'playback', 'services']],
   ['Family', ['parental']],
   ['Advanced', ['analysis', 'about']],
 ]
+const ICONS: Record<Tab, IconName> = {
+  profiles: 'user', devices: 'laptop', appearance: 'eye', languages: 'globe', rows: 'list', playback: 'play',
+  services: 'tv', parental: 'lock', analysis: 'trailer', about: 'info',
+}
 
 /** Right from the open section's name goes to the top of that section (its first control in reading order),
  *  wherever the list beside it is scrolled. */
 const firstInPane = () => document.querySelector<HTMLElement>('.px-set-pane [data-focus-key]:not([aria-disabled="true"])')?.dataset.focusKey ?? null
 
+/**
+ * Settings wears one of two shapes. Beside a list (a TV, a desktop, a tablet held in landscape): the grouped
+ * sections on the left, the open one on the right. Stacked (a phone, a portrait tablet or an unfolded foldable):
+ * the sections are a page of grouped rows, and a tap opens one full width with a back arrow above it. Either way
+ * the open section is `?tab=` in the URL, so the browser's Back returns from a section to the list.
+ */
 export function Settings() {
   const { openShortcuts } = useOutletContext<{ openShortcuts: () => void }>()
   const [sp, setSp] = useSearchParams()
-  const phone = usePhone()
+  const layout = useLayout()
+  const touchNav = useTouchNavMode()
+  const stacked = layout === 'phone' || (layout === 'tablet' && touchNav === 'drawer')
   // Signed-in devices are the server's users-and-sessions model; a server without it has none to list.
   const sessions = useMe().data !== null
   // Streaming services are sources: whoever may manage sources picks them.
@@ -76,12 +88,15 @@ export function Settings() {
   // The server's background work (scrub previews, intro detection) is the administrator's, like its other settings.
   const analysis = useCan('settings.admin')
   const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services) && (id !== 'analysis' || analysis))
-  const tab = (tabs.find((t) => t[0] === sp.get('tab'))?.[0] ?? 'profiles') as Tab
-  useRestoreFocus(true, `set:tab:${tab}`)
+  const chosen = tabs.find((t) => t[0] === sp.get('tab'))?.[0]
+  const tab = (chosen ?? 'profiles') as Tab
+  const listing = stacked && !chosen
+  useRestoreFocus(true, listing ? `set:tab:${tabs[0]![0]}` : stacked ? 'set:back' : `set:tab:${tab}`)
   const open = (id: Tab) => setSp({ tab: id }, { replace: true })
+  const nameOf = (id: Tab) => tabs.find((t) => t[0] === id)?.[1] ?? ''
   const panels = <TabPanels tabs={tabs.map(([id]) => `set:tab:${id}`)} active={`set:tab:${tab}`} className="acct-body">
     {/* (the tab names the panel; this only shows it) */}
-    {!phone && <div className="px-set-title" aria-hidden="true">{tabs.find((t) => t[0] === tab)?.[1]}</div>}
+    {!stacked && <div className="px-set-title" aria-hidden="true">{nameOf(tab)}</div>}
     {tab === 'profiles' && <><ProfilesTab /><IdleSetting /></>}
     {tab === 'appearance' && <><AppearanceTab /><ViewingAppearance /></>}
     {tab === 'languages' && <LanguagesTab />}
@@ -93,8 +108,11 @@ export function Settings() {
     {tab === 'about' && <AboutTab />}
     {tab === 'devices' && sessions && <DevicesTab />}
   </TabPanels>
-  // A TV: the sections, grouped, in a panel on the left; the open one beside it (OK opens, Right goes in).
-  if (!phone) return (
+  if (stacked) return listing
+    ? <SettingsList tabs={tabs.map(([id]) => id)} nameOf={nameOf} openShortcuts={openShortcuts} />
+    : <SettingsSection id={tab} name={nameOf(tab)}>{panels}</SettingsSection>
+  // Beside a list: the sections, grouped, in a panel on the left; the open one beside it (OK opens, Right goes in).
+  return (
     <div className="page-pad acct-page px-settings" data-testid="settings">
       <Clock />
       <div className="px-set-cols">
@@ -109,7 +127,7 @@ export function Settings() {
                 {shown.map((id) => <Focusable key={id} focusKey={`set:tab:${id}`} id={`set:tab:${id}`} role="tab" className="px-set-item fx-none"
                   aria={{ selected: tab === id, controls: `set:tab:${id}:panel` }} data-testid={`tab-${id}`} onEnter={() => open(id)}
                   onArrow={(d) => { if (d !== 'right' || id !== tab) return true; const first = firstInPane(); if (first) void setFocus(first); return !first }}>
-                  <span>{tabs.find((t) => t[0] === id)![1]}</span><Icon name="chevR" size={16} />
+                  <span>{nameOf(id)}</span><Icon name="chevR" size={16} />
                 </Focusable>)}
               </div>
             })}
@@ -122,14 +140,75 @@ export function Settings() {
       </div>
     </div>
   )
+}
+
+/** /settings/<section> is another way to write /settings?tab=<section>. */
+export function SettingsAlias() {
+  const { section } = useParams()
+  return <Navigate to={`/settings?tab=${encodeURIComponent(section ?? '')}`} replace />
+}
+
+/** Stacked: the sections as grouped rows, as a phone's own settings list them. A tap opens one (a new history entry). */
+function SettingsList({ tabs, nameOf, openShortcuts }: { tabs: Tab[]; nameOf: (id: Tab) => string; openShortcuts: () => void }) {
+  const go = useGo()
+  const me = useSession((s) => s.profile)
+  const users = useCan('users') && !me?.content_restricted
+  const sources = useCan('sources')
+  // A value at the end of a row says what is chosen now, where that fits in a word or two.
+  const hint: Partial<Record<Tab, string>> = {
+    profiles: me?.name,
+    appearance: themes.find((t) => t.id === me?.theme_id)?.name,
+    languages: !me ? undefined : me.languages.length === 0 ? 'All' : me.languages.length === 1 ? LANG_NAMES[me.languages[0]!] ?? me.languages[0] : `${me.languages.length} chosen`,
+  }
+  const row = (key: string, label: string, icon: IconName, onEnter: () => void, testId: string, value?: string) => (
+    <Focusable key={key} focusKey={key} role="link" className="px-m-row fx-flat" label={value ? `${label}, ${value}` : label} data-testid={testId} onEnter={onEnter}>
+      <span className="px-m-ico" aria-hidden="true"><Icon name={icon} size={18} /></span>
+      <span className="px-m-label">{label}</span>
+      {value && <span className="px-m-value" aria-hidden="true">{value}</span>}
+      <Icon name="chevR" size={18} className="px-m-chev" />
+    </Focusable>
+  )
+  const groups: Array<[string, React.ReactNode[]]> = GROUPS.map(([group, ids]) => [group, ids.filter((id) => tabs.includes(id))
+    .map((id) => row(`set:tab:${id}`, nameOf(id), ICONS[id], () => go(`/settings?tab=${id}`), `tab-${id}`, hint[id]))])
+  groups.push(['More', [
+    users && row('set:users', 'Users', 'users', () => go('/users'), 'settings-users'),
+    sources && row('set:sources', 'Sources', 'source', () => go('/sources'), 'settings-sources'),
+    row('set:shortcuts', 'Controls and shortcuts', 'gamepad', openShortcuts, 'settings-shortcuts'),
+  ].filter(Boolean)])
   return (
-    <div className="page-pad acct-page" data-testid="settings">
-      <PageHeader title="Settings"><Button focusKey="set:shortcuts" ghost icon="list" onEnter={openShortcuts}>Controls and shortcuts</Button></PageHeader>
-      {/* The tabs scroll sideways on a phone rather than wrapping into a wall of chips. */}
-      <FocusGroup focusKey="set:tabs" className="chip-scroll" role="tablist" label="Settings">
-        {tabs.map(([id, label]) => <Chip tab key={id} focusKey={`set:tab:${id}`} pressed={tab === id} onEnter={() => open(id)} testId={`tab-${id}`}>{label}</Chip>)}
+    <div className="page-pad acct-page px-set-m" data-testid="settings" data-view="list">
+      <h1 className="px-m-title">Settings</h1>
+      <FocusGroup focusKey="set:tabs" className="px-m-groups" label="Settings sections">
+        {groups.filter(([, rows]) => rows.length).map(([group, rows]) => (
+          <section key={group} className="px-m-group" aria-labelledby={`set:group:${group}`}>
+            <h2 className="px-m-group-head" id={`set:group:${group}`}>{group}</h2>
+            <div className="px-m-card">{rows}</div>
+          </section>
+        ))}
       </FocusGroup>
-      {panels}
+    </div>
+  )
+}
+
+/** Stacked: one section, full width, under a header with the way back to the list. */
+function SettingsSection({ id, name, children }: { id: Tab; name: string; children: React.ReactNode }) {
+  const navigate = useNavigate()
+  const loc = useLocation()
+  // Opened from the list: Back is the browser's own, so both return the same way. A deep link has no list behind it.
+  const fromList = (loc.state as { from?: string } | null)?.from === '/settings'
+  const back = () => (fromList ? navigate(-1) : navigate('/settings', { replace: true }))
+  // A section opens at its top, wherever the list was scrolled.
+  useEffect(() => { window.scrollTo(0, 0) }, [id])
+  return (
+    <div className="page-pad acct-page px-set-m" data-testid="settings" data-view="section" data-section={id}>
+      <header className="px-m-head">
+        <FocusGroup focusKey="set:head" className="px-m-back">
+          <GlassIconButton focusKey="set:back" icon="chevL" label="All settings" tip={false} onEnter={back} testId="settings-back" />
+        </FocusGroup>
+        {/* names the open panel (TabPanels labels it by this id) */}
+        <h1 className="px-m-head-title" id={`set:tab:${id}`}>{name}</h1>
+      </header>
+      {children}
     </div>
   )
 }
@@ -143,7 +222,8 @@ function useSaveProfile() {
   const profile = useCurrent()
   const toast = useUi((s) => s.toast)
   return (p: Partial<Profile>, msg?: string) =>
-    patch.mutate({ id: profile.id, patch: { ...profile, ...p } }, {
+    // Only what changed: echoing the whole profile back would also send a name another device may have changed since.
+    patch.mutate({ id: profile.id, patch: p }, {
       onSuccess: () => { setProfile({ ...profile, ...p }); if (msg) toast(msg, 'success') },
       onError: (e) => toast(e.message, 'error'),
     })
@@ -178,12 +258,13 @@ function ProfilesTab() {
         <span className="ud-face"><Avatar name={me.name} size={3.5} /></span>
         <div className="acct-me-who">
           <h2 className="acct-me-name">Signed in as {me.name}</h2>
-          <p className="acct-note">Theme and languages, on the tabs beside this one, are saved for {me.name} and nobody else.</p>
+          <p className="acct-note">Theme, languages and the other settings here are saved for {me.name} and nobody else.</p>
         </div>
         <div className="acct-actions">
           <ProfileSwitch />
         </div>
       </GlassPanel>
+      <NameSetting key={me.id} />
       {(!inShell() || nativeCastAvailable()) && (
         <GlassPanel as="section" className="acct-group" testId="profile-tv-controls">
           <SectionHeader title={inShell() ? 'Phone control for this TV' : 'Watch on a TV'} />
@@ -223,6 +304,39 @@ function ProfilesTab() {
         </FocusGroup>
       </GlassPanel>}
     </>
+  )
+}
+
+/** The name this person goes by, everywhere it is shown. Their sign-in (Google, Plex, a username) stays as it is. */
+function NameSetting() {
+  const me = useCurrent()
+  const rename = useRenameProfile()
+  const toast = useUi((s) => s.toast)
+  const [name, setName] = useState(me.name)
+  const [refused, setRefused] = useState<string | null>(null)
+  // The saved name changed (this save, or a rename made elsewhere): the field starts from it again.
+  const [saved, setSaved] = useState(me.name)
+  if (saved !== me.name) { setSaved(me.name); setName(me.name) }
+  const problem = nameProblem(name)
+  const changed = cleanName(name) !== me.name
+  const save = () => {
+    if (problem || !changed || rename.isPending) { if (problem) setRefused(problem); return }
+    rename.mutate({ profileId: me.id, name }, {
+      onSuccess: () => toast(`You're now ${cleanName(name)}.`, 'success'),
+      onError: (e) => setRefused(e.message),
+    })
+  }
+  return (
+    <GlassPanel as="section" className="acct-group" testId="profile-name">
+      <SectionHeader title="Name" />
+      <p className="acct-note">Shown on Who's watching?, in the profile menu and to everyone in this household.</p>
+      <FocusGroup focusKey="prof:name" className="acct-actions acct-name">
+        <FocusableInput focusKey="prof:name:input" id="prof-name" label="Name" maxLength={NAME_MAX} value={name} autoCapitalize="words" autoComplete="nickname"
+          invalid={!!refused} describedBy={refused ? 'prof-name-error' : undefined} onChange={(v) => { setName(v); setRefused(null) }} onSubmit={save} />
+        <Button focusKey="prof:name:save" disabled={!changed || rename.isPending} onEnter={save} testId="profile-name-save">{rename.isPending ? 'Saving…' : 'Save'}</Button>
+      </FocusGroup>
+      {refused && <p id="prof-name-error" role="alert" className="acct-error" data-testid="profile-name-error">{refused}</p>}
+    </GlassPanel>
   )
 }
 

@@ -95,6 +95,7 @@ export function auditLine(e: AuditEntry, roleName: (id: string) => string): stri
     case 'user.invite_accept': return `${whom} joined with an invite${role ? ` as ${roleName(role)}` : ''}`
     case 'user.role_change': return `${who} changed ${whom}'s role${role ? ` to ${roleName(role)}` : ''}`
     case 'user.access_change': return `${who} changed ${whom}'s permissions or limits`
+    case 'user.rename': return `${who} renamed ${said(e.detail.before) ?? 'someone'} to ${said(e.detail.after) ?? whom}`
     case 'user.update': return `${who} edited ${whom}`
     case 'user.suspend': return `${who} suspended ${whom}`
     case 'user.reinstate': return `${who} reinstated ${whom}`

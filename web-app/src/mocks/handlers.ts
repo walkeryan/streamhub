@@ -10,7 +10,7 @@ import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } fro
 import { roomHandlers } from './rooms'
 import { analysisSwitches, mediaAnalysisHandlers, takeAnalysisSwitches } from './mediaAnalysis'
 import { recordingHandlers, withRecordingState, withRecordingStates } from './recordings'
-import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, secretRefused, setProfilePin } from './people'
+import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, renameProfile, secretRefused, setProfilePin } from './people'
 import { portrait, titleLogo } from './art'
 import { feedAlternates, sportsChannels, sportsEvents, sportsNetworks } from './sports'
 
@@ -235,9 +235,15 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.patch(`${B}/profiles/:id`, async ({ params, request }) => {
+    const body = (await request.json()) as Record<string, unknown>
+    if (typeof body.name === 'string') {
+      const refused = renameProfile(request, String(params.id), body.name)
+      if (refused) return refused
+      body.name = body.name.trim().replace(/\s+/g, ' ')
+    }
     const p = profiles.find((x) => x.id === params.id)
-    if (p) Object.assign(p, await request.json())
-    return HttpResponse.json(p ?? {})
+    if (p) Object.assign(p, body)
+    return HttpResponse.json(p ?? mockProfile(String(params.id)) ?? {})
   }),
   http.post(`${B}/profiles`, async ({ request }) => {
     const b = (await request.json()) as Partial<(typeof profiles)[number]>
