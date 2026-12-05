@@ -731,3 +731,35 @@ class LibraryRemoval(Base):
     __tablename__ = "library_removal"
     ref_id: Mapped[str] = mapped_column(String(256), primary_key=True)
     aliases: Mapped[list[str]] = mapped_column(JSON)
+
+
+class MediaAnalysis(Base):
+    """Background analysis of one title's file (``services/media_analysis``): its queue entry and result.
+
+    ``kind`` is "previews" (scrub previews made here) or "intro" (intro and credits found by
+    comparing a season's episodes). ``state``: queued, running, done (``data`` holds the result),
+    skipped (the source has its own, or the hub cannot open the file) or failed (``error``; tried
+    again after ``next_try_at``). ``data`` for an episode also keeps its audio fingerprints, so a
+    season's later episodes are compared without reading the earlier ones again.
+    """
+
+    __tablename__ = "media_analysis"
+    __table_args__ = (
+        UniqueConstraint("source_id", "ext_id", "kind", name="uq_media_analysis"),
+        Index("ix_media_analysis_queue", "state", "priority"),
+        Index("ix_media_analysis_season", "source_id", "season_key"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("source.id", ondelete="CASCADE"))
+    ext_id: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(16), default="queued")
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # An episode's season, "<parent ext id>|<season number>", for the intro comparison.
+    season_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    next_try_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

@@ -44,7 +44,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FORWARDED_ALLOW_IPS=127.0.0.1
 
 # ffmpeg for remux/transcode; Intel iHD VA-API driver (non-free) and vainfo
-# for hardware decode/encode. tini reaps children and forwards signals;
+# for hardware decode/encode; chromaprint's fpcalc fingerprints episode audio
+# for intro detection. tini reaps children and forwards signals;
 # gosu drops privileges after the entrypoint has set up file ownership.
 # The Debian base image ships only the "main" component, so enable
 # contrib/non-free for the Intel driver (handles both the DEB822 and the
@@ -67,6 +68,7 @@ RUN set -eux; \
         tzdata \
         mesa-vulkan-drivers \
         ffmpeg \
+        libchromaprint-tools \
         intel-media-va-driver-non-free \
         vainfo; \
     rm -rf /var/lib/apt/lists/*

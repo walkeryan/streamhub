@@ -739,6 +739,9 @@ class StreamProxy:
         self._viewers: dict[asyncio.Queue[bytes | None], tuple[SharedUpstream, str]] = {}
         self._cleanup_pending: set[Path] = set()
         self._probes: dict[object, str] = {}  # media probes in flight -> source id
+        # Background analysis reading a file (``media_analysis``) -> (source id, stop it). Gives way
+        # to anyone else the source's connection limit would turn away.
+        self._background: dict[object, tuple[str, Callable[[], None]]] = {}
         self._pins: dict[str, tuple[str, float]] = {}  # playback -> (upstream URL to keep using, expiry)
         self._pinning: dict[str, asyncio.Future[str]] = {}
         # HLS sessions someone answers for while nobody polls them (a watch room's): never reaped as idle.
@@ -916,6 +919,7 @@ class StreamProxy:
         return (
             sum(s.source_id == source_id and not s.complete for s in self._hls.values())
             + sum(s == source_id for s in self._probes.values())
+            + sum(s == source_id for s, _ in self._background.values())
             + sum(s.source_id == source_id for s in self._http)
             + sum(s.source_id == source_id for s in self._shared.values())
             + sum(s.source_id == source_id for s in self._captures)
@@ -1136,11 +1140,21 @@ class StreamProxy:
         return bool(maximum) and others >= 1 and others + 1 >= (maximum or 0)
 
     def _admit_source(self, source_id: str | None, maximum: int | None) -> None:
+        if maximum and maximum > 0:
+            self._stop_background(source_id, maximum)
         if maximum and maximum > 0 and self._source_use(source_id) >= maximum:
             raise Conflict("Source connection limit is occupied.", code="source_busy")
 
+    def _stop_background(self, source_id: str | None, capacity: int) -> None:
+        """Background analysis never keeps a viewer (or a probe or a recording) out: it is stopped first."""
+        for slot, (sid, stop) in list(self._background.items()):
+            if sid == source_id and self._source_use(source_id) >= capacity:
+                del self._background[slot]
+                stop()
+
     async def _evict_idle_hls(self, source_id: str | None, capacity: int, now: float) -> bool:
         """Caller holds _hls_lock. Stop this source's HLS sessions nobody polls any more; True if still full."""
+        self._stop_background(source_id, capacity)
         peers = [(k, s) for k, s in self._hls.items() if source_id and s.source_id == source_id and not s.complete]
         full = self._source_use(source_id) >= capacity
         # A long target duration can mean legitimately slow playlist polling.
@@ -1178,6 +1192,28 @@ class StreamProxy:
             yield
         finally:
             self._probes.pop(slot, None)
+
+    @contextlib.asynccontextmanager
+    async def background_slot(
+        self, source_id: str, max_connections: int | None, stop: Callable[[], None]
+    ) -> AsyncIterator[None]:
+        """Hold one of the source's connections for background work, only while nobody else needs it.
+
+        Admitted only into a free connection (idle sessions are not evicted for it, unlike a probe),
+        and ``stop`` is called, and the connection counted free at once, as soon as any stream, probe
+        or recording of the source would otherwise be refused. ``Conflict`` when none is free now.
+        """
+        slot = object()
+        async with self._hls_lock:
+            self.ensure_running()
+            capacity = max_connections or 0
+            if capacity > 0 and self._source_use(source_id) >= capacity:
+                raise Conflict("Source connection limit is occupied.", code="source_busy")
+            self._background[slot] = (source_id, stop)
+        try:
+            yield
+        finally:
+            self._background.pop(slot, None)
 
     # ------------------------------------------------------------------ recordings
     def can_tap_shared(self, key: str) -> bool:

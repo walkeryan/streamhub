@@ -52,6 +52,9 @@ hub-server/app/
 3. Server decides `proxy`/`hls` when: http stream on https site, CORS-blocked, codec not browser-decodable (web only), or source `max_connections == 1` and >1 client.
 4. Client plays. Progress is reported to `POST /progress` every 10 s and on pause/stop; for Plex it is forwarded to `/:/timeline`.
 
+### Background media analysis (scrub previews, intros)
+For files the hub opens itself whose source offers none (Jellyfin/Emby, Xtream VOD, an unanalysed Plex file), `services/media_analysis` makes scrub previews (`scrub_previews`: one ffmpeg pass over the key frames, a 320 px frame every 10 s packed as BIF in a size-capped cache, served as the usual `thumbnails`) and intro/credits `markers` (`intro_detection` + `intro_match`: chromaprint or ffmpeg band fingerprints of each episode's first 10 / last 5 minutes, the stretch a season's episodes share). The queue is the `media_analysis` table (resumable, idempotent); titles are queued when played, in Continue Watching or recently added. One job at a time under nice/ionice; on a connection-limited source it only takes a free connection and is stopped the moment anyone else needs it (`StreamProxy.background_slot`). Source-provided previews and markers always win.
+
 ### IPTV feature parity (must-have in v1)
 Favorites (channels, VOD, series, shows across all sources) · groups/categories · language filter chips with per-group override · full EPG grid + now/next on tiles · catch-up/replay where source supports it · channel numbers, number-key jump, channel up/down while playing, last-channel toggle · resume positions · global search · parental PIN per group/rating · sleep timer · multiple profiles · per-source headers/UA · hide/reorder groups · recently watched · playlist auto-refresh schedule · EPG auto-refresh · stream reconnect with backoff · aspect ratio / audio track / subtitle selection · picture-in-picture on web.
 

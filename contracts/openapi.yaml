@@ -1697,6 +1697,32 @@ components:
         home_public_address_seen: {type: string, nullable: true, readOnly: true, description: "The household's internet address as last looked up; null while home_public_address is off, before a lookup succeeded, or for callers without system.manage."}
         home_shelves: {type: array, nullable: true, maxItems: 24, items: {type: string, maxLength: 200}, description: "The shelves Home shows after New Releases, in order (at most 12 are shown). An entry is a shelf (category) name, or movies:Name / shows:Name for one side only. Empty: Home chooses its shelves. Stored trimmed, without blanks or repeats. Null for callers without system.manage; PATCH null or [] clears it."}
         home_shelves_unknown: {type: array, nullable: true, readOnly: true, items: {type: string}, description: "The entries of home_shelves that name no shelf of an enabled source right now. They are kept (the shelf may arrive with a later sync) and skipped by Home. Null for callers without system.manage."}
+        scrub_previews: {type: boolean, description: "Default true. For files this server can open itself whose source offers no scrub previews (Jellyfin/Emby, VOD, a Plex file it has not analysed), a background job makes them with ffmpeg (one 320 px frame every 10 s from the key frames, at the lowest CPU and I/O priority, one job at a time, giving way to viewers on connection-limited sources) for titles played, in Continue Watching or recently added. They are served as the descriptor's usual thumbnails. Kept in a size-capped cache (PREVIEW_CACHE_MAX_MB, default 2048)."}
+        intro_detection: {type: boolean, description: "Default true. For episodes this server can open itself whose source marks no intro or credits, a background job fingerprints the audio of each episode's first 10 and last 5 minutes (chromaprint fpcalc when installed, else ffmpeg's band filters) and, per season, the stretch the episodes share becomes their intro and credits markers in the descriptor."}
+    MediaAnalysisKind:
+      type: object
+      required: [enabled, states]
+      properties:
+        enabled: {type: boolean}
+        states: {type: object, additionalProperties: {type: integer}, description: "titles by state: queued, running, fingerprinted, done, skipped, failed"}
+    MediaAnalysisStatus:
+      type: object
+      required: [available, fingerprint, previews, intro, cache_bytes, cache_max_bytes, recent_failures]
+      properties:
+        available: {type: boolean, description: "ffmpeg is installed and files can be opened here"}
+        fingerprint: {type: string, enum: [chromaprint, bands]}
+        previews: { $ref: '#/components/schemas/MediaAnalysisKind' }
+        intro: { $ref: '#/components/schemas/MediaAnalysisKind' }
+        running:
+          type: object
+          nullable: true
+          required: [kind, title, started_at]
+          properties: { kind: {type: string, enum: [previews, intro]}, title: {type: string}, started_at: {type: string, format: date-time} }
+        cache_bytes: {type: integer}
+        cache_max_bytes: {type: integer}
+        recent_failures:
+          type: array
+          items: { type: object, required: [kind], properties: { kind: {type: string}, error: {type: string, nullable: true}, at: {type: string, nullable: true, format: date-time} } }
     Disclaimer:
       type: object
       required: [version, text]
@@ -3464,6 +3490,15 @@ paths:
         Without a TMDB key it does nothing.
       responses:
         '200': { description: what the batch did, content: { application/json: { schema: { type: object, required: [classified, failed, remaining], properties: { classified: {type: integer}, failed: {type: integer}, remaining: {type: integer, description: Titles with a TMDB id still lacking fresh rating evidence} } } } } }
+  /settings/media_analysis:
+    get:
+      summary: Background scrub previews and intro detection, as they stand (system.manage)
+      description: >-
+        Titles by state per kind (queued, running, fingerprinted: waiting for the rest of its season,
+        done, skipped: the source has its own or the file cannot be opened here, failed: given up after
+        three tries), the job running now, how episode audio is fingerprinted and the preview cache's use.
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/MediaAnalysisStatus' } } } }
   /settings/request_manager:
     get: { summary: The API key is write-only (system.manage), responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/RequestManagerSettings' } } } } } }
     put:

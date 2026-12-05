@@ -68,6 +68,11 @@ class AppSettings(BaseSettings):
     http_timeout_s: float = 20.0
     vaapi_device: str = "/dev/dri/renderD128"
     image_cache_max_mb: int = 512  # CONFIG_DIR/cache/images, oldest files evicted first; 0 disables
+    # Scrub previews the hub makes (services/media_analysis): CONFIG_DIR/cache/previews, least
+    # recently used evicted first; 0 turns making them off. About 3 MB an episode, 8 MB a film.
+    preview_cache_max_mb: int = 2048
+    # chromaprint's fpcalc for intro detection; without it ffmpeg's own band filters are used.
+    fpcalc_path: str = "fpcalc"
     recordings_dir: str = ""  # recording is off until this names an existing, writable directory
     recordings_min_free_gb: int = 50  # recordings stop, and none start, below this much free space
     # Football matchup cards (docs/SPORTS_MATCHUP_CARDS.md): team facts from ESPN's public API, and
@@ -129,6 +134,10 @@ class AppSettings(BaseSettings):
     @property
     def image_cache_dir(self) -> Path:
         return self.cache_dir / "images"
+
+    @property
+    def preview_cache_dir(self) -> Path:
+        return self.cache_dir / "previews"
 
     @property
     def matchup_art_dir(self) -> Path:

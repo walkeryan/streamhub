@@ -1,5 +1,5 @@
-"""/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/classification/run, /app/tv,
-/health, /about."""
+"""/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/classification/run,
+/settings/media_analysis, /app/tv, /health, /about."""
 
 from __future__ import annotations
 
@@ -84,6 +84,12 @@ async def put_mdblist_key(body: S.MdblistKey, c: C, p: Admin) -> Response:
 async def run_classification(c: C, p: Admin) -> dict[str, int]:
     """Run one batch of the rating lookups now instead of waiting for the schedule."""
     return await c.classifier.run_batch()
+
+
+@router.get("/settings/media_analysis", response_model=S.MediaAnalysisStatus, tags=["system"])
+async def media_analysis_status(c: C, p: Admin) -> dict[str, Any]:
+    """The background scrub-preview and intro-detection work: what is queued, running, done and failing."""
+    return await c.analysis.status()
 
 
 @router.get("/app/tv", response_model=S.TvAppRelease, tags=["system"])

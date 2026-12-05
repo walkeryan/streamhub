@@ -42,8 +42,10 @@ from app.services.disclaimer import DisclaimerService
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
+from app.services.intro_detection import Fingerprinter
 from app.services.invites import InvitesService
 from app.services.matchup_art import MatchupArt
+from app.services.media_analysis import MediaAnalysis
 from app.services.media_probe import MediaProbe
 from app.services.notices import NoticeService
 from app.services.owner_pin import OwnerPinService
@@ -60,6 +62,7 @@ from app.services.requests import RequestService
 from app.services.room_hub import RoomHub, RoomTokens
 from app.services.room_playback import RoomPlayback
 from app.services.rooms import RoomRegistry
+from app.services.scrub_previews import PreviewMaker
 from app.services.services_registry import ServiceRegistryService
 from app.services.sessions import SessionsService
 from app.services.settings_service import SettingsService
@@ -132,6 +135,7 @@ class Container:
     image_cache: ImageCache
     thumbnails: ThumbnailService
     chapter_frames: ChapterFrames
+    analysis: MediaAnalysis
     requests: RequestService
     notices: NoticeService
     rooms: RoomHub
@@ -258,6 +262,25 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     if playback.probe.available:
         chapter_frames.open_file = playback.open_for_frames
     playback.chapter_frames = chapter_frames
+    # A year: making a preview again costs a read of the whole file; the size cap does the evicting.
+    previews = ImageCache(settings.preview_cache_dir, settings.preview_cache_max_mb * 1024 * 1024, 365 * 24 * 3600)
+    thumbnails.local = previews
+    analysis = MediaAnalysis(
+        db,
+        app_settings,
+        catalog,
+        previews=PreviewMaker(settings.ffmpeg_path, settings.cache_dir / "preview-work"),
+        fingerprinter=Fingerprinter(settings.ffmpeg_path, settings.fpcalc_path),
+        store=previews,
+        thumbnails=thumbnails,
+        available=playback.probe.available,
+        previews_allowed=settings.preview_cache_max_mb > 0,
+    )
+    if playback.probe.available:
+        analysis.open_file = playback.open_for_analysis
+        analysis.source_extras = playback.source_extras
+    playback.background_slot = proxy.background_slot
+    playback.analysis = analysis
     capture: Capture | None = None
     if settings.recordings_dir:
         # Recording is configured: captures run through the proxy's shared upstreams and admission.
@@ -349,6 +372,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         image_cache=image_cache,
         thumbnails=thumbnails,
         chapter_frames=chapter_frames,
+        analysis=analysis,
         requests=requests,
         notices=NoticeService(db),
         rooms=rooms,
@@ -387,11 +411,14 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         c.matchup_art.start()
         c.public_address.start()
         if c.settings.enable_scheduler:
+            c.analysis.start()
+        if c.settings.enable_scheduler:
             c.scheduler.start()
 
 
 async def shutdown(c: Container) -> None:
     c.scheduler.shutdown()
+    await c.analysis.shutdown()
     await c.rooms.shutdown()
     await c.sports_facts.shutdown()
     await c.matchup_art.shutdown()

@@ -148,6 +148,8 @@ class StreamRegistry:
         self._records: dict[Key, StreamRecord] = {}
         # Streams that are not playback, by user id: recordings holding a source connection of their own.
         self.external: list[Callable[[str], list[StreamRecord]]] = []
+        # Told the content ref of every stream resolved (background analysis gives way to it).
+        self.on_admit: list[Callable[[str], None]] = []
 
     def _live(self, record: StreamRecord, now: float) -> bool:
         return not record.replaced and (now - record.started < RECENT_S or now - record.seen < RECENT_S)
@@ -155,6 +157,15 @@ class StreamRegistry:
     def _prune(self, now: float) -> None:
         if len(self._records) > 256:
             self._records = {k: r for k, r in self._records.items() if now - max(r.started, r.seen) < FORGET_S}
+
+    def source_active(self, source_id: str) -> bool:
+        """Anyone is playing something of this source now, through the hub or straight from it."""
+        now = self.clock()
+        prefixes = (f"lib:{source_id}:", f"ch:{source_id}:")
+        return any(
+            self._live(r, now) and any(ref.startswith(prefixes) for ref in (r.ref, *r.aliases))
+            for r in self._records.values()
+        )
 
     def active(self, user_id: str) -> list[StreamRecord]:
         """The user's streams with recent activity, longest-running first."""
@@ -225,6 +236,11 @@ class StreamRegistry:
         alias = requested_ref.get()
         if alias and alias != ref:
             record.aliases.add(alias)
+        for listener in list(self.on_admit):
+            try:
+                listener(ref)
+            except Exception:  # a listener never fails a playback
+                pass
         if limit and slots == 1:
             # What this device was playing before gives way, oldest first.
             here = [r for r in others if r.session_id == session_id and r.key in self._records]
