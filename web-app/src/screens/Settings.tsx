@@ -39,6 +39,7 @@ import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 import { nativeCastAvailable } from '../player/castNative'
 import { CastSettingsButton } from '../cast/CastPanel'
+import { ReceiveSettings } from '../cast/ReceiveSettings'
 
 const TABS = [
   ['profiles', 'Profile'], ['appearance', 'Appearance'], ['languages', 'Languages'], ['rows', 'Home rows'],
@@ -133,6 +134,13 @@ function ProfilesTab() {
             : 'Choose a TV using this profile, control its playback, or connect a new TV.'}</p>
           {/* A group as wide as the card: Down from the profile's button, at the far end of the card above, lands here. */}
           <FocusGroup className="acct-actions"><CastSettingsButton />{tvApp && <Button focusKey="prof:tv-settings" ghost icon="settings" onEnter={() => openNativeScreen('tv_settings')} testId="tv-settings">TV settings</Button>}</FocusGroup>
+        </GlassPanel>
+      )}
+      {!inShell() && (
+        <GlassPanel as="section" className="acct-group" testId="profile-play-here">
+          <SectionHeader title="Play on this device" />
+          <p className="acct-note">Long-press Play on another of your devices to start something here, then control it from there.</p>
+          <ReceiveSettings />
         </GlassPanel>
       )}
       {manages && (

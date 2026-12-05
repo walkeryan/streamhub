@@ -147,11 +147,25 @@ components:
         name:
           type: string
           title: Name
+        kind:
+          type: string
+          enum: [tv, xbox, phone, tablet, desktop, browser]
+          default: tv
+          description: What the receiver is, for its icon. A paired TV is always tv; a browser says what it runs on.
+        online:
+          type: boolean
+          default: true
+          description: Synced within the last 10 seconds. Listed receivers that are not online have stopped responding and drop off at 30 seconds.
+        asks_first:
+          type: boolean
+          default: true
+          description: The receiver's viewer approves each new connection. false means this account's devices start playback there directly.
       type: object
       required:
       - id
       - name
       title: CastDisplay
+      description: A device of this account that can receive playback (a paired TV, or any signed-in browser while the app is open there).
     CastSequence:
       properties:
         seq:
@@ -529,11 +543,42 @@ components:
       - offered_to
       - revision
       title: RoomControls
+    CastPlayOn:
+      type: object
+      additionalProperties: false
+      description: Play a title on another of this account's devices and become its remote. The load fields are those of CastCommand.
+      required: [target_id, request_id, id]
+      properties:
+        target_id: {type: string, format: uuid}
+        request_id: {type: string, format: uuid, description: Idempotency key; the same request again answers the same seq.}
+        id: {type: string, minLength: 1, maxLength: 256}
+        variant_id: {type: string, nullable: true}
+        source_id: {type: string, nullable: true}
+        position_ms: {type: integer, nullable: true, minimum: 0}
+        audio_track: {type: integer, nullable: true, minimum: 0, maximum: 1024}
+        catchup_programme_id: {type: string, nullable: true}
+        rewind_at: {type: string, format: date-time, nullable: true}
+        buffer_at: {type: string, format: date-time, nullable: true}
+    CastPlayOnState:
+      type: object
+      required: [session, seq]
+      properties:
+        session: {$ref: '#/components/schemas/CastSession'}
+        seq: {type: integer, description: The queued load's sequence number; done once session.last_ack reaches it.}
     CastSync:
       properties:
         enabled:
           type: boolean
           title: Enabled
+        kind:
+          type: string
+          nullable: true
+          enum: [tv, xbox, phone, tablet, desktop, browser, null]
+          description: What this receiver is. Ignored for a paired TV (always tv).
+        auto_accept:
+          type: boolean
+          default: false
+          description: Let this account's other devices start playback here without asking. Applies to /cast/connect and /cast/play.
         name:
           anyOf:
           - type: string
@@ -626,8 +671,9 @@ components:
         code: {type: string}
         message: {type: string}
         remembered_edition_changed: {type: boolean, description: A previously saved edition or verified audio changed and must be chosen again.}
-        active: {type: array, items: {$ref: '#/components/schemas/ActiveStream'}, description: "On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit."}
-        limit: {type: integer, nullable: true, description: "On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams."}
+        active: {type: array, items: {$ref: '#/components/schemas/ActiveStream'}, description: "On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit. On user_iptv_limit: the user's own IPTV streams that use up their max_iptv_streams."}
+        limit: {type: integer, nullable: true, description: "On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams. On user_iptv_limit: the user's max_iptv_streams."}
+        iptv: {type: boolean, description: "On user_iptv_limit: true (the IPTV allowance, not the overall stream limit, was reached)."}
         missing: {type: array, items: {$ref: '#/components/schemas/Permission'}, description: "403 forbidden only: the permissions the caller lacks"}
     ActiveStream:
       type: object
@@ -643,12 +689,14 @@ components:
       enum: [watch.library, watch.vod, watch.live, watch.adult, rooms.join, rooms.create, recordings.view, recordings.schedule, requests.create, requests.auto_approve, requests.approve, remote.access, users.invite, users.manage, sources.manage, system.manage]
     Limits:
       type: object
-      required: [max_streams, rating_ceiling_movie, rating_ceiling_tv, allow_unrated]
+      required: [max_streams, rating_ceiling_movie, rating_ceiling_tv, allow_unrated, iptv, max_iptv_streams]
       properties:
         max_streams: {type: integer, nullable: true, description: "Concurrent streams; null = no limit"}
         rating_ceiling_movie: {type: string, nullable: true, enum: [G, PG, PG-13, R, NC-17, null]}
         rating_ceiling_tv: {type: string, nullable: true, enum: [TV-Y, TV-Y7, TV-G, TV-PG, TV-14, TV-MA, null]}
         allow_unrated: {type: boolean}
+        iptv: {type: boolean, description: "May play streams from IPTV sources (Xtream, M3U: live channels and their VOD). false refuses them with 403 iptv_disabled, whatever the permissions say."}
+        max_iptv_streams: {type: integer, nullable: true, description: "Concurrent streams from IPTV sources, inside max_streams; null = no cap of its own. Over it a resolve on another device gets 409 user_iptv_limit."}
     LimitsInput:
       type: object
       additionalProperties: false
@@ -658,6 +706,8 @@ components:
         rating_ceiling_movie: {type: string, nullable: true}
         rating_ceiling_tv: {type: string, nullable: true}
         allow_unrated: {type: boolean}
+        iptv: {type: boolean}
+        max_iptv_streams: {type: integer, nullable: true, minimum: 1, maximum: 100}
     RoleRef:
       type: object
       required: [id, name, builtin]
@@ -2376,6 +2426,36 @@ paths:
                 $ref: '#/components/schemas/CastState'
       security:
       - HTTPBearer: []
+  /cast/play:
+    post:
+      tags:
+      - cast
+      summary: Play on another device
+      description: >-
+        Connect to one of this account's receivers and queue a load in one call ("Play on…"). The sender's
+        permissions, rating ceiling and the title's availability are checked first; the receiver then resolves
+        the title itself under its own session, so its profile, permissions and stream limits apply exactly as
+        if Play had been pressed there. A receiver with asks_first holds the load until its viewer allows the
+        connection. This device stops controlling any other receiver, and a receiver another of the account's
+        devices was controlling changes hands. Afterwards /cast/commands, /cast/session and DELETE /cast/session/{id}
+        work as for a connection made with /cast/connect.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CastPlayOn'
+        required: true
+      responses:
+        '200':
+          description: Connected (or pending approval) with the load queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CastPlayOnState'
+        '404': {description: The receiver is gone or belongs to another profile}
+        '409': {description: The title can no longer be played, or the receiver is busy with earlier commands}
+      security:
+      - HTTPBearer: []
   /cast/session:
     get:
       tags:
@@ -3457,7 +3537,8 @@ paths:
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/PlaybackRequest' } } } }
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/PlaybackDescriptor' } } } }
-        '409': { description: "user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. Also audio_selection_required and the other playback conflicts.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "iptv_disabled: the title or channel comes from an IPTV source (Xtream, M3U) and the user's limits switch IPTV off (Limits.iptv false). The message reads \"Live TV isn't enabled for your account.\". Also the permission and content refusals.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. user_iptv_limit: the same, for the user's max_iptv_streams and their streams from IPTV sources (iptv is true). Also audio_selection_required and the other playback conflicts.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /playback/progress:
     post:
       description: Besides saving the position, a report keeps the stream counted as playing for the user's stream limit (playing, paused) or releases it at once (stopped).
@@ -3470,7 +3551,7 @@ paths:
       parameters: [{name: token, in: path, required: true, schema: {type: string}}]
       responses:
         '200': { description: stream }
-        '403': { description: "remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them." }
+        '403': { description: "remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. iptv_disabled: the user's IPTV access was switched off." }
         '401': { description: "session_revoked | user_suspended | session_stale: the session, user or user version the token was issued to no longer stands (checked on every request and about every second of a running stream, a positive answer reused for 3 seconds). Resolve playback again. The code alone tells them apart, as on API calls, with no need to ask /auth/me. session_stale: only the URL is out of date (the user's role, overrides or limits changed since it was issued) and the session stands; refresh the tokens and resolve again. session_revoked: the session it was issued to is signed out, or, on a shared device, was handed to another user; that user's tokens answer the same. unauthorized: the token is not a stream token of this server or is past its lifetime, which says nothing about the session; resolve again." }
         '409': { description: "source_busy: every connection the source allows is in use, or the source refused this one while the others were; active says who is watching what. user_stream_limit: this stream went quiet for 30 seconds or was replaced on its device, and the user's limit is now used by other streams.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /stream/{token}/index.m3u8:

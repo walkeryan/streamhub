@@ -107,6 +107,8 @@ async def test_patch_role_overrides_limits_and_profile_fields(api: Api) -> None:
         "rating_ceiling_movie": "PG-13",
         "rating_ceiling_tv": None,
         "allow_unrated": True,
+        "iptv": True,
+        "max_iptv_streams": None,
     }
     assert body["limit_overrides"] == {"max_streams": 3, "rating_ceiling_movie": "PG-13"}
     assert body["on_shared_devices"] is True and body["on_shared_devices_override"] is True
@@ -411,6 +413,8 @@ async def test_roles_crud(api: Api) -> None:
         "rating_ceiling_movie": None,
         "rating_ceiling_tv": None,
         "allow_unrated": False,
+        "iptv": True,
+        "max_iptv_streams": None,
     }
     # The Owner role is fixed, built-ins stay, a role in use stays.
     fixed = await api.patch("/roles/owner", json={"permissions": ["watch.library"]})

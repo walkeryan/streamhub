@@ -46,6 +46,8 @@ export function limitsSummary(l: Limits): string {
   const parts = [l.max_streams ? `${l.max_streams} stream${l.max_streams > 1 ? 's' : ''} at once` : 'Any number of streams']
   if (l.rating_ceiling_movie || l.rating_ceiling_tv) parts.push(`up to ${[l.rating_ceiling_movie, l.rating_ceiling_tv].filter(Boolean).join(' / ')}`)
   if (!l.allow_unrated) parts.push('unrated hidden')
+  if (l.iptv === false) parts.push('live TV off')
+  else if (l.max_iptv_streams) parts.push(`${l.max_iptv_streams} live TV stream${l.max_iptv_streams > 1 ? 's' : ''}`)
   return parts.join(' · ')
 }
 

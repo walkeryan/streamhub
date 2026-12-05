@@ -19,7 +19,7 @@ const device = () => {
   return id
 }
 type Group = { members: string[]; expires_at: string }
-type Receiver = { id: string; name: string; seen: number; playback: CastPlayback; link: CastSession | null; sender: string | null; commands: CastCommand[] }
+type Receiver = { id: string; name: string; kind?: string; auto_accept?: boolean; seen: number; playback: CastPlayback; link: CastSession | null; sender: string | null; commands: CastCommand[] }
 export function viewingHandlers(profile: (r: Request) => string) {
   const targets = (r: Request) => read<Receiver[]>('targets:' + profile(r), []).filter(t => Date.now() - t.seen < 30_000)
   const save = (r: Request, all: Receiver[]) => write('targets:' + profile(r), all)
@@ -94,13 +94,23 @@ export function viewingHandlers(profile: (r: Request) => string) {
     // Saved scenes: this fake hub keeps none, so every title answers with an empty list (as the hub does for a
     // title with no scenes) and its page draws no "Saved scenes" section.
     http.get(base + '/viewing/bookmarks', () => HttpResponse.json([])),
-    http.get(base + '/cast/targets', ({ request }) => HttpResponse.json({ targets: targets(request).filter(t => t.id !== device() && !t.link).map(({id,name}) => ({id,name})) })),
+    http.get(base + '/cast/targets', ({ request }) => HttpResponse.json({ targets: targets(request).filter(t => t.id !== device() && !t.link).map(({id,name,kind,auto_accept,seen}) => ({id,name,kind:kind ?? 'tv',online:Date.now() - seen < 10_000,asks_first:!auto_accept})) })),
     http.get(base + '/cast/session', ({ request }) => HttpResponse.json({ session: targets(request).find(t => t.sender === device())?.link ?? null })),
     http.post(base + '/cast/connect', async ({ request }) => {
       const { target_id } = await request.json() as { target_id: string }; const all = targets(request), t = all.find(i => i.id === target_id)
       if (!t || t.link) return fail(409)
       t.sender = device(); t.commands = []; t.link = { id: requestId(), target_id, target_name: t.name, status: 'pending', playback: t.playback, last_ack: 0, last_error: null }
       save(request, all); return HttpResponse.json({ session: t.link })
+    }),
+    // Play on…: one call opens the link (connected at once where the receiver does not ask) and queues the load.
+    http.post(base + '/cast/play', async ({ request }) => {
+      const c = await request.json() as CastCommand & { target_id: string }
+      const all = targets(request), t = all.find(i => i.id === c.target_id)
+      if (!t || t.id === device()) return fail(404)
+      for (const other of all) if (other !== t && other.sender === device()) { other.link = null; other.sender = null }
+      t.sender = device(); t.commands = [{ ...c, action: 'load', seq: 1 }]
+      t.link = { id: requestId(), target_id: t.id, target_name: t.name, status: t.auto_accept ? 'connected' : 'pending', playback: t.playback, last_ack: 0, last_error: null }
+      save(request, all); return HttpResponse.json({ session: t.link, seq: 1 })
     }),
     http.post(base + '/cast/commands', async ({ request }) => {
       const c = await request.json() as CastCommand & { session_id: string }
@@ -116,11 +126,11 @@ export function viewingHandlers(profile: (r: Request) => string) {
       t.link = null; t.sender = null; save(request, all); return new HttpResponse(null, {status:204})
     }),
     http.post(base + '/cast/receiver/sync', async ({ request }) => {
-      const b = await request.json() as { enabled: boolean; name?: string; playback?: CastPlayback; ack?: number; session_id?:string; error?:string }
+      const b = await request.json() as { enabled: boolean; name?: string; kind?: string; auto_accept?: boolean; playback?: CastPlayback; ack?: number; session_id?:string; error?:string }
       const all = targets(request), id = device()
       const t = all.find(i => i.id === id) ?? { id, name:'Fixture TV', seen:Date.now(), playback: emptyPlayback, link:null, sender:null, commands:[] }
       if (!b.enabled) { save(request, all.filter(i => i.id !== id)); return HttpResponse.json({session:null,controller_name:null,command:null}) }
-      t.seen = Date.now(); if (b.name) t.name = b.name; if (b.playback) t.playback = b.playback
+      t.seen = Date.now(); if (b.name) t.name = b.name; if (b.kind) t.kind = b.kind; t.auto_accept = !!b.auto_accept; if (b.playback) t.playback = b.playback
       if (t.link) { t.link.playback = t.playback; if (t.link.id === b.session_id && b.ack && b.ack >= t.link.last_ack) { t.link.last_ack = b.ack; t.link.last_error = b.error ?? null } }
       save(request, [...all.filter(i => i.id !== id),t])
       return HttpResponse.json({session:t.link,controller_name:t.sender ? 'Fixture phone' : null,command:t.link?.status === 'connected' ? t.commands.find(c => c.seq > t.link!.last_ack) ?? null : null})

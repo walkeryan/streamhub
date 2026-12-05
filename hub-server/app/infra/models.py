@@ -700,6 +700,10 @@ class CastTarget(Base):
     generation: Mapped[int]
     name: Mapped[str] = mapped_column(String(128))
     seen: Mapped[datetime] = mapped_column(UTCDateTime)
+    # What the receiver is, for the sender's icon: tv | xbox | phone | tablet | desktop | browser.
+    kind: Mapped[str] = mapped_column(String(16), default="tv", server_default="tv")
+    # The receiver lets this account's other devices start playback without asking each time.
+    auto_accept: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class CastConnection(Base):

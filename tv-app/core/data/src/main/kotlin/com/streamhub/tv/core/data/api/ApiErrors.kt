@@ -48,7 +48,7 @@ object ApiErrors {
 
     /** Refusals of playback that say nothing about the title asked for: the account, the session, the network, the streams in use. */
     private val NOT_ABOUT_THE_RECORDING = setOf(
-        "user_stream_limit", "source_busy", "source_limit_reached", "remote_access_denied", "user_suspended", "session_revoked",
+        "user_stream_limit", "user_iptv_limit", "iptv_disabled", "source_busy", "source_limit_reached", "remote_access_denied", "user_suspended", "session_revoked",
         "session_stale", "token_expired", "approval_pending", "forbidden", "disclaimer_required",
     )
 
@@ -77,6 +77,9 @@ object ApiErrors {
                 canRetry = true,
             )
             "user_stream_limit" -> UserError("Already watching", ownStreamsBody(error.active), canRetry = true)
+            // The per-user IPTV allowance: the server's own sentence names what is playing.
+            "user_iptv_limit" -> UserError("All your live TV streams are in use", detail ?: ownStreamsBody(error.active), canRetry = true)
+            "iptv_disabled" -> UserError("Live TV is off", detail ?: "Live TV isn't enabled for your account.", canRetry = false)
             // Every call answers this away from home for a user without remote.access; so do the media URLs.
             "remote_access_denied" -> UserError(
                 "Home network only",
