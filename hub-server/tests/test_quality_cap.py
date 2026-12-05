@@ -343,7 +343,7 @@ async def test_canvas_quality_reaches_the_encoder_even_at_source_height(api: Api
         assert grant_of(api, descriptor).max_height == height
         assert (await api.client.get(local(descriptor["url"]))).status_code == 200
         filters = after(spawned[-1][0], "-vf")
-        assert f"min(ih,{height})" in filters and "tile=2x3" in filters
+        assert f"min(ih,{height})" in filters and filters.startswith("fps=")
     await api.c.proxy.shutdown()
 
 

@@ -657,7 +657,7 @@ async def test_hdr_film_uses_color_conversion_in_both_web_players(api: Api, spaw
     filters = args[args.index("-vf") + 1]
     assert "apply_dolbyvision=1" in filters
     if canvas:
-        assert "range=full" in filters and filters.index("libplacebo") < filters.index("tile")
+        assert "range=full" in filters and filters.index("fps=") < filters.index("libplacebo") < filters.index("setsar")
     else:
         assert "range=tv" in filters and args[args.index("-color_trc") + 1] == "bt709"
     await api.c.proxy.shutdown()
