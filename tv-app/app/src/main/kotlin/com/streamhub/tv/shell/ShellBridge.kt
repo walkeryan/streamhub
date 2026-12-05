@@ -27,6 +27,12 @@ class ShellBridge(
     private val onVoiceCommand: (VoiceCommand) -> Unit = {},
     /** Main thread. What the page wants the picture-in-picture window to stay off (see PipLayout.kt). */
     private val onKeepClear: (KeepClearReport) -> Unit = {},
+    /** Any thread. True while the TV runs the phone-control receiver natively (native browsing). */
+    private val receiverNative: () -> Boolean = { false },
+    /** Main thread. The page needs to be in front ("who": "Who's watching?") or no longer does. */
+    private val onAttention: (kind: String, on: Boolean) -> Unit = { _, _ -> },
+    /** Main thread. A native screen the page asks for: `tv_settings` or `phone_control`. */
+    private val onOpenNative: (kind: String) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -79,6 +85,28 @@ class ShellBridge(
         return true
     }
 
+    /**
+     * Whether the TV itself polls `/cast/receiver/sync` now (native browsing is showing). The web app's
+     * receiver stands down while this is true, so one TV is one receiver.
+     */
+    @JavascriptInterface
+    fun castReceiverNative(): Boolean = receiverNative()
+
+    /** The page asks to be shown over native browsing (`who`), or says it is done (`on` false). */
+    @JavascriptInterface
+    fun attention(kind: String?, on: Boolean) {
+        val k = kind?.takeIf { it in ATTENTION_KINDS } ?: return
+        main.post { if (pageAllowed()) onAttention(k, on) }
+    }
+
+    /** Opens a native screen of the TV's own: `tv_settings` (incl. "Native browsing") or `phone_control`. */
+    @JavascriptInterface
+    fun openNative(kind: String?): Boolean {
+        val k = kind?.takeIf { it in NATIVE_SCREENS } ?: return false
+        main.post { if (pageAllowed()) onOpenNative(k) }
+        return true
+    }
+
     @JavascriptInterface
     fun capabilities(): String = capabilities.invoke()
 
@@ -92,5 +120,8 @@ class ShellBridge(
     companion object {
         const val NAME = "StreamHubTV"
         private const val TAG = "StreamHubShell"
+        /** Reasons the page may ask to be in front of native browsing. */
+        val ATTENTION_KINDS = setOf("who", "gate")
+        val NATIVE_SCREENS = setOf("tv_settings", "phone_control")
     }
 }

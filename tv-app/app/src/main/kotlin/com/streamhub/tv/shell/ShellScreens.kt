@@ -92,10 +92,18 @@ private fun IconBadge(icon: ImageVector, tint: Color) {
 
 /** Server address, sign out of this TV, version and updates: the settings that belong to the TV itself. */
 @Composable
-fun TvSettingsScreen(appVersion: String, onBack: () -> Unit, onChangeServer: () -> Unit, onSignOut: () -> Unit, vm: TvSettingsViewModel = hiltViewModel()) {
+fun TvSettingsScreen(
+    appVersion: String,
+    onBack: () -> Unit,
+    onChangeServer: () -> Unit,
+    onSignOut: () -> Unit,
+    nativeBrowse: Boolean? = null,
+    onNativeBrowse: (Boolean) -> Unit = {},
+    vm: TvSettingsViewModel = hiltViewModel(),
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
-    TvSettingsContent(s, appVersion, onBack, onChangeServer, onSignOut, onInstall = vm::installUpdate, onCheck = vm::checkForUpdate)
+    TvSettingsContent(s, appVersion, onBack, onChangeServer, onSignOut, onInstall = vm::installUpdate, onCheck = vm::checkForUpdate, nativeBrowse = nativeBrowse, onNativeBrowse = onNativeBrowse)
 }
 
 /**
@@ -111,6 +119,8 @@ internal fun TvSettingsContent(
     onSignOut: () -> Unit,
     onInstall: () -> Unit,
     onCheck: () -> Unit,
+    nativeBrowse: Boolean? = null,
+    onNativeBrowse: (Boolean) -> Unit = {},
 ) {
     val g = glass
     val focus = remember { FocusRequester() }
@@ -129,6 +139,17 @@ internal fun TvSettingsContent(
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         ShButton("Change server", onChangeServer)
                         ShButton("Sign out of this TV", onSignOut, icon = GlassIcons.Leave, style = ButtonStyle.Danger)
+                    }
+                }
+                if (nativeBrowse != null) SettingsPanel(GlassIcons.Picture, "Browsing") {
+                    Text(if (nativeBrowse) "Native browsing is on" else "Native browsing is off", color = g.text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    DialogText(
+                        if (nativeBrowse) "Home, title pages and libraries are drawn by the TV itself; other screens open the web app."
+                        else "Every screen is the web app. Native browsing draws Home, title pages and libraries on the TV, faster.",
+                        maxLines = 2, fontSize = 16.sp,
+                    )
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        ShButton(if (nativeBrowse) "Use the web app" else "Turn on native browsing", { onNativeBrowse(!nativeBrowse) }, style = if (nativeBrowse) ButtonStyle.Secondary else ButtonStyle.Primary)
                     }
                 }
                 SettingsPanel(GlassIcons.Download, "App version") {

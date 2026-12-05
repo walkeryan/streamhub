@@ -241,7 +241,27 @@ up by reflection (`EXTENSION_RENDERER_MODE_ON`); check FFmpeg's licence for your
 :core:player            StreamHubPlayer (Media3) · MediaItemMapper · VideoSurface · StreamRefusalErrors
 :feature:onboarding     legal notice → server address → device-code pairing
 :feature:player         full-screen player overlays; watch-room mode; stream refusals
+:feature:browse         native browsing (Home tabs, title, person, library pages; icon rail + menu)
 ```
+
+### Native browsing
+
+With "Native browsing" on (TV settings → Browsing; on by default for new installs only), `MainActivity`
+shows `feature/browse`'s `BrowseHost` over the WebView instead of the web app's pages: Home (Home, For
+You, Popular tabs with the hero and rows), title pages with More Actions, seasons and cast, person pages
+and the Movies / TV Shows libraries. Everything else (Search, My List, Live TV, Sports, Recordings,
+Requests, Settings, profiles, watch together) opens the already-loaded web app at its route over native
+browsing; Back to where it started returns to the native screen. Play goes through the same
+`ShellViewModel.play` path as the web bridge.
+
+Phone control keeps working: while native browsing shows, `shell/NativeCastReceiver.kt` runs the
+receiver loop (`/cast/receiver/sync`, `/cast/receiver/decision`) itself, the web app's
+`ReceiverPanel` stands down (bridge `castReceiverNative()`), and the pending-phone prompt and phone
+control settings are native dialogs (`shell/ReceiverDialogs.kt`). Commands go through
+`CastCommandRunner`, the same code the bridge's `castCommand` uses.
+
+Screenshots for review: `./gradlew :feature:browse:testDebugUnitTest --tests '*BrowseScreenshotTest*'
+-Pstreamhub.screenshots=<dir>`.
 
 The native browsing screens (`feature/home`, `details`, `livetv`, `guide`, `search`, `favorites`,
 `recordings`, `requests`, `settings`, `sources`) were deleted with version 1.2.0: the web app is those

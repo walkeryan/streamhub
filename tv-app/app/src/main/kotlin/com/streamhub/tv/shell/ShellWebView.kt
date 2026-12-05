@@ -82,6 +82,14 @@ class ShellWebController(
     }
 
     private var phase: Phase = Phase.Idle
+        set(value) {
+            val was = field == Phase.Ready
+            field = value
+            if (was != (value == Phase.Ready)) onReadyChanged?.invoke(value == Phase.Ready)
+        }
+
+    /** Told when the page becomes ready or stops being ready (a reload, a failure, sign-out). */
+    var onReadyChanged: ((Boolean) -> Unit)? = null
     /** The server whose web app is (being) loaded; null when the WebView holds nothing of use. */
     private var loadedServer: String? = null
     private var server: String? = null
