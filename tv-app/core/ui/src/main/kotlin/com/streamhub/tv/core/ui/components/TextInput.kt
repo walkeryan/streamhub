@@ -22,7 +22,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -67,7 +66,7 @@ fun ShTextField(
             Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .then(if (focused) Modifier.shadow(14.dp, shape, ambientColor = t.accent, spotColor = t.accent) else Modifier)
+                .then(if (focused) Modifier.outerGlow(t.accent, 14.dp, 12.dp) else Modifier)
                 .clip(shape)
                 .background(if (focused) Brush.verticalGradient(listOf(g.fillTop.copy(alpha = g.fillTop.alpha * 1.6f), g.fillBottom.copy(alpha = g.fillBottom.alpha * 2f))) else Brush.verticalGradient(listOf(g.fillTop, g.fillBottom)))
                 .border(if (focused) 3.dp else 1.dp, if (focused) t.accent else g.line, shape)

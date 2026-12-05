@@ -27,7 +27,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -178,7 +177,7 @@ private fun PadKey(label: String, onClick: () -> Unit, modifier: Modifier = Modi
     Box(
         modifier
             .size(PadKeyW, 54.dp)
-            .then(if (focused) Modifier.shadow(12.dp, shape, ambientColor = t.accent, spotColor = t.accent) else Modifier)
+            .then(if (focused) Modifier.outerGlow(t.accent, 12.dp, 12.dp) else Modifier)
             .clip(shape)
             .background(if (focused) SolidColor(g.focusFill) else Brush.verticalGradient(listOf(g.fillTop, g.fillBottom)))
             .border(if (focused) 3.dp else 1.dp, if (focused) t.accent else g.line, shape)
