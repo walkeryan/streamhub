@@ -14,6 +14,15 @@ import com.streamhub.tv.core.data.model.ChannelList
 import com.streamhub.tv.core.data.model.Programme
 import com.streamhub.tv.core.data.model.RecordRequest
 import com.streamhub.tv.core.data.model.SearchResponse
+import com.streamhub.tv.core.data.model.BrowseJumps
+import com.streamhub.tv.core.data.model.CatalogFacet
+import com.streamhub.tv.core.data.model.DiscoveryPage
+import com.streamhub.tv.core.data.model.LanguageCount
+import com.streamhub.tv.core.data.model.MediaState
+import com.streamhub.tv.core.data.model.Shelf
+import com.streamhub.tv.core.data.model.SourceType
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.json.JsonObject
@@ -51,6 +60,46 @@ interface BrowseSource {
     /** A person of a cast: by the id the cast carries, else found by name. Null when nobody is found. */
     suspend fun person(id: String?, name: String): PersonPage?
     suspend fun library(section: String, page: Int): BrowsePage
+
+    // ---- Libraries (Movies, TV Shows): the web app's Browse screen ----
+    /** One page of [section] as [query] asks (GET /browse/{section}). */
+    suspend fun libraryPage(section: String, query: LibraryQuery, page: Int): BrowsePage = library(section, page)
+    suspend fun libraryJumps(section: String, query: LibraryQuery): BrowseJumps = BrowseJumps()
+    /** The shelves of Recommended (GET /browse/{section}/shelves): the query's source, language and adult scope. */
+    suspend fun libraryShelves(section: String, query: LibraryQuery): List<Shelf> = emptyList()
+    suspend fun libraryGenres(section: String, query: LibraryQuery): List<CatalogFacet> = emptyList()
+    suspend fun libraryCategories(section: String, query: LibraryQuery): List<CatalogFacet> = emptyList()
+    /** Languages of the catalog in [sourceId]'s scope; the filter offers a choice only when there is more than one. */
+    suspend fun libraryLanguages(section: String, sourceId: String?, adult: Boolean): List<LanguageCount> = emptyList()
+    /** The household's enabled library sources (not streaming services): id to name. */
+    suspend fun librarySources(): List<Pair<String, String>> = emptyList()
+    /** The person's own languages (their profile), for "My languages". */
+    suspend fun profileLanguages(): List<String> = emptyList()
+    /** Who is browsing: a change (a switch in the web app) reads a library's saved choices again. */
+    suspend fun profileId(): String? = null
+    /** GET /discover/{section}: the metadata provider's titles (Popular). */
+    suspend fun discoverPage(section: String, filters: NativeDiscoveryFilters, page: Int): DiscoveryPage = DiscoveryPage()
+
+    /** A profile preference (GET /profiles/{id}/prefs), synced across the person's devices; null when unset. */
+    suspend fun preference(key: String): JsonElement? = null
+    /** Saves one profile preference (PATCH /profiles/{id}/prefs, merged with the others). */
+    suspend fun savePreference(key: String, value: JsonElement) {}
+
+    // ---- Adult titles (a holder of watch.adult unlocks them on this session with their PIN) ----
+    suspend fun adultUnlocked(): Boolean = false
+    suspend fun unlockAdult(pin: String) {}
+    suspend fun lockAdult() {}
+
+    // ---- A card's menu (see CardMenu.kt) ----
+    /** This person's thumbs and My List state of [id] (GET /for-you/feedback). */
+    suspend fun mediaState(id: String): MediaState = MediaState(id)
+    /** My List, as the web app's card menu keeps it: the watchlist. */
+    suspend fun setSaved(id: String, saved: Boolean) {}
+    /** Thumbs: up, down, or null to clear. */
+    suspend fun rate(id: String, vote: String?) {}
+    /** Owner only: takes the title out of the household library; [restoreToLibrary] undoes it. */
+    suspend fun removeFromLibrary(id: String) {}
+    suspend fun restoreToLibrary(id: String) {}
 
     // ---- Search ----
     /** GET /search: [discover] false is what the hub holds (titles, channels, broadcasts); true adds the metadata provider's titles and people. */
@@ -164,6 +213,55 @@ class BrowseRepository @Inject constructor(
     }
     override suspend fun library(section: String, page: Int): BrowsePage { scoped(); return api.browse(section, page = page) }
 
+    override suspend fun libraryPage(section: String, query: LibraryQuery, page: Int): BrowsePage {
+        scoped()
+        return api.browse(section, query.sourceId, query.genre, query.sort, page, query.language, query.category, order = query.order, includeAdult = query.includeAdult)
+    }
+    override suspend fun libraryJumps(section: String, query: LibraryQuery): BrowseJumps {
+        scoped()
+        return api.browseJumps(section, query.sourceId, query.genre, query.sort, query.language, query.category, order = query.order, includeAdult = query.includeAdult)
+    }
+    override suspend fun libraryShelves(section: String, query: LibraryQuery): List<Shelf> {
+        scoped()
+        return api.browseShelves(section, query.sourceId, query.language, SHELF_ROWS, SHELF_ITEMS, query.includeAdult).shelves
+    }
+    override suspend fun libraryGenres(section: String, query: LibraryQuery): List<CatalogFacet> {
+        scoped(); return api.browseGenres(section, query.sourceId, query.language, query.category, includeAdult = query.includeAdult)
+    }
+    override suspend fun libraryCategories(section: String, query: LibraryQuery): List<CatalogFacet> {
+        scoped(); return api.browseCategories(section, query.sourceId, query.language, includeAdult = query.includeAdult)
+    }
+    override suspend fun libraryLanguages(section: String, sourceId: String?, adult: Boolean): List<LanguageCount> {
+        scoped(); return api.browseLanguages(section, sourceId, adult)
+    }
+    override suspend fun librarySources(): List<Pair<String, String>> {
+        scoped(); return api.sources().filter { it.enabled && it.type != SourceType.STREAMING_SERVICE }.map { it.id to it.name }
+    }
+    override suspend fun profileLanguages(): List<String> = sessions.current().profile?.languages.orEmpty()
+    override suspend fun profileId(): String? = sessions.current().profile?.id
+    override suspend fun discoverPage(section: String, filters: NativeDiscoveryFilters, page: Int): DiscoveryPage { scoped(); return api.discover(section, filters, page) }
+
+    override suspend fun preference(key: String): JsonElement? {
+        scoped()
+        val profile = sessions.current().profile?.id ?: return null
+        return api.profilePrefs(profile)[key]
+    }
+    override suspend fun savePreference(key: String, value: JsonElement) {
+        scoped()
+        val profile = sessions.current().profile?.id ?: return
+        api.patchProfilePrefs(profile, buildJsonObject { put(key, value) })
+    }
+
+    override suspend fun adultUnlocked(): Boolean { scoped(); return api.me().adultUnlocked }
+    override suspend fun unlockAdult(pin: String) { scoped(); api.adultUnlock(pin) }
+    override suspend fun lockAdult() { scoped(); api.adultLock() }
+
+    override suspend fun mediaState(id: String): MediaState { scoped(); return api.mediaState(id) }
+    override suspend fun setSaved(id: String, saved: Boolean) { scoped(); if (saved) api.addToWatchlist(id) else api.removeFromWatchlist(id); homeCache = null }
+    override suspend fun rate(id: String, vote: String?) { scoped(); api.rate(id, vote); homeCache = null }
+    override suspend fun removeFromLibrary(id: String) { scoped(); api.removeFromLibrary(id); homeCache = null }
+    override suspend fun restoreToLibrary(id: String) { scoped(); api.restoreToLibrary(id); homeCache = null }
+
     override suspend fun search(q: String, discover: Boolean): SearchResponse { scoped(); return api.search(q, discover, people = discover) }
     override suspend fun popularSearches(): List<Tile> { scoped(); return api.discover("movies", NativeDiscoveryFilters()).tiles.take(18) }
     override suspend fun recentSearches(): List<String> =
@@ -199,5 +297,10 @@ class BrowseRepository @Inject constructor(
     }
     override suspend fun record(p: Programme): String? { scoped(); return api.record(RecordRequest(p.id, p.channelId, p.start)).state }
 
-    private companion object { const val MAX_RECENT = 8 }
+    private companion object {
+        const val MAX_RECENT = 8
+        /** As the web app asks: enough rows to browse, each a short walk ending in See all. */
+        const val SHELF_ROWS = 24
+        const val SHELF_ITEMS = 12
+    }
 }
