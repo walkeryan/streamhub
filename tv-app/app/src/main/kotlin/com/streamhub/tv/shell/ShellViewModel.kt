@@ -10,6 +10,7 @@ import com.streamhub.tv.core.data.auth.ShellEntry
 import com.streamhub.tv.core.data.auth.shellEntry
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.data.repo.RoomRepository
+import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.perf.LaunchTimeline
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -94,6 +95,9 @@ class ShellViewModel @Inject constructor(
      * Play pressed in the web app. The web app's current token (and person) is taken first, so the
      * player's checks start from the session the web app is in; then the TV resolves for itself.
      */
+    /** A title got focus in the web app: see [PlaybackCoordinator.prepare]. Needs no token of its own: the API client has the web app's. */
+    fun prepare(request: PlaybackRequest): Boolean = coordinator.prepare(request)
+
     fun play(play: ShellPlay, via: String = "bridge") {
         LaunchTimeline.begin("$via ${(play as? ShellPlay.Title)?.request?.id ?: "room"}")
         viewModelScope.launch {
