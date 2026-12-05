@@ -1,137 +1,166 @@
 /* ---------- title page (films, series, seasons, episodes) and person page ----------
-   One page for the TV (in its WebView), browsers and phones, laid out like a modern TV title page: the clear
-   logo top left, one meta line, the scores, three lines of synopsis, a row of round actions that open into
-   labelled pills on focus, the picture and sound of the copy on the right of that row, then rows below.
-   The whole page takes one colour from its artwork (--tp-tint, ds/ArtTint.ts); the artwork sits on the
-   right and fades into it. Sizes in rem: 24 px on a 1920 TV, 20 px at 1600, 16 px at 1280. */
+   Laid out after the reference TV title page, measured at 1920 × 1080 (1rem = 24 px there; 20 px at 1600,
+   16 px at 1280): the clear logo top left at 130 px from the screen's edge, one meta line, the scores, three
+   lines of synopsis, the credit, a row of 66 px discs that open into labelled pills on focus, the picture and
+   sound of the copy at the right of that row, then Cast & Crew and the rows below.
+
+   The page takes one colour from its artwork (--tp-tint, ds/pageTint.ts). It starts on a neutral slate and
+   fades to the tint when the colour is known (opacity only); the artwork sits top right and melts into it
+   through a mask. Nothing here animates layout: a TV WebView composites transform and opacity, and
+   everything else is painted once. */
 .tp, .pp {
-  --tp-tint: var(--t-bg);
-  position: relative; isolation: isolate; min-height: calc(100dvh - var(--bar-h));
+  --tp-tint: #15171c;
+  /* 130 px from the screen's left edge whatever stands to the left of <main> (the shell's rail is --nr-w). */
+  --tp-left: max(1rem, calc(5.4rem - var(--nr-w, 0px)));
+  --tp-top: max(0.5rem, calc(4.5rem - var(--bar-h, 0px)));
+  --t-text: #fff; --t-text-muted: rgb(255 255 255 / 0.78); --glass-ink: #fff;
+  position: relative; isolation: isolate; min-height: calc(100dvh - var(--bar-h)); color: #fff;
+  font-family: var(--font-sans);
 }
-/* The colour fills the viewport, under the bar and the rail too, and eases in when it is known. */
-.tp::before, .pp::before {
-  content: ''; position: fixed; inset: 0; z-index: -3; pointer-events: none;
-  background: var(--tp-tint); transition: background-color 700ms ease-out;
-}
-/* On a tint (always deep) the words are white whatever the theme. */
-.tp[data-tinted='true'], .pp[data-tinted='true'] {
-  --t-text: #fff; --t-text-muted: rgba(255, 255, 255, .74); --glass-ink: #fff; color: #fff;
-}
+/* The neutral page under everything, then the tint over it, both filling the viewport (under the bar and rail). */
+.tp::before, .pp::before { content: ''; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: #15171c; }
+.tp-tint { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: var(--tp-tint); opacity: 0; transition: opacity 450ms ease-out; }
+.tp[data-tinted='true'] .tp-tint { opacity: 1; }
 
-/* The artwork: the right two thirds of the first screen, fading left and down into the page colour. */
-.tp-bg { position: absolute; top: calc(-1 * var(--bar-h)); right: 0; width: 72%; height: min(calc(100dvh + var(--bar-h)), 64rem); z-index: -1; pointer-events: none; overflow: hidden; }
-.tp-art { position: absolute; inset: 0; }
+/* The artwork: the top right, 62% of the width at 16:9, melting into the page to the left and below. */
+.tp-bg { position: absolute; z-index: -1; top: calc(-1 * var(--bar-h)); right: 0; width: 62vw; aspect-ratio: 16 / 9; max-height: 100dvh; pointer-events: none; overflow: hidden; }
+.tp-art { position: absolute; inset: 0;
+  -webkit-mask-image: radial-gradient(118% 112% at 100% 0%, #000 48%, rgb(0 0 0 / 0.72) 62%, rgb(0 0 0 / 0.3) 76%, transparent 90%);
+  mask-image: radial-gradient(118% 112% at 100% 0%, #000 48%, rgb(0 0 0 / 0.72) 62%, rgb(0 0 0 / 0.3) 76%, transparent 90%); }
 .tp-art .hero-layer { background-position: center 22%; }
-.tp-veil {
-  position: absolute; inset: -1px; z-index: 1;
-  background:
-    linear-gradient(90deg, var(--tp-tint) 0%, color-mix(in srgb, var(--tp-tint) 82%, transparent) 14%, color-mix(in srgb, var(--tp-tint) 35%, transparent) 36%, transparent 62%),
-    linear-gradient(0deg, var(--tp-tint) 0%, color-mix(in srgb, var(--tp-tint) 70%, transparent) 22%, transparent 50%),
-    linear-gradient(180deg, color-mix(in srgb, var(--tp-tint) 30%, transparent) 0%, transparent 18%);
-}
-.tp:not([data-tinted='true']) .tp-veil { background:
-    linear-gradient(90deg, var(--t-bg) 0%, color-mix(in srgb, var(--t-bg) 80%, transparent) 16%, transparent 60%),
-    linear-gradient(0deg, var(--t-bg) 0%, transparent 50%); }
+.tp-veil { display: none; }
 
-/* The time, top right, in a small dark pill. */
-.tp-clock { position: absolute; top: max(0.6rem, calc(var(--safe-y) - var(--bar-h))); right: var(--page-x); z-index: 3; }
-.ds-clock {
-  display: inline-block; padding: 0.3rem 0.75rem; border-radius: 999px; background: rgba(0, 0, 0, .32);
-  color: #fff; font-size: var(--fs-small); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+/* The time, top right, in a small dark pill (the shell's clock, ds/Clock.tsx there, uses the same class). */
+.sh-clock.tp-clock {
+  position: fixed; z-index: 30; top: calc(var(--safe-y) * 0.8); right: var(--safe-x); padding: 0.2rem 0.65rem; border-radius: 999px;
+  font-size: 0.72rem; font-weight: 650; font-variant-numeric: tabular-nums; color: #fff;
+  background: rgb(0 0 0 / 0.28); text-shadow: 0 1px 2px rgba(0, 0, 0, .4);
 }
 
-.tp-page { padding: 2.2rem var(--page-x) calc(var(--safe-y) + 2rem); display: flex; flex-direction: column; gap: 2rem; }
+.tp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
 .tp-hero { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 
-/* The clear logo, else the name in heavy type; on an episode or a season it links to the show. */
-.tp-logo { margin: 0; width: min(27rem, 48%); line-height: 1; }
-.tp-logo:has(.tp-logo-text) { width: min(34rem, 55%); }
-.tp-logo:has(.tp-logo-text) .tp-show { width: fit-content; }
-.tp-show { display: flex; align-items: flex-end; max-width: 100%; border-radius: var(--r-md); padding: 0.15rem 0.3rem; margin: -0.15rem -0.3rem; }
-.tp-show.fx[data-focused='true'] { transform: none; outline: 0.18rem solid #fff; outline-offset: 0.2rem; box-shadow: none; }
-.tp-logo-img { display: block; width: 100%; height: 7.2rem; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 0.15rem 0.6rem rgba(0, 0, 0, .35)); }
+/* The clear logo (at most 31 × 6.9 rem, sitting on its baseline), else the name in heavy type; on an episode
+   or a season it links to the show. */
+.tp-logo { margin: 0; line-height: 1; max-width: 100%; }
+.tp-show { display: flex; align-items: flex-end; max-width: 100%; border-radius: var(--r-md); }
+.tp-show.fx[data-focused='true'] { transform: none; outline: 0.18rem solid #fff; outline-offset: 0.35rem; box-shadow: none; }
+.tp-logo-img { display: block; max-width: min(31rem, 100%); height: 6.9rem; width: auto; object-fit: contain; object-position: left bottom; }
 .tp-logo-text {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-  font-size: 3rem; font-weight: 900; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance;
-  text-shadow: 0 0.15rem 0.8rem rgba(0, 0, 0, .3);
+  font-size: 3.4rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.02; text-wrap: balance; padding-bottom: 0.04em;
 }
 h1.tp-logo .tp-show:not(.fx) { cursor: default; }
-.tp-sub { margin-top: 0.55rem; font-size: var(--fs-sub); font-weight: 700; max-width: 34rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tp-se { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.55rem; font-size: var(--fs-meta); color: var(--t-text-muted); }
+.tp-sub { margin-top: 0.5rem; font-size: 1.15rem; font-weight: 700; max-width: 35rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-se { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.45rem; font-size: 0.9rem; font-weight: 600; color: var(--t-text-muted); }
+.tp-se .ds-pill { font-size: 0.85rem; }
 
-/* 2026 · 1h 46m · Thriller, Adventure · [PG-13] */
-.tp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem; margin-top: 0.85rem; font-size: var(--fs-meta); font-weight: 600; }
-.tp-rating { display: inline-block; padding: 0.02em 0.4em 0.06em; border: 0.09rem solid currentColor; border-radius: 0.3rem; font-weight: 700; font-size: 0.92em; line-height: 1.25; }
+/* 2026   1h 46m   Thriller, Adventure   [PG-13] */
+.tp-meta, .tp-scores { max-width: 35rem; }
+.tp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.85rem; min-height: 1.4rem; margin-top: 0.4rem; font-size: 0.92rem; font-weight: 600; line-height: 1.3; }
+.tp-rating { display: inline-block; padding: 0 0.32rem; border: 0.085rem solid currentColor; border-radius: 0.25rem; font-weight: 650; font-size: 0.86rem; line-height: 1.3; }
 .tp-meta .ds-star b { color: var(--t-accent); }
 
 /* Scores: a small mark and the number, one line. */
-.tp-scores { display: flex; flex-wrap: wrap; gap: 0.35rem 1.05rem; align-items: center; margin: 0.5rem 0 0; padding: 0; list-style: none; font-size: var(--fs-meta); }
-.tp-score { display: inline-flex; align-items: center; gap: 0.32rem; white-space: nowrap; }
+.tp-scores { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; margin: 0.6rem 0 0; padding: 0; list-style: none; font-size: 0.88rem; line-height: 1.3; }
+.tp-score { display: inline-flex; align-items: center; gap: 0.28rem; white-space: nowrap; }
 .tp-score b { font-weight: 700; font-variant-numeric: tabular-nums; }
-.tp-score-mark { flex: none; width: 1.1em; height: 1.1em; }
-.tp-score-box { font-weight: 900; font-size: 0.62em; line-height: 1.4; padding: 0.04em 0.32em; border-radius: 0.18rem; letter-spacing: 0.02em; }
+.tp-score-mark { flex: none; width: 0.95em; height: 0.95em; }
+.tp-score-box { font-weight: 900; font-size: 0.55rem; line-height: 1.45; padding: 0 0.22rem; border-radius: 0.14rem; letter-spacing: 0.02em; }
 .tp-score-imdb { background: #f5c518; color: #000; }
 .tp-score-tmdb { background: linear-gradient(90deg, #90cea1, #01b4e4); color: #0d253f; }
-.tp-score-meta { display: inline-grid; place-items: center; min-width: 1.7em; height: 1.4em; padding: 0 0.2em; border-radius: var(--r-xs); font-size: 0.85em; color: #000; }
+.tp-score-meta { display: inline-grid; place-items: center; min-width: 1.6em; height: 1.35em; padding: 0 0.2em; border-radius: var(--r-xs); font-size: 0.85em; color: #000; }
 .tp-score-meta[data-band='good'] { background: #00ce7a; }
 .tp-score-meta[data-band='mixed'] { background: #ffbd3f; }
 .tp-score-meta[data-band='bad'] { background: #ff6874; }
 
 .tp-overview {
-  margin-top: 0.95rem; max-width: 33rem; font-size: var(--fs-body); font-weight: 500; line-height: 1.42;
+  margin-top: 1.3rem; max-width: 35rem; font-size: 0.92rem; font-weight: 600; line-height: 1.45; letter-spacing: -0.003em;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-  text-shadow: 0 0.06rem 0.4rem rgba(0, 0, 0, .25);
 }
-.tp-credit { margin-top: 0.35rem; max-width: 33rem; font-size: var(--fs-meta); color: var(--t-text-muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-credit { margin-top: 0.1rem; max-width: 35rem; font-size: 0.88rem; font-weight: 500; line-height: 1.45; color: rgb(255 255 255 / 0.86); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The actions on the left, the copy's picture and sound on the right, on one line. */
-.tp-actrow { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem 1.5rem; width: 100%; margin-top: 1.25rem; flex-wrap: wrap; }
-.tp-actions { display: flex; align-items: center; gap: 0.85rem; flex-wrap: nowrap; min-width: 0; }
-.tp-actions .ds-glass-wrap .ds-glass { width: var(--circle-h, 2.5rem); height: var(--circle-h, 2.5rem); }
+/* The actions on the left, the copy's picture and sound on the right, on one line. The row is sized by its
+   discs alone (the open pill and its sliding neighbours are transforms), so a focus change lays nothing out. */
+.tp-actrow { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem 1.5rem; width: 100%; margin-top: 1rem; flex-wrap: wrap; contain: layout style; }
+.tp-actions { display: flex; align-items: center; gap: 1.45rem; flex-wrap: nowrap; min-width: 0; }
 .tp-formats { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .tp-fmt {
   display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem;
-  background: rgba(0, 0, 0, .38); color: #fff; font-size: var(--fs-small); font-weight: 700; white-space: nowrap; line-height: 1.3;
+  background: rgb(0 0 0 / 0.32); color: #fff; font-size: 0.75rem; font-weight: 650; white-space: nowrap; line-height: 1.3;
 }
 .tp-fmt svg { width: 1em; height: 1em; }
-.tp-fmt.fx[data-focused='true'] { transform: none; outline: none; background: #fff; color: #0b0f17; box-shadow: 0 0.3rem 0.9rem rgba(0, 0, 0, .3); }
+.tp-fmt.fx[data-focused='true'] { transform: none; outline: none; background: #f2f2f3; color: #16161a; box-shadow: none; }
 
 .tp-status { margin-top: 1rem; max-width: 36rem; }
-.tp-note { margin-top: 0.9rem; color: var(--t-text-muted); font-size: var(--fs-meta); }
+.tp-note { margin-top: 0.9rem; color: var(--t-text-muted); font-size: 0.85rem; }
 
 /* "Activity by you and Alex", faces overlapped. */
-.tp-actline { display: inline-flex; align-items: center; gap: 0.6rem; margin-top: 1rem; padding: 0.2rem 0.85rem 0.2rem 0.2rem; border-radius: 999px; font-size: var(--fs-meta); font-weight: 600; }
+.tp-actline { display: inline-flex; align-items: center; gap: 0.6rem; margin-top: 1rem; padding: 0.2rem 0.85rem 0.2rem 0.2rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
 .tp-actline-faces { display: inline-flex; }
-.tp-actline-faces > * { margin-left: -0.45rem; box-shadow: 0 0 0 0.12rem color-mix(in srgb, var(--tp-tint) 80%, #000); border-radius: 50%; }
+.tp-actline-faces > * { margin-left: -0.45rem; box-shadow: 0 0 0 0.12rem rgb(0 0 0 / 0.35); border-radius: 50%; }
 .tp-actline-faces > :first-child { margin-left: 0; }
 .tp-actline-face { width: 1.9rem; height: 1.9rem; display: grid; place-items: center; font-weight: 800; font-size: 0.85rem; color: #fff; }
-.tp-actline.fx[data-focused='true'] { transform: none; outline: none; background: #fff; color: #0b0f17; box-shadow: 0 0.3rem 0.9rem rgba(0, 0, 0, .3); }
+.tp-actline.fx[data-focused='true'] { transform: none; outline: none; background: #f2f2f3; color: #16161a; box-shadow: none; }
 
-/* Sections below the first screen. */
-.tp-section .ds-section-title { font-size: 1.1rem; font-weight: 800; letter-spacing: -0.005em; }
-.tp-seasons { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.2rem; }
-.tp-count { margin-left: 0.4rem; color: var(--t-text-muted); font-size: var(--fs-small); }
+/* Sections below the first screen: a heavy 1.4rem heading a little above its row. */
+.tp-section .ds-section-head { margin-bottom: 0.7rem; }
+.tp-section .ds-section-title { font-size: 1.4rem; font-weight: 800; letter-spacing: -0.012em; line-height: 1.2; }
+.tp-seasons { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.7rem; }
+.tp-count { margin-left: 0.4rem; color: var(--t-text-muted); font-size: 0.8rem; }
 
-/* Cast & Crew: big round faces, the name, the part; a white ring on focus. */
-.tp-cast-row { gap: 1.6rem; }
-.tp-cast { flex: none; width: 8.4rem; text-align: center; border-radius: var(--r-md); }
-.tp-cast-photo { position: relative; width: 8.4rem; height: 8.4rem; border-radius: 50%; overflow: hidden; background: color-mix(in srgb, #fff 12%, transparent); transition: box-shadow 180ms ease-out, transform 180ms ease-out; }
+/* Cast & Crew: 254 px faces, the name, the part; a white ring on focus. */
+.tp-cast-row { gap: 1.35rem; }
+.tp-cast { flex: none; width: 10.6rem; text-align: center; border-radius: var(--r-md); }
+.tp-cast-photo { position: relative; width: 10.6rem; height: 10.6rem; border-radius: 50%; overflow: hidden; background: rgb(255 255 255 / 0.12); }
+.tp-cast-photo::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 0.2rem #fff; opacity: 0; transition: opacity 140ms ease-out; }
 .tp-cast-photo .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
-.tp-cast-photo .tp-cast-initials { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.2rem; font-weight: 800; color: #fff; }
-.tp-cast b { display: block; margin-top: 0.65rem; font-size: var(--fs-meta); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tp-cast small { display: block; color: var(--t-text-muted); font-size: var(--fs-small); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-cast-photo .tp-cast-initials { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2.6rem; font-weight: 800; color: #fff; }
+.tp-cast b { display: block; margin-top: 0.55rem; font-size: 1.02rem; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-cast small { display: block; color: rgb(255 255 255 / 0.84); font-size: 0.86rem; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-cast.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; }
-.tp-cast.fx[data-focused='true'] .tp-cast-photo { transform: scale(1.05); box-shadow: 0 0 0 0.2rem #fff, 0 0.6rem 1.6rem rgba(0, 0, 0, .45); }
+.tp-cast.fx[data-focused='true'] .tp-cast-photo::after { opacity: 1; }
 
 /* Posters with the name and year under each (More Like This, More From This Cast, the person page). */
-.tp-similar-row { padding-block: 0.75rem; }
-.tp-like { width: 8.6rem; }
-.tp-like .ds-cap-below { display: grid; gap: 0.125rem; white-space: normal; text-align: center; }
-.tp-like .ds-cap-below small { color: var(--t-text-muted); font-size: var(--fs-micro); }
-.tp-like .tile-poster { position: relative; width: 8.6rem; height: 12.9rem; border-radius: var(--r-lg); }
+.tp-similar-row { gap: 1.1rem; padding-block: 0.3rem 0.5rem; }
+.tp-like { width: 9.6rem; }
+.tp-like .ds-cap-below { display: grid; gap: 0.06rem; margin-top: 0.45rem; white-space: normal; text-align: center; font-size: 0.74rem; font-weight: 600; line-height: 1.25; color: #fff; }
+.tp-like .ds-cap-below small { color: var(--t-text-muted); font-size: 0.64rem; font-weight: 500; }
+.tp-like .tile-poster { position: relative; width: 9.6rem; height: 14.4rem; border-radius: var(--r-md); }
 .tp-like.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; }
-.tp-like.fx[data-focused='true'] .tile-poster { outline: 0.2rem solid #fff; outline-offset: 0.18rem; }
+.tp-like.fx[data-focused='true'] .tile-poster { outline: 0.2rem solid #fff; outline-offset: 0.15rem; }
 .tp-attribution { margin-top: -0.5rem; }
+
+/* Ratings & Reviews: dark cards, the reviewer and their score on top, the start of the review under. */
+.tp-review-row { gap: 1.1rem; padding-block: 0.3rem; }
+.tp-review { flex: none; width: 22rem; height: 11rem; display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem; border-radius: var(--r-lg); background: rgb(0 0 0 / 0.26); }
+.tp-review-head { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.tp-review-face { position: relative; flex: none; width: 2rem; height: 2rem; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: 0.75rem; font-weight: 800; }
+.tp-review-face .art, .tp-review-face > span { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: grid; place-items: center; }
+.tp-review-who { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.tp-review-who b { font-size: 0.8rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-review-who small { font-size: 0.68rem; color: var(--t-text-muted); }
+.tp-review-score { flex: none; padding: 0.05rem 0.4rem; border-radius: 0.3rem; background: #3fbf3f; color: #08240a; font-size: 0.72rem; font-weight: 800; }
+.tp-review-text { font-size: 0.8rem; font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.tp-review.fx[data-focused='true'] { transform: none; outline: 0.2rem solid #fff; outline-offset: 0.1rem; box-shadow: none; }
+.tp-review-full { white-space: pre-line; line-height: 1.5; font-size: 0.9rem; max-height: 70dvh; overflow-y: auto; }
+.tp-review-full .tp-review-score { display: inline-block; margin-bottom: 0.8rem; }
+
+/* Trailers & Extras: wide stills, the name and the kind under each. */
+.tp-extra { flex: none; width: 18rem; text-align: center; border-radius: var(--r-md); }
+.tp-extra-still { position: relative; width: 18rem; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: rgb(255 255 255 / 0.1); }
+.tp-extra-still .art, .tp-extra-none { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tp-extra b { display: block; margin-top: 0.5rem; font-size: 0.82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-extra small { display: block; font-size: 0.72rem; color: var(--t-text-muted); }
+.tp-extra.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; }
+.tp-extra.fx[data-focused='true'] .tp-extra-still { outline: 0.2rem solid #fff; outline-offset: 0.15rem; }
+
+/* The first screen while the detail loads: quiet blocks where the words will be. */
+.tp-sk { display: block; height: 0.95rem; border-radius: 0.3rem; background: rgb(255 255 255 / 0.1); max-width: 100%; }
+.tp-sk-logo { width: 22rem; height: 5.5rem; border-radius: var(--r-lg); }
+.tp-sk-lines { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.7rem; }
+.tp-sk-circle { width: 2.75rem; height: 2.75rem; border-radius: 50%; }
+.tp-sk-circle:first-child { width: 9rem; border-radius: 999px; }
 
 /* Activity detail (in its panel). */
 .tp-acts { display: flex; gap: var(--gap-row); flex-direction: column; }
@@ -142,73 +171,93 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 .tp-act-text small { color: var(--t-text-muted); font-size: var(--fs-micro); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-act-bar { margin-top: 0.3rem; width: 7.5rem; max-width: 100%; }
 
-/* The More Actions panel: near-black, from the right edge; each action a row that turns into a white pill. */
+/* The More Actions panel (and the activity and review panels): near-black, inset from the right edge, 645 px
+   wide; each action a bold white row that becomes a light pill with grey words on focus. */
 @media (min-width: 721px) {
-  .scrim-panel:has(.tp-more-list), .scrim-panel:has(.tp-acts) { background: rgba(0, 0, 0, .25); }
-  .dialog-panel:has(.tp-more-list), .dialog-panel:has(.tp-acts) {
-    width: min(24rem, 100%); background: #050608; color: #fff; border: 0; border-radius: var(--r-xl) 0 0 var(--r-xl);
-    margin: var(--safe-y) 0; padding: 1.8rem 1.6rem; box-shadow: -1rem 0 3rem rgba(0, 0, 0, .5);
-    animation: tp-panel-in 260ms cubic-bezier(.2, .8, .2, 1);
+  /* The page stays bright beside the panel. */
+  .scrim-panel:has(> [data-testid^='title-']) { background: rgb(0 0 0 / 0.12); }
+  .dialog-panel[data-testid^='title-'] {
+    width: min(26.9rem, 100%); background: #000; color: #fff; border: 0; border-radius: 0.75rem;
+    margin: 1.7rem 0.5rem 1.7rem 0; padding: 2.3rem 2.6rem; box-shadow: none;
+    animation: tp-panel-in 240ms cubic-bezier(.2, .8, .2, 1);
   }
 }
-@keyframes tp-panel-in { from { transform: translateX(2.5rem); opacity: 0; } to { transform: none; opacity: 1; } }
-.dialog-panel:has(.tp-more-list) > h2 { font-size: var(--fs-sub); font-weight: 800; margin-bottom: 1.1rem; }
-.tp-more-list { display: flex; flex-direction: column; gap: 0.3rem; }
+@keyframes tp-panel-in { from { transform: translateX(3rem); opacity: 0; } to { transform: none; opacity: 1; } }
+.dialog-panel[data-testid^='title-'] > h2 { font-size: 1.3rem; font-weight: 800; margin-bottom: 2rem; letter-spacing: -0.01em; }
+.tp-more-list { display: flex; flex-direction: column; gap: 0.35rem; margin-inline: -1rem; }
 .tp-more-item {
-  display: flex; align-items: center; gap: 0.8rem; min-height: 2.5rem; padding: 0 1rem; border-radius: 999px;
-  font-size: var(--fs-body); font-weight: 650; color: #fff;
+  display: flex; align-items: center; gap: 0.9rem; min-height: 2.6rem; padding: 0 1rem; border-radius: 999px;
+  font-size: 1rem; font-weight: 700; color: #fff;
 }
-.tp-more-item svg { flex: none; width: 1.2rem; height: 1.2rem; }
+.tp-more-item svg { flex: none; width: 1.15rem; height: 1.15rem; }
 .tp-more-item[aria-pressed='true'] svg { color: var(--t-accent); }
-.tp-more-item.fx[data-focused='true'] { transform: none; outline: none; background: #fff; color: #0b0f17; box-shadow: none; }
-.tp-more-item.fx[data-focused='true'][aria-pressed='true'] svg { color: #0b0f17; }
-.tp-more-sep { border: 0; border-top: 1px solid rgba(255, 255, 255, .14); margin: 0.4rem 0.6rem; }
+.tp-more-item.fx[data-focused='true'] { transform: none; outline: none; background: #ededf0; color: #5d5d68; font-weight: 500; box-shadow: none; }
+.tp-more-item.fx[data-focused='true'][aria-pressed='true'] svg { color: #5d5d68; }
+.tp-more-sep { border: 0; border-top: 1px solid rgb(255 255 255 / 0.14); margin: 0.45rem 1rem; }
 
 /* One source in the audio and version sheet: a name line and a detail line, each truncated. */
 .source-choice { flex-direction: column; align-items: stretch; justify-content: center; gap: 0.125rem; height: auto; min-height: 3.5rem; padding-block: 0.5rem; text-align: left; min-width: 0; }
 .source-choice > span { display: block; min-width: 0; max-width: 100%; }
 
-/* ---------- person page ---------- */
-.pp-bg { position: absolute; inset: calc(-1 * var(--bar-h)) 0 auto 0; height: 34rem; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 70% 90% at 85% 10%, color-mix(in srgb, #fff 10%, transparent), transparent 70%); }
-.pp-page { padding: 2.2rem var(--page-x) calc(var(--safe-y) + 2rem); display: flex; flex-direction: column; gap: 2rem; }
-.pp-head { display: flex; gap: 1.6rem; align-items: flex-start; }
-.pp-photo { position: relative; flex: none; width: 11rem; aspect-ratio: 2 / 3; border-radius: var(--r-lg); overflow: hidden; background: color-mix(in srgb, #fff 12%, transparent); box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, .35); }
+/* ---------- person page: a neutral dark page, lighter behind the portrait ---------- */
+.pp::before { background: radial-gradient(90% 85% at 30% 30%, #26252b 0%, #17161a 55%, #0c0b0e 100%); }
+.pp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+.pp-head { display: flex; gap: 1.25rem; align-items: flex-start; }
+.pp-photo { position: relative; flex: none; width: 16.6rem; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: rgb(255 255 255 / 0.1); }
 .pp-photo .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.pp-initials { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3rem; font-weight: 800; color: #fff; }
-.pp-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding-top: 0.4rem; }
-.pp-name { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.015em; line-height: 1.1; }
-.pp-role { margin-top: 0.3rem; font-size: var(--fs-sub); font-weight: 700; }
-.pp-as { margin-top: 0.4rem; font-size: var(--fs-meta); color: var(--t-text-muted); }
-.pp-bio { margin-top: 0.8rem; max-width: 36rem; font-size: var(--fs-body); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pp-initials { position: absolute; inset: 0; display: grid; place-items: center; font-size: 4rem; font-weight: 800; color: #fff; }
+.pp-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding-top: 0.3rem; }
+.pp-name { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.015em; line-height: 1.15; }
+.pp-role { margin-top: 0.05rem; font-size: 1.25rem; font-weight: 700; color: rgb(255 255 255 / 0.85); }
+.pp-born { display: flex; gap: 0.9rem; margin-top: 1.05rem; font-size: 0.85rem; font-weight: 600; }
+.pp-born > span { color: rgb(255 255 255 / 0.7); font-weight: 500; }
+.pp-as { margin-top: 0.8rem; font-size: 0.88rem; color: var(--t-text-muted); }
+.pp-bio { margin-top: 0.9rem; max-width: 34rem; font-size: 0.85rem; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pp-actions { display: flex; gap: 0.8rem; margin-top: 1.1rem; }
+.ds-circle.pp-pill { --circle-h: 2.3rem; padding-left: 1.1rem; padding-right: 1.1rem; font-size: 0.85rem; }
+.ds-circle.pp-pill .ds-circle-label { font-weight: 500; }
+.pp-pill .ds-circle-icon:empty { display: none; }
+.pp .tp-like { width: 10.8rem; }
+.pp .tp-like .tile-poster { width: 10.8rem; height: 16.2rem; }
 
-/* Narrower windows: the logo and words keep their column; the artwork takes more of the width. */
+/* Narrower windows: the words keep their column; the artwork takes more of the width. */
 @media (max-width: 1100px) and (min-width: 721px) {
-  .tp-logo { max-width: 60%; }
-  .tp-bg { width: 85%; }
+  .tp-bg { width: 78vw; }
 }
 
 /* Phones: the artwork is a band across the top; everything stacks under it. */
 @media (max-width: 720px) {
-  .tp-bg { top: 0; width: 100%; height: 62vw; }
-  .tp-veil { background: linear-gradient(0deg, var(--tp-tint) 0%, color-mix(in srgb, var(--tp-tint) 50%, transparent) 30%, transparent 70%) !important; }
-  .tp-clock { display: none; }
+  .tp-bg { top: 0; width: 100%; }
+  .tp-art { -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
+  .sh-clock.tp-clock { display: none; }
   .tp-page, .pp-page { padding: 1rem 1rem 6rem; gap: 1.75rem; }
-  .tp-hero { padding-top: 38vw; min-height: 0; }
-  .tp-logo, .tp-logo:has(.tp-logo-text) { width: 88%; }
-  .tp-hero, .tp-overview, .tp-credit { max-width: 100%; }
+  .tp-hero { padding-top: 38vw; min-height: 0; max-width: 100%; }
+  .tp-overview, .tp-credit { max-width: 100%; }
   .tp-credit { white-space: normal; }
-  .tp-logo-img { height: 5rem; }
+  .tp-logo-img { max-height: 5rem; max-width: 88%; }
   .tp-logo-text { font-size: 2rem; }
   .tp-sub { font-size: 1.1rem; white-space: normal; }
-  .tp-actrow { flex-direction: column; align-items: stretch; }
-  .tp-actions { width: 100%; gap: 0.5rem; }
+  .tp-actrow { width: 100%; flex-direction: column; align-items: stretch; }
+  .tp-actrow .tp-actions { width: 100%; gap: 0.5rem; flex-wrap: nowrap; }
+  .tp-actions .ds-circle { --circle-h: 2.5rem; }
+  .tp-actions .ds-circle-pill { padding-right: 1rem; }
   .tp-actions .tp-play { flex: 1 1 auto; justify-content: center; }
+  .tp-actions .ds-circle:not(.tp-play) { flex: none; }
+  .tp-actions .tp-play { min-width: 0; }
+  .tp-actions .tp-play .ds-circle-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tp-formats { justify-content: flex-start; margin-left: 0; }
   .tp-cast-row { gap: 1rem; }
   .tp-cast { width: 6rem; } .tp-cast-photo { width: 6rem; height: 6rem; }
-  .tp-like { width: 7.5rem; } .tp-like .tile-poster { width: 7.5rem; height: 11.25rem; }
+  .tp-cast b { font-size: 0.9rem; } .tp-cast small { font-size: 0.8rem; }
+  .tp-like, .pp .tp-like { width: 7.5rem; } .tp-like .tile-poster, .pp .tp-like .tile-poster { width: 7.5rem; height: 11.25rem; }
+  .tp-review { width: 17rem; }
+  .tp-extra, .tp-extra-still { width: 14rem; }
   .pp-head { flex-direction: column; }
   .pp-photo { width: 9rem; }
+  .tp-section .ds-section-title { font-size: 1.15rem; }
 }
+@media (max-width: 380px) {
+  .tp-actrow .tp-actions { gap: 0.4rem; }
+  .tp-actions .ds-circle { --circle-h: 2.25rem; }
+}
+@media (prefers-reduced-motion: reduce) { .tp-tint { transition: none; } }

@@ -110,11 +110,31 @@ export function Scores({ ratings }: { ratings: TitleRating[] }) {
 }
 
 /** The picture of the copy that plays, in one chip's words: "4K Dolby Vision", "1080p HDR10", "720p". */
-export function videoChip(q: MediaQuality | null | undefined, fallback?: string | null): string | null {
+const VIDEO_CODEC: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', mpeg2video: 'MPEG-2', vc1: 'VC-1' }
+
+/**
+ * The picture, as "4K Dolby Vision (HEVC Main 10)": resolution and range, then the codec and its profile when
+ * the hub knows them (video_codec and video_profile arrive with the next hub; optional until then).
+ */
+export function videoChip(q: (MediaQuality & { video_codec?: string | null; video_profile?: string | null }) | null | undefined, fallback?: string | null): string | null {
   const res = q?.resolution ? RESOLUTION[q.resolution]?.[0] : null
   const range = q?.dynamic_range ? RANGE[q.dynamic_range] : null
-  const text = [res, range].filter(Boolean).join(' ')
-  return text || fallback || null
+  const text = [res, range].filter(Boolean).join(' ') || fallback || ''
+  const codec = q?.video_codec ? [VIDEO_CODEC[q.video_codec] ?? q.video_codec.toUpperCase(), q.video_profile].filter(Boolean).join(' ') : ''
+  return [text, codec && (text ? `(${codec})` : codec)].filter(Boolean).join(' ') || null
+}
+
+/**
+ * The subtitles, as "English (SRT)" for a forced or single track, "3 subtitles" for more, "No subtitles"
+ * for none; null while the hub does not list them (media_quality.subtitles, next hub).
+ */
+export function subtitleChip(subs: { language: string; codec?: string; forced: boolean }[] | null | undefined, languageName: (code: string) => string): string | null {
+  if (!subs) return null
+  if (!subs.length) return 'No subtitles'
+  const one = subs.find((s) => s.forced) ?? (subs.length === 1 ? subs[0] : undefined)
+  if (!one) return `${subs.length} subtitles`
+  const lang = one.language === 'und' ? 'Unknown' : languageName(one.language)
+  return `${lang}${one.codec ? ` (${one.codec.toUpperCase()})` : ''}${one.forced ? ' forced' : ''}`
 }
 
 const CODEC_SHORT: Record<string, string> = { ac3: 'AC3', eac3: 'EAC3', aac: 'AAC', dts: 'DCA', truehd: 'TrueHD', flac: 'FLAC', opus: 'Opus', mp3: 'MP3', mp2: 'MP2', vorbis: 'Vorbis' }
