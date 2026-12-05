@@ -1,12 +1,18 @@
-"""The player's extras on a title's descriptor: markers, the episodes either side, scrub previews.
+"""The player's extras on a title's descriptor: markers, chapters, the episodes either side, scrub previews.
 
 The library server is respx-mocked. Every show, episode and image here is made up.
 """
 
 from __future__ import annotations
 
+import asyncio
+import shutil
 import struct
-from collections.abc import Iterator
+import subprocess
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,9 +20,13 @@ import pytest
 import respx
 from sqlalchemy import update
 
+from app.adapters.plex.provider import plex_chapters
 from app.infra.models import Source, Title
+from app.services import chapter_frames as frames_module
 from app.services import playback as playback_module
+from app.services.chapter_frames import ChapterFrames, ffmpeg_frame_args
 from app.services.episode_nav import EpisodeNavigator
+from app.services.media_probe import ENTRIES, parse_chapters, parse_probe
 from app.services.thumbnails import BifError, parse_bif
 from tests.conftest import Api
 
@@ -307,6 +317,292 @@ def test_bif_parsing() -> None:
     struct.pack_into("<I", corrupt, 64 + 4, 10_000)  # first frame's offset past the end of the file
     with pytest.raises(BifError):
         parse_bif(bytes(corrupt))
+
+
+# ---------------------------------------------------------------- chapters
+def chaptered(key: str, *chapters: dict[str, Any], part: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {**marked(key, part=part), "Chapter": list(chapters)}
+
+
+async def test_plex_chapters_carry_names_ends_and_proxied_images(api: Api, plex: Plex) -> None:
+    await library(api)
+    plex.items["55"] = {
+        **chaptered(
+            "55",
+            {"tag": "The Mill at Dawn", "startTimeOffset": 340_000, "endTimeOffset": 900_000, "thumb": "/c/2.jpg"},
+            {"tag": "", "startTimeOffset": 0, "endTimeOffset": 340_000, "thumb": "/library/media/9/chapterImages/1"},
+            {"startTimeOffset": 900_000},
+            {"tag": "Broken", "startTimeOffset": "soon"},
+            {"tag": "Elsewhere", "startTimeOffset": 1_000_000, "thumb": "http://cdn.example.test/x.jpg"},
+        ),
+        "type": "movie",
+    }
+    film = await resolve(api, "lib:plex:55")
+    assert any("includeChapters=1" in q and "includeMarkers=1" in q for q in plex.asked)
+    chapters = film["chapters"]
+    assert [(c["title"], c["start_ms"], c["end_ms"]) for c in chapters] == [
+        ("Chapter 1", 0, 340_000),
+        ("The Mill at Dawn", 340_000, 900_000),
+        ("Chapter 3", 900_000, 1_000_000),  # no end of its own: it runs to the next chapter
+        ("Elsewhere", 1_000_000, None),
+    ]
+    # Plex's images go through the hub's signed image proxy: the token never reaches the client.
+    assert chapters[0]["thumb"].startswith("http://hub.test/api/v1/images/")
+    assert chapters[1]["thumb"].startswith("http://hub.test/api/v1/images/")
+    assert all("plex-token" not in (c["thumb"] or "") and PLEX not in (c["thumb"] or "") for c in chapters)
+    # An image off the server is not fetched with the token, and not offered either.
+    assert chapters[3]["thumb"] is None
+
+
+async def test_plex_chapters_without_images_fall_back_to_the_scrub_previews(api: Api, plex: Plex) -> None:
+    await library(api)
+    part = {"id": 503, "key": "/library/parts/72/file.mkv", "indexes": "sd"}
+    plex.items["72"] = chaptered(
+        "72", {"tag": "Cold Open", "startTimeOffset": 0}, {"tag": "Act One", "startTimeOffset": 95_000}, part=part
+    )
+    d = await resolve(api, "lib:plex:72")
+    assert d["thumbnails"] is not None
+    assert d["chapters"] == [
+        {"title": "Cold Open", "start_ms": 0, "end_ms": 95_000, "thumb": None},
+        {"title": "Act One", "start_ms": 95_000, "end_ms": None, "thumb": None},
+    ]
+
+
+async def test_no_chapters_is_an_empty_list_and_a_failing_server_never_fails_playback(api: Api, plex: Plex) -> None:
+    await library(api)
+    assert (await resolve(api, "lib:plex:71"))["chapters"] == []
+    plex.items["72"] = chaptered("72", {"tag": "Act One", "startTimeOffset": 0})
+    plex.down = True
+    d = await resolve(api, "lib:plex:72")
+    assert d["chapters"] == [] and d["url"]
+
+
+def test_plex_chapter_parsing_keeps_only_sound_entries() -> None:
+    meta = {
+        "Chapter": [
+            {"tag": "B", "startTimeOffset": 10, "endTimeOffset": 5},
+            {"tag": "A", "startTimeOffset": 0, "endTimeOffset": 10, "thumb": "/t"},
+            {"tag": "neg", "startTimeOffset": -1},
+            {"tag": "bool", "startTimeOffset": True},
+            "junk",
+        ]
+    }
+    parsed = plex_chapters(meta, PLEX)
+    assert [(c.title, c.start_ms, c.end_ms, c.thumb_url) for c in parsed] == [
+        ("A", 0, 10, f"{PLEX}/t"),
+        ("B", 10, None, None),
+    ]
+    assert plex_chapters({}, PLEX) == []
+
+
+# ---------------------------------------------------------------- chapters of a probed file
+MANAGER = "http://manager.example.test"
+JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
+
+
+def probed(chapters: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "video": {"codec": "h264", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"},
+        "audio": [],
+        "container": "matroska,webm",
+        "duration_ms": 120 * MIN,
+        "probed_at": datetime.now(UTC).isoformat(),
+        "chapters": chapters,
+    }
+
+
+class OpensFiles:
+    """Stands in for ffprobe's availability; nothing here runs ffprobe (the TV never probes)."""
+
+    available = True
+
+    async def run(self, url: str, headers: dict[str, str]) -> None:
+        raise AssertionError("a TV resolve must not probe")
+
+
+async def iptv_film(api: Api, chapters: list[dict[str, Any]] | None) -> None:
+    await api.accept_disclaimer()
+    cfg = {"server_url": MANAGER, "username": "alice", "password": "s3cret"}
+    extra: dict[str, Any] = {"ext": "mkv"}
+    if chapters is not None:
+        extra["probe"] = probed(chapters)
+    async with api.c.db.session() as s:
+        s.add(Source(id="iptv", type="xtream", name="Manager", config_enc=api.c.crypto.encrypt_json(cfg)))
+        s.add(Title(source_id="iptv", ext_id="7", kind="movie", title="The Mill", extra=extra))
+        await s.commit()
+
+
+@pytest.fixture
+def frames(api: Api, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """Chapter frames wired as in production (ffmpeg stubbed): the calls ffmpeg would get."""
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(api.c.playback, "probe", OpensFiles())
+    monkeypatch.setattr(api.c.playback, "pin", None)
+    monkeypatch.setattr(api.c.chapter_frames, "open_file", api.c.playback.open_for_frames)
+
+    async def run(self: ChapterFrames, url: str, headers: dict[str, str], ms: int) -> bytes:
+        calls.append((url, ms))
+        return JPEG
+
+    monkeypatch.setattr(ChapterFrames, "_run", run)
+    return calls
+
+
+async def test_a_probed_files_chapters_get_frames_taken_from_the_file(api: Api, frames: list[tuple[str, int]]) -> None:
+    await iptv_film(
+        api,
+        [
+            {"title": None, "start_ms": 0, "end_ms": 340_000},
+            {"title": "The Storm", "start_ms": 340_000, "end_ms": None},
+        ],
+    )
+    d = await resolve(api, "lib:iptv:7")
+    assert d["thumbnails"] is None
+    assert [(c["title"], c["start_ms"], c["end_ms"]) for c in d["chapters"]] == [
+        ("Chapter 1", 0, 340_000),
+        ("The Storm", 340_000, None),
+    ]
+    thumbs = [c["thumb"] for c in d["chapters"]]
+    assert all(t.startswith("http://hub.test/api/v1/chapter-frames/") for t in thumbs)
+    # The grant names the title and the position, never the file's URL or its credentials.
+    assert all("s3cret" not in t and "manager" not in t for t in thumbs)
+    for _ in range(2):
+        r = await api.client.get(thumbs[1].removeprefix("http://hub.test"))
+        assert r.status_code == 200 and r.content == JPEG
+        assert r.headers["content-type"] == "image/jpeg"
+        assert "immutable" in r.headers["cache-control"]
+    # Extracted once at the chapter's start, from the file's own URL; the second answer came from the cache.
+    assert frames == [(f"{MANAGER}/movie/alice/s3cret/7.mkv", 340_000)]
+
+
+async def test_chapter_frame_grants_are_checked(api: Api, frames: list[tuple[str, int]]) -> None:
+    await iptv_film(api, [{"title": "One", "start_ms": 0, "end_ms": None}])
+    assert (await api.client.get("/api/v1/chapter-frames/not-a-grant")).status_code == 404
+    # An artwork grant is not a chapter-frame grant, and the other way round.
+    from app.services.image_grants import image_payload
+
+    artwork = api.c.crypto.sign_json(image_payload("iptv", f"{MANAGER}/movie/alice/s3cret/7.mkv"))
+    assert (await api.client.get(f"/api/v1/chapter-frames/{artwork}")).status_code == 404
+    d = await resolve(api, "lib:iptv:7")
+    token = d["chapters"][0]["thumb"].rsplit("/", 1)[1]
+    assert (await api.client.get(f"/api/v1/images/{token}")).status_code == 404
+    expired = api.c.crypto.sign_json({"k": "chapter-frame", "s": "iptv", "e": "7", "m": 0, "u": "", "x": 1})
+    assert (await api.client.get(f"/api/v1/chapter-frames/{expired}")).status_code == 403
+    assert frames == []
+
+
+async def test_a_file_without_chapters_or_unprobed_offers_none(api: Api, frames: list[tuple[str, int]]) -> None:
+    await iptv_film(api, [])
+    assert (await resolve(api, "lib:iptv:7"))["chapters"] == []
+    async with api.c.db.session() as s:
+        await s.execute(update(Title).where(Title.ext_id == "7").values(extra={"ext": "mkv"}))
+        await s.commit()
+    assert (await resolve(api, "lib:iptv:7"))["chapters"] == []
+
+
+async def test_without_a_way_to_take_frames_a_probed_chapter_has_no_image(api: Api) -> None:
+    await iptv_film(api, [{"title": "One", "start_ms": 0, "end_ms": None}])
+    d = await resolve(api, "lib:iptv:7")
+    assert d["chapters"] == [{"title": "One", "start_ms": 0, "end_ms": None, "thumb": None}]
+
+
+async def test_frame_extraction_is_bounded_and_failures_are_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Crypto:
+        def sign_json(self, payload: dict[str, Any]) -> str:
+            import json
+
+            return json.dumps(payload)
+
+        def verify_json(self, token: str) -> Any:
+            import json
+
+            return json.loads(token)
+
+    service = ChapterFrames(Crypto())
+    running = 0
+    peak = 0
+    opened: list[str] = []
+
+    @asynccontextmanager
+    async def open_file(source_id: str, ext_id: str) -> AsyncIterator[tuple[str, dict[str, str]]]:
+        opened.append(ext_id)
+        if ext_id == "gone":
+            raise FileNotFoundError
+        yield f"http://files.test/{ext_id}", {}
+
+    async def run(self: ChapterFrames, url: str, headers: dict[str, str], ms: int) -> bytes:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return JPEG
+
+    service.open_file = open_file
+    monkeypatch.setattr(ChapterFrames, "_run", run)
+    tokens = [service.url("s", f"e{i}", 1000 * i, lambda p: p).rsplit("/", 1)[1] for i in range(6)]
+    # The same frame asked twice at once is extracted once.
+    results = await asyncio.gather(*(service.frame(t) for t in [*tokens, tokens[0]]))
+    assert all(body == JPEG for body, _ in results)
+    assert peak <= frames_module.CONCURRENT_FRAMES and opened.count("e0") == 1
+    gone = service.url("s", "gone", 0, lambda p: p).rsplit("/", 1)[1]
+    for _ in range(2):
+        with pytest.raises(Exception):  # noqa: B017 - the first try fails upstream, the second from memory
+            await service.frame(gone)
+    assert opened.count("gone") == 1
+
+
+def test_ffmpeg_frame_arguments_seek_first_and_scale() -> None:
+    args = ffmpeg_frame_args("ffmpeg", "http://files.test/a.mkv", {"User-Agent": "UA", "X-Auth": "k"}, 340_500)
+    assert args.index("-ss") < args.index("-i")
+    assert args[args.index("-ss") + 1] == "340.500"
+    assert "scale=320:-2" in args and args[-1] == "pipe:1"
+    assert args[args.index("-user_agent") + 1] == "UA" and args[args.index("-headers") + 1] == "X-Auth: k\r\n"
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe")
+def test_real_ffmpeg_reads_chapters_and_takes_a_frame(tmp_path: Path) -> None:
+    import json
+
+    meta = tmp_path / "meta.txt"
+    meta.write_text(
+        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Opening\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\n"
+    )
+    film = tmp_path / "film.mkv"
+    source = ["-f", "lavfi", "-i", "testsrc=size=640x360:rate=10", "-i", str(meta), "-t", "4"]
+    mapping = ["-map", "0", "-map_metadata", "1", "-map_chapters", "1", "-c:v", "mpeg4", str(film)]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, *mapping], check=True)
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-of", "json", "-show_entries", ENTRIES, "-i", str(film)],
+        check=True,
+        capture_output=True,
+    ).stdout
+    found = parse_probe(json.loads(out))
+    assert found is not None
+    assert found["chapters"] == [
+        {"title": "Opening", "start_ms": 0, "end_ms": 2000},
+        {"title": None, "start_ms": 2000, "end_ms": 4000},
+    ]
+    body = asyncio.run(ChapterFrames(None)._run(str(film), {}, 2000))
+    assert body.startswith(b"\xff\xd8") and len(body) < frames_module.MAX_FRAME_BYTES
+
+
+def test_probe_chapter_parsing() -> None:
+    raw = [
+        {"start_time": "340.000000", "end_time": "900.5", "tags": {"TITLE": " The Storm "}},
+        {"start_time": "0.000000", "end_time": "340.000000", "tags": {}},
+        {"start_time": "900.5", "end_time": "900.5"},
+        {"start_time": "N/A"},
+        "junk",
+    ]
+    assert parse_chapters(raw) == [
+        {"title": None, "start_ms": 0, "end_ms": 340_000},
+        {"title": "The Storm", "start_ms": 340_000, "end_ms": 900_500},
+        {"title": None, "start_ms": 900_500, "end_ms": None},
+    ]
+    assert parse_chapters(None) == []
+    assert ":chapter=" in ENTRIES and "chapter_tags=title" in ENTRIES
 
 
 # ---------------------------------------------------------------- the navigator on its own

@@ -781,6 +781,19 @@ class UpNext(_M):
     duration_ms: int | None = None
 
 
+class Chapter(_M):
+    """One chapter of the file playing. ``title`` is the file's name for it or "Chapter N".
+
+    ``thumb`` is an image URL the player can GET as it is (signed, no credentials needed); null
+    when the descriptor's ``thumbnails`` can show the chapter: ``thumbnails.url?ms=<start_ms>``.
+    """
+
+    title: str
+    start_ms: int
+    end_ms: int | None = None
+    thumb: str | None = None
+
+
 class Thumbnails(_M):
     """Scrub previews: ``GET <url>?ms=<position>`` answers the nearest frame as ``image/jpeg``."""
 
@@ -827,6 +840,7 @@ class PlaybackDescriptor(_M):
     drm: None = None
     # The player's extras (titles only; empty or null elsewhere and in watch rooms).
     markers: list[PlaybackMarker] = Field(default_factory=list)
+    chapters: list[Chapter] = Field(default_factory=list)
     show: ShowRef | None = None
     season_number: int | None = None
     episode_number: int | None = None

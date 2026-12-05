@@ -800,3 +800,24 @@ async def thumbnail(token: str, c: C, ms: int = Query(0, ge=0, le=7 * 24 * 3600 
             "Content-Security-Policy": "default-src 'none'; sandbox",
         },
     )
+
+
+@router.get("/chapter-frames/{token}", tags=["playback"], include_in_schema=False)
+async def chapter_frame(token: str, c: C) -> Response:
+    """One chapter image taken from the file at the chapter's start (``services/chapter_frames``).
+
+    Signed and viewer-independent like ``/thumbnails/{token}``: the URL came with a descriptor this
+    viewer was allowed, and every cache may keep the frame until the grant's week ends.
+    """
+    from app.services.image_grants import cache_control
+
+    body, grant = await c.chapter_frames.frame(token)
+    return Response(
+        body,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": cache_control(grant),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )

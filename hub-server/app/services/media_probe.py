@@ -35,7 +35,12 @@ ENTRIES = (
     ":stream_side_data=dv_profile"
     ":stream_tags=language,title"
     ":stream_disposition=default,attached_pic"
+    # Chapters live in the container's header: listing them costs no extra read of the file.
+    ":chapter=start_time,end_time"
+    ":chapter_tags=title"
 )
+# A file listing more chapters than this is not describing chapters a viewer would browse.
+MAX_CHAPTERS = 200
 
 
 def ffprobe_args(ffprobe: str, url: str, headers: dict[str, str]) -> list[str]:
@@ -57,6 +62,33 @@ def _int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _ms(value: Any) -> int | None:
+    try:
+        ms = round(float(str(value)) * 1000)
+    except ValueError:
+        return None
+    return ms if ms >= 0 else None
+
+
+def parse_chapters(raw: Any) -> list[dict[str, Any]]:
+    """ffprobe's ``chapters`` as ``{"title", "start_ms", "end_ms"}`` in time order (title None when unnamed)."""
+    out: list[dict[str, Any]] = []
+    for chapter in raw if isinstance(raw, list) else []:
+        if not isinstance(chapter, dict):
+            continue
+        start, end = _ms(chapter.get("start_time")), _ms(chapter.get("end_time"))
+        if start is None:
+            continue
+        raw_tags = chapter.get("tags")
+        tags = {str(k).lower(): v for k, v in raw_tags.items()} if isinstance(raw_tags, dict) else {}
+        title = str(tags.get("title") or "").strip()[:120]
+        out.append(
+            {"title": title or None, "start_ms": start, "end_ms": end if end is not None and end > start else None}
+        )
+    out.sort(key=lambda c: c["start_ms"])
+    return out[:MAX_CHAPTERS]
 
 
 def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
@@ -123,6 +155,7 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
         "container": str(fmt.get("format_name") or "").lower() or None,
         "duration_ms": duration_ms if duration_ms and duration_ms > 0 else None,
         "probed_at": (now or datetime.now(UTC)).isoformat(),
+        "chapters": parse_chapters(raw.get("chapters")),
     }
     bit_rate = _int(fmt.get("bit_rate"))
     if bit_rate and bit_rate > 0:

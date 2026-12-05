@@ -138,7 +138,7 @@ class LibrarySearchProvider(Protocol):
 
 @runtime_checkable
 class PlaybackExtrasProvider(Protocol):
-    """Adapter that knows a title's skippable markers and scrub previews (a library server)."""
+    """Adapter that knows a title's skippable markers, chapters and scrub previews (a library server)."""
 
     async def playback_extras(self, item: CatalogItem) -> PlaybackExtras: ...
 
