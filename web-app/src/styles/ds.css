@@ -426,6 +426,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .ds-still-cap { margin-top: 0.4rem; font-size: var(--fs-small); color: color-mix(in srgb, var(--t-text) 88%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-still-cap small { color: var(--t-text-muted); font-size: inherit; }
 .ds-still-cap small::before { content: ' · '; }
+.ds-still-sum { margin-top: 0.2rem; font-size: 0.78rem; line-height: 1.35; color: var(--t-text-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .ds-still.fx[data-focused='true'] { transform: scale(1.04); outline-offset: 0.15rem; }
 .ds-art-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 0.5rem; text-align: center; font-weight: 700; font-size: var(--fs-meta); color: #fff; }
 /* A tile with its name under it (Captioned). */

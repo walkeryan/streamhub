@@ -364,6 +364,10 @@ class EpisodeTile(Tile):
     season_number: int | None = None
     episode_number: int | None = None
     runtime_min: int | None = None
+    overview: str | None = Field(
+        default=None,
+        description="An episode's short summary (the library's own, else TMDB's), at most about 300 characters",
+    )
 
 
 class ParentShow(_M):
