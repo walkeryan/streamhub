@@ -182,9 +182,10 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     LaunchedEffect(Unit) { vm.exit.collect { onExit() } }
     LaunchedEffect(ps.audioBlocked) {if(ps.audioBlocked) vm.openMenu()}
     // Focus comes home when an overlay closes, and when a skip button or the card that held it goes away.
-    LaunchedEffect(s.overlay, s.skipIntroTo != null, s.skipCredits, s.upNextCard != null, s.stillWatching, s.picker) {
+    LaunchedEffect(s.overlay, s.skipIntroTo != null, s.skipCredits, s.upNextCard != null, s.stillWatching, s.picker, s.postPlay != null) {
         // The About card holds no focus either: the keys that close it are read here, on the root.
-        if ((s.overlay == Overlay.None || s.overlay == Overlay.Osd || s.overlay == Overlay.About) && !s.stillWatching && s.picker == null) runCatching { rootFocus.requestFocus() }
+        // The post-play screen places its own focus.
+        if ((s.overlay == Overlay.None || s.overlay == Overlay.Osd || s.overlay == Overlay.About) && !s.stillWatching && s.picker == null && s.postPlay == null) runCatching { rootFocus.requestFocus() }
     }
 
     fun perform(command: PlayerCommand) {
@@ -227,6 +228,15 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 // Every press counts as activity for the control row's 5 s idle timer, and shows somebody is
                 // watching (Still watching? counts autoplays with no press between).
                 if (e.type == KeyEventType.KeyDown) { vm.touchControls(); vm.userInteracted() }
+                // The post-play screen: Back is the player's (credits: full picture again; end: close), the
+                // media keys still play and pause, and everything else is the screen's own focus.
+                if (s.postPlay != null && !s.stillWatching && s.picker == null && !menuOpen) {
+                    when {
+                        PostPlayKeys.isBack(code) -> { if (e.type == KeyEventType.KeyDown) vm.postPlayBack(); return@onPreviewKeyEvent true }
+                        PostPlayKeys.isPlayPause(code) -> { if (e.type == KeyEventType.KeyDown) vm.togglePlayPause(); return@onPreviewKeyEvent true }
+                        else -> { if (e.type == KeyEventType.KeyDown && PostPlayKeys.movesFocus(code)) vm.postPlayInteracted(); return@onPreviewKeyEvent false }
+                    }
+                }
                 fun resolve(longPress: Boolean = false) = PlayerKeyMap.resolve(code, live, menuOpen, controls, longPress, inRoom, s.bufferWindow != null || vm.localRewindRange() != null, aboutOpen = about)
                 if (resolve() == PlayerCommand.Back) {
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
@@ -309,7 +319,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             }
             .focusable(),
     ) {
-        VideoSurface(vm.player, Modifier.fillMaxSize(), s.aspect, s.captions)
+        PostPlayPicture(s.postPlay != null) { m -> VideoSurface(vm.player, m, s.aspect, s.captions) }
         if(s.overlay == Overlay.Rewind && s.audioChoice == null) ProviderRewindDialog(vm, s)
         if(s.overlay == Overlay.Buffer && s.audioChoice == null) BufferPlaybackDialog(vm,s,ps)
         s.audioChoice?.let { choice -> AudioSourceDialog(choice.options, vm::cancelAudioChoice, onChoose=vm::confirmAudioChoice) }
@@ -326,6 +336,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 else -> "Trying again…"
             }
             failure != null -> null
+            // The post-play screen says what it is doing itself; a wait for the credits is not news.
+            s.postPlay != null -> null
             ps.error != null -> ps.error
             s.message != null -> s.message
             room?.connection == RoomConnection.Reconnecting -> "Reconnecting to the room…"
@@ -385,6 +397,11 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             AboutCards.of(s)?.let { AboutCard(it, Modifier.padding(start = Tokens.Canvas.SafeMarginX, bottom = Tokens.Canvas.SafeMarginY)) }
         }
         SkipAndUpNext(vm, s, controlsUp, skipFocus, cardFocus, timelineFocus, Modifier.align(Alignment.BottomEnd))
+        AnimatedVisibility(s.postPlay != null, enter = fadeIn(tween(PostPlayLayout.ANIM_MS, delayMillis = 120)), exit = fadeOut(tween(160)), modifier = Modifier.fillMaxSize()) {
+            var last by remember { mutableStateOf(s.postPlay) }
+            if (s.postPlay != null) last = s.postPlay
+            last?.let { PostPlayScreen(it, onPlay = vm::postPlayChoose, onReplay = vm::postPlayReplay, onBackToTitle = vm::postPlayBackToTitle, onInteract = vm::postPlayInteracted) }
+        }
         if (s.numberEntry.isNotEmpty()) {
             ChannelNumberOverlay(
                 s.numberEntry, ChannelNumberEntry.match(s.numberEntry, s.channels) { it.number }?.name,

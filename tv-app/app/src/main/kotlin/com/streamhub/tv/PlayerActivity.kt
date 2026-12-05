@@ -30,6 +30,9 @@ import com.streamhub.tv.feature.player.PlayerViewModel
 import com.streamhub.tv.feature.player.miniPlayerInfo
 import com.streamhub.tv.shell.NativePlayer
 import com.streamhub.tv.shell.CastReceiver
+import com.streamhub.tv.shell.CastTarget
+import com.streamhub.tv.shell.applyCastCommand
+import com.streamhub.tv.feature.player.ControlsFocus
 import com.streamhub.tv.shell.PlayerLink
 import com.streamhub.tv.shell.PxRect
 import com.streamhub.tv.shell.pipAspect
@@ -83,23 +86,7 @@ class PlayerActivity : ComponentActivity() {
         val key = intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
         CastReceiver.attach(coordinator.requestFor(key)?.id)
         PlayerLink.attach(this)
-        PlayerLink.registerCast(this) { command ->
-            val shown = CastReceiver.info
-            if (shown == null || command.id != shown.id || vm.state.value.room != null) false
-            else {
-                vm.userInteracted()
-                when (command.action) {
-                    "play" -> vm.resumePlayback()
-                    "pause" -> vm.pausePlayback()
-                    "seek" -> if (!shown.live && shown.durationMs != null)
-                        vm.scrubBy(command.position!!.coerceAtMost(shown.durationMs!!) - shown.positionMs)
-                        else return@registerCast false
-                    "stop" -> close()
-                    else -> return@registerCast false
-                }
-                true
-            }
-        }
+        PlayerLink.registerCast(this) { command -> applyCastCommand(castTarget, command, CastReceiver.info) }
         setContent {
             val selected by themes.selectedThemeId.collectAsStateWithLifecycle(ThemeRepository.DEFAULT_THEME)
             val inPip by pip.collectAsStateWithLifecycle()
@@ -128,6 +115,20 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch { PlayerLink.commands.collect(::onCommand) }
+    }
+
+    /** The phone's commands (cast) as this player carries them out; see [applyCastCommand]. */
+    private val castTarget = object : CastTarget {
+        override val inRoom get() = vm.state.value.room != null || vm.state.value.roomCode != null
+        override val postPlay get() = vm.postPlayShowing
+        override val ended get() = vm.player.state.value.ended
+        override fun userInteracted() = vm.userInteracted()
+        override fun resume() = vm.resumePlayback()
+        override fun pause() = vm.pausePlayback()
+        override fun seekBy(deltaMs: Long) = vm.scrubBy(deltaMs)
+        override fun replay() = vm.postPlayReplay()
+        override fun showControls(timeline: Boolean) = vm.showOsd(if (timeline) ControlsFocus.Timeline else ControlsFocus.PlayPause)
+        override fun close() = this@PlayerActivity.close()
     }
 
     private fun onCommand(c: MiniPlayerCommand) {

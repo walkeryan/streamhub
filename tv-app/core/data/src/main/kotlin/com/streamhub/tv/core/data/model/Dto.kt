@@ -229,6 +229,10 @@ data class Tile(
     val playableInApp: Boolean get() = sources.any { it.playableInApp }
 }
 
+/** GET /titles/{id}/similar. */
+@Serializable
+data class SimilarTitles(val id: String = "", val tiles: List<Tile> = emptyList())
+
 @Serializable
 enum class RowLayout {
     @SerialName("poster") POSTER,
