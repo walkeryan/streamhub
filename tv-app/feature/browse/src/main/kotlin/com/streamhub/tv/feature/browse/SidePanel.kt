@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -97,7 +98,8 @@ fun SidePanel(
                         else -> false
                     }
                 }
-                .focusProperties { onExit = { cancelFocusChange() } }
+                // The D-pad cannot leave the panel; a screen moving focus back (the panel closing) can.
+                .focusProperties { onExit = { if (requestedFocusDirection in TRAPPED) cancelFocusChange() } }
                 .focusGroup()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 18.dp),
@@ -110,6 +112,8 @@ fun SidePanel(
     }
     LaunchedEffect(focusKey) { withFrameNanos { }; runCatching { first.requestFocus() } }
 }
+
+private val TRAPPED = setOf(FocusDirection.Up, FocusDirection.Down, FocusDirection.Left, FocusDirection.Right, FocusDirection.Next, FocusDirection.Previous)
 
 /** A heading inside a [SidePanel] ("Direction", "Genre"). */
 @Composable
