@@ -657,7 +657,7 @@ async def test_hdr_film_uses_color_conversion_in_both_web_players(api: Api, spaw
     filters = args[args.index("-vf") + 1]
     assert "apply_dolbyvision=1" in filters
     if canvas:
-        assert "range=full" in filters and filters.index("libplacebo") < filters.index("tile")
+        assert "range=full" in filters and filters.index("fps=") < filters.index("libplacebo") < filters.index("setsar")
     else:
         assert "range=tv" in filters and args[args.index("-color_trc") + 1] == "bt709"
     await api.c.proxy.shutdown()
@@ -730,9 +730,9 @@ async def test_canvas_http_segment_uses_the_viewers_grant(
     segment = next(line for line in playlist.text.splitlines() if line.startswith("/"))
     first = await api.client.get(segment)
     assert first.status_code == 200 and first.headers["content-type"] == "audio/aac"
-    assert first.content.startswith(b"ID3") and b"streamhub.canvas.v1\0" in first.content
+    assert first.content.startswith(b"ID3") and b"streamhub.canvas.v2\0" in first.content
     assert first.headers["cache-control"] == "private, no-store"
     monkeypatch.setattr(api.c.guard, "require_segment", AsyncMock(side_effect=Forbidden("Playback revoked")))
     revoked = await api.client.get(segment)
-    assert revoked.status_code == 403 and b"streamhub.canvas.v1" not in revoked.content
+    assert revoked.status_code == 403 and b"streamhub.canvas.v2" not in revoked.content
     await api.c.proxy.shutdown()

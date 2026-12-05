@@ -134,15 +134,14 @@ async def assert_canvas_decodable(payload, tmp_path, *, sound):
 
     from PIL import Image
 
-    from app.proxy.canvas import PICTURE_OWNER
+    from app.proxy.canvas import read_frames
 
     assert payload.startswith(b"ID3")
-    first = payload.index(PICTURE_OWNER + b"\0") + len(PICTURE_OWNER) + 5
-    end = 10 + sum(b << shift for b, shift in zip(payload[6:10], (21, 14, 7, 0), strict=True))
-    with Image.open(io.BytesIO(payload[first:end])) as sheet:
-        sheet.load()
-        assert sheet.size == (160 * 4, 90 * 6)
-        assert sheet.crop((0, 0, 160, 90)).tobytes() != sheet.crop((0, 90, 160, 180)).tobytes()
+    frames = read_frames(payload)
+    assert len(frames) > 1
+    with Image.open(io.BytesIO(frames[0][1])) as first, Image.open(io.BytesIO(frames[-1][1])) as last:
+        assert first.size == last.size == (160, 90)
+        assert first.tobytes() != last.tobytes()
     served = tmp_path / "rewound.aac"
     served.write_bytes(payload)
     decoder = await asyncio.create_subprocess_exec(

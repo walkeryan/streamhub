@@ -587,7 +587,8 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
         key = f"{family}:vod:{variant}:{plan.hw}:{plan.audio_track}:{plan.start_s}:{quality}"
         return key, "none", plan
     if g.canvas:
-        return f"{g.source_id}:{g.url}:canvas:{g.max_height or 480}", "canvas", None
+        # v2: one JPEG per frame. Never share an encoder with segments of the v1 contact-sheet layout.
+        return f"{g.source_id}:{g.url}:canvas-v2:{g.max_height or 480}", "canvas", None
     transcode = hw if g.transcode else "none"
     if g.transcode and transcode == "none":
         transcode = "software"
@@ -704,7 +705,7 @@ async def stream_hls_segment(token: str, sid: str, name: str, request: Request, 
     private = c.content_policy.enabled or viewer.rated
     if g.canvas:
         try:
-            data = await asyncio.to_thread(packed_audio, path, hd=g.max_height in (720, 1080))
+            data = await asyncio.to_thread(packed_audio, path)
         except FileNotFoundError as exc:
             raise NotFound("segment expired") from exc
         except ValueError as exc:
