@@ -2458,6 +2458,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
+        /**
+         * Change a profile (one's own; anyone's with users.manage)
+         * @description name renames the person behind the profile, on their user too (display_name), so Who's watching, the profile menu and Users all show it. It is trimmed, inner whitespace collapsed, 1 to 40 characters (400 invalid_name), and no other profile in the household may already have it, ignoring case (409 name_taken). Sending the profile's current name back changes nothing and is never refused. Only an owner renames an owner (403 owner_required). Sign-in identities (Google, Plex, a username) never change.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -2475,6 +2479,29 @@ export interface paths {
             responses: {
                 /** @description ok */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Profile"];
+                    };
+                };
+                /** @description invalid_name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description permission_denied | owner_required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description name_taken */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5628,7 +5655,7 @@ export interface paths {
         head?: never;
         /**
          * Change a user (users.manage)
-         * @description Nobody changes their own role, grants, denials or limits (403 self_edit). Only an owner assigns the Owner role, grants users.manage / sources.manage / system.manage, or changes an owner (403 owner_required). The last active owner cannot be demoted (409 last_owner).
+         * @description Nobody changes their own role, grants, denials or limits (403 self_edit). Only an owner assigns the Owner role, grants users.manage / sources.manage / system.manage, or changes an owner (403 owner_required). The last active owner cannot be demoted (409 last_owner). name follows the rules of PATCH /profiles/{id} (400 invalid_name, 409 name_taken); a new name or avatar alone does not make the user's tokens stale.
          */
         patch: {
             parameters: {
@@ -5642,6 +5669,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
+                        /** @description display name, also the profile's name */
                         name?: string;
                         avatar?: string | null;
                         role_id?: string;
@@ -5664,6 +5692,20 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["UserDetail"];
                     };
+                };
+                /** @description invalid_name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description name_taken | last_owner */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -8655,7 +8697,7 @@ export interface components {
             id: number;
             /** Format: date-time */
             at: string;
-            /** @description user.approve, user.role_change, user.suspend, role.update, invite.create, session.revoke, session.switch, session.update, ... */
+            /** @description user.approve, user.role_change, user.rename (detail before, after), user.suspend, role.update, invite.create, session.revoke, session.switch, session.update, ... */
             action: string;
             actor_user_id?: string | null;
             actor_name?: string | null;

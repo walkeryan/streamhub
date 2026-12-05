@@ -1041,11 +1041,14 @@ class AuthService:
         if data.get("password") and profile_id != principal.profile_id:
             # A password is a way in as that profile's user.
             await self.users.guard_profile_identity(principal, profile_id)
+        if data.get("name") is not None:
+            # The person's name, on their user too, validated and kept unique (UsersService.rename_profile).
+            await self.users.rename_profile(principal, profile_id, data["name"])
         async with self._db.session() as s:
             prof = await s.get(Profile, profile_id)
             if prof is None:
                 raise NotFound("profile not found")
-            for key in ("name", "avatar", "theme_id"):
+            for key in ("avatar", "theme_id"):
                 if key in data and data[key] is not None:
                     setattr(prof, key, data[key])
             if "languages" in data and data["languages"] is not None:
