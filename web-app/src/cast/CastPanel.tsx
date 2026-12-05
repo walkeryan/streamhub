@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Modal } from '../components/ui'
 import { FocusGroup } from '../nav/Focusable'
 import { useGo } from '../nav/back'
+import { setFocus } from '../nav/spatial'
 import { castRequest, sendCastCommand, setCastSession, useCastController, type CastSession } from './controller'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
@@ -89,20 +90,31 @@ function SenderPanel() {
   }
   const pb = session?.playback
   const connected = session?.status === 'connected'
+  // The TV list (or the transport) leaves the panel when the session changes: keep the remote's focus on something real.
+  const shape = !session ? 'targets' : connected ? (pb?.id ? 'transport' : 'idle') : 'pending'
+  useEffect(() => {
+    if (!open) return
+    const id = window.setTimeout(() => {
+      const el = document.querySelector('[data-testid="cast-panel"]')
+      if (el && !el.querySelector('[data-focused="true"]')) void setFocus(shape === 'transport' ? 'cast:play' : 'cast:close')
+    }, 0)
+    return () => window.clearTimeout(id)
+  }, [open, shape])
   const waiting = !!outstanding && !problem
   const status = outstanding ? outstanding.payload.action === 'load' ? 'Starting playback on TV…' : 'Waiting for the TV…' : ''
   const seek = (delta: number) => {
     if (pb?.duration_ms) void sendCastCommand({ action: 'seek', position_ms: Math.max(0, Math.min(pb.duration_ms, pb.position_ms + delta)) })
   }
   return <>
-    <Modal open={open} title={session ? session.target_name : 'Choose where to watch'} onClose={close} firstFocusKey="cast:close" variant="sheet">
+    <Modal open={open} title={session ? session.target_name : 'Choose where to watch'} onClose={close} firstFocusKey="cast:close" variant="sheet" className="cast-sheet" testId="cast-panel">
       {session?.status === 'pending' && <p role="status" className="muted">Waiting for someone to accept on {session.target_name}.</p>}
       {connected && pb && <>
         <div className="cast-now">{pb.poster && <img src={pb.poster} alt="" />}<div>
           <strong>{pb.title || 'Ready to play'}</strong>
           {pb.id ? <p className="acct-small">{pb.live ? 'Live TV' : clock(pb.position_ms) + (pb.duration_ms ? ' / ' + clock(pb.duration_ms) : '')} · {pb.playing ? 'Playing' : 'Paused'}</p> : <p className="acct-small">Choose something to play on this TV.</p>}
         </div></div>
-        {pb.id && <FocusGroup focusKey="cast:transport" className="acct-actions" label="Playback controls">
+        {!!pb.id && !pb.live && !!pb.duration_ms && <div className="cast-progress" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, Math.max(0, pb.position_ms / pb.duration_ms))})` }} /></div>}
+        {pb.id && <FocusGroup focusKey="cast:transport" className="acct-actions cast-transport" label="Playback controls">
           {!!pb.duration_ms && !pb.live && <Button focusKey="cast:back" ghost disabled={waiting} onEnter={() => seek(-10_000)}>Back 10 s</Button>}
           <Button focusKey="cast:play" primary disabled={waiting} onEnter={() => void sendCastCommand({ action: pb.playing ? 'pause' : 'play' })}>{pb.playing ? 'Pause' : 'Play'}</Button>
           {!!pb.duration_ms && !pb.live && <Button focusKey="cast:forward" ghost disabled={waiting} onEnter={() => seek(10_000)}>Forward 10 s</Button>}
@@ -113,7 +125,7 @@ function SenderPanel() {
       {!problem && !error && status && <p role="status" className="muted">{status}</p>}
       {!session && <>
         <p className="muted">Choose a TV using this profile. Its viewer approves the connection.</p>
-        {targets.length > 0 && <FocusGroup focusKey="cast:targets" className="acct-list">
+        {targets.length > 0 && <FocusGroup focusKey="cast:targets" className="acct-list cast-targets">
           {targets.map(target => <Button key={target.id} focusKey={'cast:target:' + target.id} className="secret-choice" icon="tv" disabled={busy} onEnter={() => void change(target)}>{target.name}</Button>)}
         </FocusGroup>}
         {!loaded || restoring ? <p role="status" className="muted">Looking for TVs…</p> : !targets.length && !error && <p role="status" className="muted">No TVs available. Open TV controls on your TV and turn on phone control.</p>}

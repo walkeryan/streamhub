@@ -136,8 +136,9 @@ export function NavRail() {
             onEnter={() => { setSub(false); void setFocus('MAIN'); setJoinRoom(true) }}><Icon name="people" /><span className="nr-lbl">Join a room</span></Focusable>}
         </FocusGroup>
       )}
-      <CastPanel />
     </FocusGroup>
+    {/* Outside RAIL: a dialog's focus must not count as focus in the rail, which would open the menu behind it. */}
+    <CastPanel />
     <JoinRoomDialog open={joinRoom} onClose={() => setJoinRoom(false)} />
   </>
 }
