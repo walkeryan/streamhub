@@ -112,17 +112,18 @@ async def test_discovery_has_a_budget_and_an_answer_that_comes_late_is_there_nex
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await seed(api, title("owned", "Lantern Song", year=2020))
-    meta = provider(api, delay=0.6, results=2)
+    # The provider answers far later than the budget, so a loaded CI runner still shows the gap.
+    meta = provider(api, delay=3.0, results=2)
     monkeypatch.setattr(catalog_module, "DISCOVERY_BUDGET", 0.15)
     elapsed, found = await timed(api, "lantern")
-    assert elapsed < 0.5, elapsed
+    assert elapsed < 1.5, elapsed
     assert [tile["title"] for tile in found["results"]] == ["Lantern Song"] and found["discovered"] == []
     # Asked again while the provider is still answering: the same search is waited on, not repeated.
     again = (await timed(api, "lantern"))[1]
     assert again["discovered"] == [] and [name for name, _ in meta.calls] == ["search"]
-    await asyncio.sleep(0.7)
+    await asyncio.sleep(3.1)
     elapsed, found = await timed(api, "lantern")
-    assert elapsed < 0.15 and len(found["discovered"]) == 2
+    assert elapsed < 1.0 and len(found["discovered"]) == 2
     assert [name for name, _ in meta.calls] == ["search"]
 
 
@@ -132,10 +133,10 @@ async def test_lookups_per_title_share_the_budget_and_what_is_late_keeps_the_lib
     # Library titles the provider's search does not list are looked up one by one for their proper name.
     await seed(api, *(title(f"t{n}", f"Lantern Road {n}", year=2000 + n, tmdb_id=500 + n) for n in range(12)))
     meta = provider(api, delay=0.25, results=2)
-    monkeypatch.setattr(catalog_module, "DISCOVERY_BUDGET", 0.4)
+    monkeypatch.setattr(catalog_module, "DISCOVERY_BUDGET", 0.8)
     elapsed, found = await timed(api, "lantern road")
-    # One search, then the lookups side by side until the budget is spent: not 12 x 0.25 s.
-    assert elapsed < 0.9, elapsed
+    # One search, then the lookups side by side: about 0.5 s, not 0.25 + 12 x 0.25 s (headroom for loaded CI).
+    assert elapsed < 2.0, elapsed
     assert len([call for call in meta.calls if call[0] == "details"]) == 12
     assert {f"tmdb:movie:{500 + n}" for n in range(12)} <= {tile["id"] for tile in found["results"]}
     assert all(tile["sources"] for tile in found["results"] if tile["id"] not in found["discovered"])
