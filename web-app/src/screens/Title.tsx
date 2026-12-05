@@ -138,7 +138,7 @@ function TitleDetails({ id }: { id: string }) {
   const tint = useArtTint(rawArt)
   // Directors, studios, extras and reviews: shown once the hub carries them (api/titleExtras.ts).
   const meta = (t ?? {}) as TitleMetadata
-  const extras = useTitleExtras(extrasId, !!t && 'crew' in t)
+  const extras = useTitleExtras(extrasId, !!t)
   const castNames = (t?.cast?.length ? t.cast : nested ? showQ.data?.cast ?? [] : []).flatMap((c) => (c.name ? [c.name] : []))
   // Thumbs up and down for this profile: read when the More Actions panel opens.
   const rating = useMediaActions(t ?? { id, kind: 'movie', title: '', sources: [], is_favorite: false }, panel === 'more' && !!t && t.kind !== 'channel')
