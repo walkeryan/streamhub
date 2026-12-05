@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -103,7 +105,7 @@ class BrowseScreenshotTest {
                 StreamHubTheme(tokens = Tokens.themes.getValue(ThemeRepository.DEFAULT_THEME)) {
                     BrowseHost(
                         BrowseActions(play = { _, _ -> }, openWeb = {}, openTvSettings = {}, openPhoneControl = {}, voice = {}),
-                        BrowseAccess("Alex", permissions = setOf("watch.live", "requests.create", "recordings.view")),
+                        BrowseAccess("Alex", permissions = setOf("watch.live", "requests.create", "recordings.view"), owner = true),
                         state = state, source = source, preview = preview,
                     )
                 }
@@ -139,6 +141,40 @@ class BrowseScreenshotTest {
     @Test fun guide() = shoot("guide", Dest.Live) { settle(1_000) }
     @Test fun guideLater() = shoot("guide-later", Dest.Live) { press(Key.DirectionDown); press(Key.DirectionRight); press(Key.DirectionRight) }
     @Test fun whatsOn() = shoot("whats-on", Dest.Live) {
-        press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionCenter); settle(800); press(Key.DirectionDown)
+        press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionRight); press(Key.DirectionCenter); settle(800); press(Key.DirectionDown)
     }
+
+    // ---- Libraries: tabs, the grid with its rail, the Sort and Filter drawers, a card's menu ----
+    private fun savedLibrary(json: String) {
+        source.prefs["p1"] = mutableMapOf(libraryPrefKey("movies") to kotlinx.serialization.json.Json.parseToJsonElement(json))
+    }
+    private val byTitle = """{"source":"","sort":"title","order":"","language":"all","category":"","genre":""}"""
+    private val dramaByTitle = """{"source":"","sort":"title","order":"","language":"fra","category":"","genre":"drama"}"""
+    private val movies = Dest.Library("movies", "Movies")
+
+    @Test fun libraryRecommended() = shoot("library-recommended", movies)
+    @Test fun libraryGrid() { savedLibrary(byTitle); shoot("library-grid", movies) { press(Key.DirectionDown) } }
+    @Test fun librarySortDrawer() { savedLibrary(byTitle); shoot("library-sort", movies) { press(Key.DirectionUp); press(Key.DirectionCenter); press(Key.DirectionDown) } }
+    @Test fun libraryFilterDrawer() {
+        savedLibrary(dramaByTitle)
+        shoot("library-filter", movies) { press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionRight); press(Key.DirectionCenter) }
+    }
+    @Test fun libraryFilterGenres() {
+        savedLibrary(dramaByTitle)
+        shoot("library-filter-genre", movies) {
+            press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionRight); press(Key.DirectionCenter)
+            rule.onNodeWithTag("panel:Genre").performClick(); settle(600)
+        }
+    }
+    @Test fun libraryLetterRail() {
+        savedLibrary(byTitle)
+        shoot("library-rail", movies) { repeat(10) { press(Key.DirectionRight) }; repeat(5) { press(Key.DirectionDown) } }
+    }
+    @Test fun libraryCategories() = shoot("library-categories", movies) {
+        rule.onNodeWithTag("tab:Categories").performClick(); settle(800)
+    }
+    @Test fun libraryDiscover() = shoot("library-discover", movies) {
+        rule.onNodeWithTag("tab:Discover").performClick(); settle(800)
+    }
+    @Test fun libraryCardMenu() { savedLibrary(byTitle); shoot("library-card-menu", movies) { press(Key.Menu); settle(600) } }
 }

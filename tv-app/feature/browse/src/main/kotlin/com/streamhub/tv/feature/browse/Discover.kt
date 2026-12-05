@@ -148,16 +148,18 @@ private enum class DiscoverPick { Sort, Year, Language, Source }
 
 /** Discover inside a library screen (its fourth tab). */
 @Composable
-internal fun DiscoverPane(vm: DiscoverViewModel, section: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, active: Boolean) {
+internal fun DiscoverPane(vm: DiscoverViewModel, section: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, active: Boolean, mayFocus: () -> Boolean = { true }) {
     LaunchedEffect(section) { vm.load(section) }
     val state by vm.state.collectAsStateWithLifecycle()
-    DiscoverContent(state, memory, onOpen, onMenu, active, vm::update, { vm.more(it) }, vm::reset)
+    DiscoverContent(state, memory, onOpen, onMenu, active, vm::update, { vm.more(it) }, vm::reset, mayFocus)
 }
 
 @Composable
 internal fun DiscoverContent(
     state: DiscoverUi, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, active: Boolean,
     onChange: ((DiscoverFilters) -> DiscoverFilters) -> Unit, onMore: (Boolean) -> Unit, onReset: () -> Unit,
+    /** False while something of the screen has focus (the Discover tab just chosen): it stays there. */
+    mayFocus: () -> Boolean = { true },
 ) {
     var pick by remember { mutableStateOf<DiscoverPick?>(null) }
     val openers = remember { DiscoverPick.entries.associateWith { FocusRequester() } }
@@ -231,6 +233,7 @@ internal fun DiscoverContent(
     LaunchedEffect(state.tiles.isNotEmpty(), active) {
         if (!active || state.tiles.isEmpty() || pick != null) return@LaunchedEffect
         kotlinx.coroutines.yield()
+        if (!mayFocus()) return@LaunchedEffect
         if (!memory.restore()) memory.request("discover/${state.tiles.first().id}")
     }
 }
