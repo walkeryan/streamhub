@@ -30,7 +30,13 @@
 .tp-art .hero-layer { background-position: center 22%; }
 .tp-veil { display: none; }
 
-.tp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+.tp-page { padding: var(--tp-top) var(--tp-right, 3.75rem) calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+/* Rows run out to both window edges: they bleed by this page's own side padding, not the generic --page-x. */
+:is(.tp-page, .pp-page) .ds-row {
+  margin-inline: calc(-1 * var(--tp-left)) calc(-1 * var(--tp-right, 3.75rem));
+  padding-inline: var(--tp-left) var(--tp-right, 3.75rem);
+  scroll-padding-inline: var(--tp-left) var(--tp-right, 3.75rem);
+}
 .tp-hero { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 
 /* The clear logo (at most 31 × 6.9 rem, sitting on its baseline), else the name in heavy type; on an episode
@@ -194,7 +200,7 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 
 /* ---------- person page: a neutral dark page, lighter behind the portrait ---------- */
 .pp::before { background: radial-gradient(90% 85% at 30% 30%, #26252b 0%, #17161a 55%, #0c0b0e 100%); }
-.pp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+.pp-page { padding: var(--tp-top) var(--tp-right, 3.75rem) calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
 .pp-head { display: flex; gap: 1.25rem; align-items: flex-start; }
 .pp-photo { position: relative; flex: none; width: 16.6rem; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: rgb(255 255 255 / 0.1); }
 .pp-photo .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -222,7 +228,7 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 @media (max-width: 720px) {
   .tp-bg { top: 0; width: 100%; }
   .tp-art { -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
-  .tp-page, .pp-page { padding: 1rem 1rem 6rem; gap: 1.75rem; }
+  .tp-page, .pp-page { --tp-left: 1rem; --tp-right: 1rem; padding: 1rem 1rem 6rem; gap: 1.75rem; }
   .tp-hero { padding-top: 38vw; min-height: 0; max-width: 100%; }
   .tp-overview, .tp-credit { max-width: 100%; }
   .tp-credit { white-space: normal; }
