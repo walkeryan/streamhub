@@ -1,0 +1,45 @@
+/* Search on a TV (Search.tsx, SearchKeyboard.tsx): the query, a grid keyboard and recent searches in a column
+   on the left; "Popular Searches" (or the results) on the right. The phone keeps its field and list. */
+.px-search { position: relative; padding-top: 0.6rem; }
+/* only the clock: top right, taking no line of its own (the results start right under the bar) */
+.px-search-top { position: absolute; top: 0.4rem; right: var(--safe-x); z-index: 2; }
+/* clear of the rows above (spatial navigation only goes Down to what starts below the group's bottom edge) */
+.px-search-right .search-more { display: flex; width: 100%; margin-top: 0.4rem; }
+.px-search-right .search-more .btn { flex: 1; justify-content: center; }
+.px-search-cols { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.4rem; align-items: start; }
+.px-search-left { position: sticky; top: calc(var(--bar-h, 0px) + 0.6rem); display: flex; flex-direction: column; gap: 1.2rem; }
+.px-search-right { min-width: 0; padding-bottom: 3rem; }
+.px-search-right .search-sections { padding-top: 0; }
+
+.px-kb { display: flex; flex-direction: column; gap: 0.6rem; }
+.px-kb-query { display: flex; align-items: center; gap: 0.55rem; height: 2.4rem; margin: 0; padding: 0 0.9rem; border-radius: 999px; background: var(--px-glass); font-size: 1.05rem; font-weight: 700; }
+.px-kb-query svg { flex: none; opacity: 0.7; }
+.px-kb-placeholder { color: var(--px-dim); font-weight: 600; }
+.px-kb-text { display: inline-flex; align-items: center; min-width: 0; white-space: pre; overflow: hidden; }
+.px-kb-caret { display: inline-block; width: 0.12rem; height: 1.2rem; margin-left: 0.1rem; background: var(--t-accent); animation: px-caret 1s steps(1) infinite; }
+@keyframes px-caret { 50% { opacity: 0; } }
+.px-kb-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.3rem; }
+.px-kb-acts { display: flex; gap: 0.3rem; }
+.px-kb-key {
+  display: grid; place-items: center; height: 2.35rem; border-radius: 0.45rem; cursor: pointer;
+  font-size: 1rem; font-weight: 700; text-transform: uppercase; color: var(--t-text); background: color-mix(in srgb, var(--t-text) 7%, transparent);
+}
+.px-kb-acts .px-kb-key { flex: 1; text-transform: none; font-size: 0.85rem; }
+.px-kb-acts .px-kb-wide { flex: 2.4; }
+.px-kb-key.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); }
+.px-kb-key[aria-pressed='true'] { background: var(--t-danger); color: #fff; }
+@media (hover: hover) { .px-kb-key:not([data-focused='true']):hover { background: var(--px-glass-hi); } }
+
+.px-recents-head { display: flex; align-items: center; justify-content: space-between; }
+.px-recents-head .px-list-head { margin: 0; }
+.px-recents-head .btn-chip { min-height: 1.6rem; height: 1.6rem; padding: 0 0.6rem; font-size: 0.75rem; }
+.px-recent { display: flex; align-items: center; gap: 0.25rem; }
+.px-recent .px-row-item { flex: 1; min-width: 0; min-height: 2.1rem; font-size: 0.9rem; }
+.px-recent .px-row-item svg { vertical-align: -0.1rem; opacity: 0.7; }
+.px-recent-forget { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 999px; cursor: pointer; color: var(--px-dim); }
+.px-recent-forget.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); }
+
+.px-search-prompt { margin: 0.3rem 0 1.1rem; font-size: 1.05rem; font-weight: 600; color: var(--px-dim); }
+.px-popular .px-row-title { margin: 0 0 0.7rem; }
+.px-popular .px-grid { --px-poster-w: 6.2rem; }
+.px-popular-more { margin-top: 1.4rem; }

@@ -25,7 +25,7 @@ test('theme picker is operable with the keyboard alone', async ({ page }) => {
   await page.goto('/settings?tab=appearance')
   await expect(page.getByTestId('theme-light')).toBeVisible()
   await expect(page.getByTestId('tab-appearance')).toHaveAttribute('data-focused', 'true')
-  await page.keyboard.press('ArrowDown') // first theme card (Midnight)
+  await page.keyboard.press('ArrowRight') // into the open section: the first theme card (Midnight)
   await page.keyboard.press('ArrowRight') // OLED Black
   await page.keyboard.press('Enter')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'oled')

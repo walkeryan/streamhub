@@ -58,6 +58,9 @@ export function BrowseGrid(p: {
   enabled: boolean
   empty: ReactNode
   onTotal?: (total: number | null, fetching: boolean) => void
+  /** Titles and years under the posters (the TV look), and the poster grid's skeleton while it loads. */
+  captions?: boolean
+  skeleton?: ReactNode
 }) {
   const phone = usePhone()
   const [start, setStart] = useHistoryState(`browse:${p.section}:start`, 1)
@@ -138,13 +141,14 @@ export function BrowseGrid(p: {
   const current = rail.reduce<string | null>((label, j) => (j.offset <= at ? j.label : label), rail[0]?.label ?? null)
 
   if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+  if ((!q.data || q.isPlaceholderData) && p.skeleton) return <>{p.skeleton}</>
   if (!q.data || q.isPlaceholderData) return <div className="grid-tiles" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <Skeleton key={i} className="ds-skel-tile" style={{ aspectRatio: '2/3' }} />)}</div>
   if (!tiles.length) return <>{p.empty}</>
   return <div className="browse-grid-wrap">
     <div className="browse-grid-main" ref={main}>
       {hasPreviousPage && <div ref={top} className="browse-sentinel" aria-hidden="true" />}
       {isFetchingPreviousPage && <p className="label browse-more" role="status">Loading earlier titles…</p>}
-      <FocusGroup focusKey="browse:grid" className="grid-tiles">{tiles.map((t) => <MediaTile key={t.id} tile={t} scope="browse" />)}</FocusGroup>
+      <FocusGroup focusKey="browse:grid" className={p.captions ? 'grid-tiles px-grid' : 'grid-tiles'}>{tiles.map((t) => <MediaTile key={t.id} tile={t} scope="browse" captionBelow={p.captions} />)}</FocusGroup>
       {hasNextPage && <div ref={bottom} className="browse-sentinel" aria-hidden="true" />}
       <div className="browse-more" aria-live="polite">
         {isFetchNextPageError ? <FocusGroup className="browse-more-error"><span className="label">More titles could not be loaded.</span><Button focusKey="browse:retry-more" className="btn-chip" icon="refresh" onEnter={() => void fetchNextPage()}>Try again</Button></FocusGroup>

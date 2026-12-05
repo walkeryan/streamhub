@@ -1,0 +1,33 @@
+/* Sports on a TV (Sports.tsx): the screen kit's top line (title, tools, clock), a hero for the game in focus,
+   the sport and day pills, then rows of wide game cards. The phone keeps its own layout. */
+.px-sports { position: relative; gap: 0.9rem; }
+.px-sports > :not(.px-ambient) { position: relative; z-index: 1; }
+/* (a long search in the summary truncates rather than pushing the screen sideways) */
+.sports-top .px-top-end { flex: 0 1 auto; min-width: 0; }
+.sports-top .sports-tools { display: flex; align-items: center; gap: 0.6rem; min-width: 0; max-width: 100%; }
+.sports-top .sports-tools > p { min-width: 0; }
+.sports-top .sports-tools .ds-glass { width: 2.3rem; height: 2.3rem; min-width: 2.3rem; min-height: 2.3rem; }
+.sports-hero { flex: none; height: 9.6rem; }
+.sports-hero .px-hero-synopsis { -webkit-line-clamp: 2; }
+
+@media (min-width: 721px) {
+  .px-sports { --sports-tile-w: 17.5rem; }
+  .px-sports .sports-bar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.4rem; }
+  .px-sports .sports-chips.px-chips { flex-wrap: nowrap; }
+  .px-sports .sports-section { gap: 0.15rem; }
+  .px-sports .sports-section > .ds-section-head h2, .px-sports .sports-section > .ds-section-head h3 { font-size: 1.05rem; font-weight: 750; letter-spacing: -0.005em; }
+  .px-sports .sports-tiles { padding-top: 0.55rem; padding-bottom: 0.8rem; }
+  /* cards: flat, rounded, a white ring and a small lift in focus (transform only) */
+  .px-sports .sports-tile { border: 0; border-radius: var(--px-radius-lg); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .3); transition: transform var(--px-move) var(--px-ease); }
+  .px-sports .sports-tile.fx[data-focused='true'] {
+    transform: scale(1.05); outline: 0.2rem solid var(--px-fill); outline-offset: 0.18rem; box-shadow: 0 1rem 2.2rem rgb(0 0 0 / .5);
+  }
+  .px-sports .sports-tile-title { font-size: 1.05rem; }
+  .px-sports .sports-quiet { background: var(--px-glass); border: 0; border-radius: var(--px-radius-lg); }
+  /* lists (a sport picked, or a search): rows that take the white focus pill */
+  .px-sports .sports-row, .px-sports .sports-chan { border-radius: var(--px-radius-lg); background: var(--px-glass); border-color: transparent; }
+  .px-sports .sports-row.fx[data-focused='true'], .px-sports .sports-chan.fx[data-focused='true'] {
+    transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .35);
+  }
+  .px-sports .sports-row.fx[data-focused='true'] .label, .px-sports .sports-chan.fx[data-focused='true'] .label { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
+}

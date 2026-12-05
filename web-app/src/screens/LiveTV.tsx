@@ -1,3 +1,4 @@
+import '../styles/px-live.css'
 import { ChannelLineup } from './ChannelLineup'
 import { channelCountLabel } from './useChannelFeed'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -6,16 +7,21 @@ import { z } from 'zod'
 import { useProfilePreference } from '../api/profilePreferences'
 import { useChannelGroups, useLanguages, useSources } from '../api/hooks'
 import type { ChannelGroup } from '../api/types'
-import { Button, Chip, ChipMenu, Empty, GlassIconButton, Icon, Modal, PageHeader, Skeleton } from '../ds'
+import { Button, Chip, ChipMenu, Empty, GlassIconButton, Icon, Modal } from '../ds'
+import { AmbientBackdrop, HeroSkeleton, ListSkeleton, PillTabs, ScreenTop } from '../ds/Plex'
 import { CatalogPicker } from '../components/CatalogPicker'
 import { LanguageFilter, languageScope } from '../components/LanguageFilter'
-import { FocusGroup, FocusableInput } from '../nav/Focusable'
+import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
 import { doesFocusableExist, setFocus } from '../nav/spatial'
 import { useHistoryState } from '../nav/historyState'
 import { useSession } from '../store/session'
 import { usePhone, useWide } from '../lib/layout'
 import { LANG_NAMES, useDebounced } from '../lib/util'
 import { Channels } from './Channels'
+import { WhatsOn } from './WhatsOn'
+import { GuideSkeleton } from './GuideSkeleton'
+
+type LiveView = 'channels' | 'guide' | 'whatson'
 
 // Top-level groups shown as chips; a provider with more keeps the rest behind one searchable picker.
 const GROUP_CHIPS = 24
@@ -32,7 +38,8 @@ const validateLiveFilters = (raw: unknown) => { const parsed = liveFilterSchema.
 
 export function LiveTV() {
   const location = useLocation()
-  const [view, setView] = useHistoryState<'channels' | 'guide'>('live:view', new URLSearchParams(location.search).get('view') === 'guide' ? 'guide' : 'channels')
+  const asked = new URLSearchParams(location.search).get('view')
+  const [view, setView] = useHistoryState<LiveView>('live:view', asked === 'guide' || asked === 'whatson' ? asked : 'channels')
   const profile = useSession((s) => s.profile)
   const defaults: SavedLiveFilters = { language: profile?.languages.length ? 'mine' : 'all', country: 'US', group: '', source: '', favorites: false }
   const saved = useProfilePreference('liveFilters.v1', defaults, validateLiveFilters)
@@ -98,6 +105,8 @@ export function LiveTV() {
     return () => { window.removeEventListener('keydown', onKey); window.clearTimeout(timer) }
   }, [setSearch])
   // The empty list's way out: every filter off, and focus on All, which is now the choice.
+  // A group is a row of the list beside the guide on a TV, a chip in one scrolling line on a phone.
+  const rowClass = phone ? 'chip fx-flat' : 'px-row-item'
   const reset = () => { saved.update((v) => ({ ...v, group: '', source: '', favorites: false })); setSearch(''); setSearchOpen(false); void setFocus('live:group:all') }
   const shownGroups = (groups.data ?? []).filter((g) => !g.hidden)
   // Chips are the top level. A group with children is one chip that drops them down and names the one in force.
@@ -119,53 +128,44 @@ export function LiveTV() {
   const counted = total === null ? '' : channelCountLabel(total)
   const listed = { ...filters, group: group || undefined }
 
-  if (!saved.ready) return <div className="live-screen" data-testid="live">
-    <PageHeader title="Live TV" className="live-bar" />
+  const tools = <>
+    <p className="label live-note" aria-live="polite" data-testid="live-note"><span>{counted}</span>{notes.map((n) => <span key={n} data-testid="live-choice">{n}</span>)}</p>
+    <div className="live-tools" onBlur={(e) => { if (!search && !e.currentTarget.contains(e.relatedTarget)) setSearchOpen(false) }}>
+      {searching
+        ? <div className="live-search"><FocusableInput focusKey="live:search" label="Search channels or number" placeholder="Channel name or number" value={search} onChange={setSearch} inputMode="search" /></div>
+        : <GlassIconButton focusKey="live:search-open" size="sm" icon="search" label="Search channels" tip="Search" onEnter={() => setSearchOpen(true)} testId="live-search-open" />}
+      {/* The one ×: it clears the search. A group or Favorites is left by choosing All. */}
+      {search !== '' && <GlassIconButton focusKey="live:search-clear" size="sm" icon="x" label="Clear search" onEnter={clearSearch} />}
+      <GlassIconButton focusKey="live:options" size="sm" icon="filter" label="Options" className={notes.length ? 'live-changed' : undefined} expanded={optionsOpen} popup="dialog"
+        onEnter={() => setOptionsOpen(true)} testId="live-options" />
+    </div>
+  </>
+  const views = [{ id: 'guide', label: 'Guide' }, { id: 'whatson', label: phone ? 'On now' : "What's On", ariaLabel: "What's On", testId: 'live-view-whatson' }, { id: 'channels', label: 'Channels' }]
+  if (!saved.ready) return <div className="live-screen px-live" data-testid="live">
+    <h1 className="sr-only">Live TV</h1>
+    <AmbientBackdrop seed="Live TV" />
+    <ScreenTop><span className="px-title">Live TV</span></ScreenTop>
     {saved.error ? <div className="ds-empty" role="alert">
       <span className="ds-empty-icon ds-empty-icon-alert" aria-hidden="true"><Icon name="alert" /></span>
       <p className="muted">{saved.error}</p>
       <FocusGroup className="ds-empty-actions"><Button focusKey="live:retry-prefs" primary icon="refresh" onEnter={() => void saved.retry()}>Retry</Button></FocusGroup>
     </div>
-      : <><p role="status" className="label">Loading saved filters…</p><div className="live-skel" aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} />)}</div></>}
+      : <><p role="status" className="sr-only">Loading saved filters…</p><HeroSkeleton /><ListSkeleton count={7} className="live-skel" /></>}
   </div>
-  return <div className="live-screen" data-testid="live" data-view={view}>
-    <div className="live-head" data-testid="live-head">
-      {/* Up from the channels or the guide arrives on the groups, at the one in force; the line above them is one more Up. */}
-      <FocusGroup focusKey="live:filters" className="live-head-main" preferred="live:groups">
-        {/* The title, the view switch, then search and Options as glass icons: the tools the header leads with. */}
-        <PageHeader title="Live TV" className="live-bar">
-          <FocusGroup focusKey="live:views" className="live-views" role="group" label="Live TV view">
-            <Chip focusKey="live:view:guide" pressed={view === 'guide'} onEnter={() => setView('guide')}>Guide</Chip>
-            <Chip focusKey="live:view:channels" pressed={view === 'channels'} onEnter={() => setView('channels')}>Channels</Chip>
-          </FocusGroup>
-          <div className="live-tools" onBlur={(e) => { if (!search && !e.currentTarget.contains(e.relatedTarget)) setSearchOpen(false) }}>
-            {searching
-              ? <div className="live-search"><FocusableInput focusKey="live:search" label="Search channels or number" placeholder="Channel name or number" value={search} onChange={setSearch} inputMode="search" /></div>
-              : <GlassIconButton focusKey="live:search-open" size="sm" icon="search" label="Search channels" tip="Search" onEnter={() => setSearchOpen(true)} testId="live-search-open" />}
-            {/* The one ×: it clears the search. A group or Favorites is left by choosing All. */}
-            {search !== '' && <GlassIconButton focusKey="live:search-clear" size="sm" icon="x" label="Clear search" onEnter={clearSearch} />}
-            <GlassIconButton focusKey="live:options" size="sm" icon="filter" label="Options" className={notes.length ? 'live-changed' : undefined} expanded={optionsOpen} popup="dialog"
-              onEnter={() => setOptionsOpen(true)} testId="live-options" />
-          </div>
-          <p className="label live-note" aria-live="polite" data-testid="live-note"><span>{counted}</span>{notes.map((n) => <span key={n} data-testid="live-choice">{n}</span>)}</p>
-        </PageHeader>
-        <FocusGroup focusKey="live:groups" className="chip-scroll" role="group" label="Channel groups" preferred={favOnly ? 'live:fav' : `live:group:${chipInRow ? chip!.id : 'all'}`}>
-          <Chip focusKey="live:group:all" pressed={!group && !favOnly} onEnter={() => pick('')}>All</Chip>
-          <Chip focusKey="live:fav" pressed={favOnly} onEnter={() => pick('', !favOnly)} testId="live-fav-filter">Favorites</Chip>
-          {chipGroups.map((g) => {
-            const below = childrenOf(g)
-            return below.length
-              ? <ChipMenu key={g.id} focusKey={`live:group:${g.id}`} name={g.name} value={group} all={{ id: g.id, label: `All ${g.name}`, count: g.channel_count }}
-                options={below.map((c) => ({ id: c.id, label: c.name, count: c.channel_count }))} onChange={(id) => pick(id)} />
-              : <Chip key={g.id} focusKey={`live:group:${g.id}`} pressed={group === g.id} onEnter={() => pick(g.id)}>{g.name}</Chip>
-          })}
-          {topGroups.length > GROUP_CHIPS && <CatalogPicker scope="live:category" label="More groups" value={group} options={[{ id: '', label: 'All groups' }, ...shownGroups.map((g) => ({ id: g.id, label: g.path, count: g.channel_count }))]} onChange={(id) => pick(id)} />}
-        </FocusGroup>
-        {saved.error && <p className="label" role="alert">{saved.error}</p>}
-        {groups.error && <p role="status" className="muted">Groups could not load. You can still search channels.</p>}
-      </FocusGroup>
-      {view === 'guide' && wide && <div ref={setSide} className="live-head-side" />}
-    </div>
+  // Up from the channels, the guide's hero or What's On arrives on the view pills; the groups are a column at the left.
+  const upKey = 'live:view'
+  return <div className="live-screen px-live" data-testid="live" data-view={view}>
+    {!phone && <h1 className="sr-only">Live TV</h1>}
+    {view === 'channels' && <AmbientBackdrop seed="Live TV" />}
+    <FocusGroup focusKey="live:filters" className="live-head" preferred="live:view" data-testid="live-head">
+      <ScreenTop tools={tools} className="live-bar">
+        {phone && <h1 className="px-title">Live TV</h1>}
+        <PillTabs focusKey="live:view" role="group" label="Live TV view" tabs={views} value={view} onChange={(v) => setView(v as LiveView)} />
+      </ScreenTop>
+      {saved.error && <p className="label" role="alert">{saved.error}</p>}
+      {groups.error && <p role="status" className="muted">Groups could not load. You can still search channels.</p>}
+    </FocusGroup>
+    {view === 'guide' && wide && <div ref={setSide} className="live-hero-slot" />}
     {lineupOpen && <ChannelLineup onClose={() => { setLineupOpen(false); setOptionsOpen(true) }} />}
     <Modal open={optionsOpen} onClose={() => setOptionsOpen(false)} title="Options" firstFocusKey="guide:scheduled" variant="sheet" testId="live-options-sheet">
       <section className="lib-filter-group"><h3 className="lib-filter-head">The guide lists</h3>
@@ -195,10 +195,26 @@ export function LiveTV() {
         <Button focusKey="live:options:done" primary onEnter={() => setOptionsOpen(false)}>Done</Button>
       </FocusGroup>
     </Modal>
-    {view === 'guide' ? <Suspense fallback={<Skeleton className="epg-skel" />}>
-      <Guide filters={listed} scheduledOnly={scheduledOnly} onShowAll={() => setScheduledOnly(false)} selectedChannelId={focusedId} onSelectChannel={setFocusedId}
-        wide={wide} detailsSlot={side} upKey="live:groups" onTotal={setTotal} />
-    </Suspense> : <Channels filters={listed} selectedChannelId={focusedId} onSelectChannel={setFocusedId} upKey="live:groups" emptyKey={search ? 'live:search' : 'live:group:all'} onTotal={setTotal} phone={phone}
-      empty={<Empty icon="tv" title="No channels match" hint={languageOffered ? 'Clear the group or search, or choose All languages to include other and unknown languages.' : 'Clear the group or search to see every channel.'}><Button focusKey="live:empty-reset" onEnter={reset}>Clear filters</Button>{languageOffered && <Button focusKey="live:empty-all" onEnter={() => { reset(); setLang('all') }}>All languages</Button>}</Empty>} />}
+    <div className="live-body" data-view={view} data-phone={phone || undefined}>
+      {view !== 'whatson' && <FocusGroup focusKey="live:groups" className={phone ? 'chip-scroll' : 'px-list live-cats'} role="group" label="Channel groups" preferred={favOnly ? 'live:fav' : `live:group:${chipInRow ? chip!.id : 'all'}`}>
+        <Focusable focusKey="live:group:all" className={rowClass} role="button" aria-pressed={!group && !favOnly} onEnter={() => pick('')}>All</Focusable>
+        <Focusable focusKey="live:fav" className={rowClass} role="button" aria-pressed={favOnly} onEnter={() => pick('', !favOnly)} data-testid="live-fav-filter">Favorites</Focusable>
+        {chipGroups.map((g) => {
+          const below = childrenOf(g)
+          return below.length
+            ? <ChipMenu key={g.id} focusKey={`live:group:${g.id}`} name={g.name} value={group} all={{ id: g.id, label: `All ${g.name}`, count: g.channel_count }}
+              options={below.map((c) => ({ id: c.id, label: c.name, count: c.channel_count }))} onChange={(id) => pick(id)} />
+            : <Focusable key={g.id} focusKey={`live:group:${g.id}`} className={rowClass} role="button" aria-pressed={group === g.id} onEnter={() => pick(g.id)}><span className="truncate">{g.name}</span></Focusable>
+        })}
+        {topGroups.length > GROUP_CHIPS && <CatalogPicker scope="live:category" label="More groups" value={group} options={[{ id: '', label: 'All groups' }, ...shownGroups.map((g) => ({ id: g.id, label: g.path, count: g.channel_count }))]} onChange={(id) => pick(id)} />}
+        {!groups.data && !groups.error && <ListSkeleton count={6} />}
+      </FocusGroup>}
+      {view === 'guide' ? <Suspense fallback={<GuideSkeleton />}>
+        <Guide filters={listed} scheduledOnly={scheduledOnly} onShowAll={() => setScheduledOnly(false)} selectedChannelId={focusedId} onSelectChannel={setFocusedId}
+          wide={wide} detailsSlot={side} upKey={wide ? 'guide:details' : upKey} leftKey="live:groups" onTotal={setTotal} />
+      </Suspense> : view === 'whatson' ? <WhatsOn filters={filters} groups={topGroups.slice(0, 8)} upKey={upKey} onTotal={setTotal} />
+        : <Channels filters={listed} selectedChannelId={focusedId} onSelectChannel={setFocusedId} upKey={upKey} emptyKey={search ? 'live:search' : 'live:group:all'} onTotal={setTotal} phone={phone}
+        empty={<Empty icon="tv" title="No channels match" hint={languageOffered ? 'Clear the group or search, or choose All languages to include other and unknown languages.' : 'Clear the group or search to see every channel.'}><Button focusKey="live:empty-reset" onEnter={reset}>Clear filters</Button>{languageOffered && <Button focusKey="live:empty-all" onEnter={() => { reset(); setLang('all') }}>All languages</Button>}</Empty>} />}
+    </div>
   </div>
 }

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useEpgChunks, useRecordings, type ChannelFilters, type EpgRequest } from '../api/hooks'
 import type { Channel, Programme } from '../api/types'
-import { Button, Empty, ErrorState, Modal, Skeleton } from '../ds'
+import { Button, Empty, ErrorState, Modal } from '../ds'
+import { GuideSkeleton } from './GuideSkeleton'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial'
 import { useGo, useRestoreFocus } from '../nav/back'
@@ -26,13 +27,15 @@ const FWD_H = 9
 const EXTEND_H = 4
 const HORIZON_H = 24
 
-export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, onSelectChannel, wide, detailsSlot, upKey, onTotal }: {
+export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, onSelectChannel, wide, detailsSlot, upKey, leftKey, onTotal }: {
   filters: ChannelFilters; scheduledOnly: boolean; onShowAll: () => void
   selectedChannelId: string | null; onSelectChannel: (id: string) => void
   /** Wide screens describe the focused programme in `detailsSlot`, beside the header; others in a line above the grid. */
   wide: boolean; detailsSlot: HTMLElement | null
   /** Where Up from the first row goes on a wide screen: the header's row of groups. */
   upKey: string
+  /** Where Left from the channel column goes: the column of channel groups beside the guide. */
+  leftKey?: string
   onTotal: (total: number | null) => void
 }) {
   const now = useNow(30_000)
@@ -135,6 +138,7 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
         const next = id === null ? (dir === 'right' ? programmeAt(list, leftEdge()) : null) : list[list.findIndex((p) => p.id === id) + (dir === 'right' ? 1 : -1)]
         if (next) { across.current = id !== null; void setFocus(cellKey(c.id, next.id)) }
         else if (id !== null && dir === 'left') void setFocus(channelKey(c.id))
+        else if (id === null && dir === 'left' && leftKey) void setFocus(leftKey)
         // The last programme loaded: ask for later hours; focus stays put for the next press.
         else if (id !== null && span.to < horizon) setSpan({ from: span.from, to: Math.min(horizon, span.to + EXTEND_H * HOUR_MS) })
         return false
@@ -214,14 +218,21 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
 
   const failed = ch.error && !pages ? ch.error : epg.error && !Object.keys(epg.byChannel).length ? epg.error : null
   const minutes = (span.to - span.from) / 60_000
-  const ticks = Array.from({ length: minutes / 30 }, (_, i) => span.from + i * SLOT_MS)
   // Hours of another day say which: scrolled to tomorrow morning, "6:00 AM" alone would read as today's.
+  // (Worked out once per span and day, not on every move of focus: date formatting is slow on a TV.)
   const today = new Date(now).toDateString()
-  const dayOf = (t: number) => { const d = new Date(t); return d.getMinutes() === 0 && d.toDateString() !== today ? `${d.toLocaleDateString([], { weekday: 'short' })} ` : '' }
+  const tickLabels = useMemo(() => {
+    const weekday = new Intl.DateTimeFormat([], { weekday: 'short' })
+    return Array.from({ length: (span.to - span.from) / SLOT_MS }, (_, i) => {
+      const t = span.from + i * SLOT_MS
+      const d = new Date(t)
+      return { t, label: `${d.getMinutes() === 0 && d.toDateString() !== today ? `${weekday.format(d)} ` : ''}${fmtTime(t)}` }
+    })
+  }, [span.from, span.to, today])
   return (
     <div data-testid="guide" className="epg-view" aria-label="Programme guide">
       {wide ? detailsSlot && createPortal(<GuideDetailsPanel {...details} />, detailsSlot) : <GuideDetailsLine {...details} />}
-      {failed ? <ErrorState error={failed} onRetry={() => { if (ch.error && !pages) void ch.refetch(); else epg.retryFailed() }} /> : ch.isLoading ? <Skeleton className="epg-skel" /> : count === 0 ? (
+      {failed ? <ErrorState error={failed} onRetry={() => { if (ch.error && !pages) void ch.refetch(); else epg.retryFailed() }} /> : ch.isLoading ? <GuideSkeleton /> : count === 0 ? (
         <Empty icon="guide" title="No channels match" hint={scheduledOnly ? 'No current schedules match these filters. Try All channels, another language, or a different search.' : 'Try another language or a different channel name.'}>
           {scheduledOnly && <Button focusKey="guide:show-all" onEnter={onShowAll}>Show channels without schedules</Button>}
         </Empty>
@@ -231,11 +242,11 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
             <div className="epg-head">
               <div className="epg-corner">
                 <Focusable focusKey="guide:now" className="epg-now fx-flat" scroll={false} label="Now" title="Back to the current time" onEnter={goNow}
-                  onArrow={(d) => { const c = channels[homeRow]; if (d === 'up') void setFocus(above); else if (d === 'down' && c) void setFocus(channelKey(c.id)); else if (d === 'right' && c) void setFocus(home); return false }}>
+                  onArrow={(d) => { const c = channels[homeRow]; if (d === 'up') void setFocus(above); else if (d === 'left' && leftKey) void setFocus(leftKey); else if (d === 'down' && c) void setFocus(channelKey(c.id)); else if (d === 'right' && c) void setFocus(home); return false }}>
                   <i aria-hidden="true" />Now
                 </Focusable>
               </div>
-              {ticks.map((t) => <div key={t} className="label epg-tick" style={{ width: `${COL_REM}rem` }}>{dayOf(t)}{fmtTime(t)}</div>)}
+              {tickLabels.map(({ t, label }) => <div key={t} className="label epg-tick" style={{ width: `${COL_REM}rem` }}>{label}</div>)}
             </div>
             <div className="epg-rows">
               {drawn.map((i) => {

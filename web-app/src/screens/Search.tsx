@@ -15,6 +15,9 @@ import { MIN_QUERY, SEARCH_BOX, SEARCH_PATH, searchPath } from '../lib/searchQue
 import { fmtTime, useNow } from '../lib/util'
 import { RecordDialog } from '../recordings/RecordDialog'
 import { SearchBox } from '../components/SearchBox'
+import { PopularSearches, RecentSearches, SearchKeyboard } from './SearchKeyboard'
+import { ScreenTop } from '../ds/Plex'
+import '../styles/px-search.css'
 import { RecordingBadge } from '../recordings/RecordingBadge'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
@@ -85,8 +88,14 @@ function SearchPage() {
   const found = shown ? shown.results.length + shown.channels.length + shown.programmes.length + (shown.actors?.length ?? 0) + (shown.services?.length ?? 0) : 0
   // More titles may still be on their way: the page says so where they will go, and is not "empty" yet.
   const discovering = !!local.data && !!local.data.metadata_available && full.isPending
-  const ready = !asked || !!shown || !!error
-  useRestoreFocus(ready, asked ? 'search:results' : SEARCH_BOX.page)
+  // On a TV the keyboard and the posters beside it come a frame after the page: the route commits at once
+  // (the top bar's field keeps typing into it), and the rest follows without holding that back.
+  const [painted, setPainted] = useState(phone)
+  useEffect(() => { if (painted) return; const id = requestAnimationFrame(() => setPainted(true)); return () => cancelAnimationFrame(id) }, [painted])
+  const ready = painted && (!asked || !!shown || !!error)
+  // On a TV an empty search arrives on the keyboard: the left rail has no search box of its own.
+  const arrival = phone ? SEARCH_BOX.page : 'search:keys'
+  useRestoreFocus(ready, asked ? 'search:results' : arrival)
 
   // A new query starts at the top; Back to these results returns to where they were left.
   const restored = useRef<string | null>(null)
@@ -157,13 +166,8 @@ function SearchPage() {
     </section>
   }
 
-  return (
-    <div className="page-pad search-page" data-testid="search">
-      <h1 className="sr-only">Search</h1>
-      {/* Every screen size: the left rail has no box of its own, so the page holds the one search box. */}
-      <div className="search-page-field"><SearchBox label="Search" page /></div>
-      <div data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>
-        {!asked ? <SearchIdle />
+  const results = <>
+        {!asked ? (phone ? <SearchIdle /> : <PopularSearches />)
           : error && !shown ? <ErrorState error={error} onRetry={() => { void local.refetch(); void full.refetch() }} />
           // Nothing to keep on screen while this query loads (the last one found nothing, or the hub
           // has nothing and the provider has not answered): skeletons, not "No results" too soon.
@@ -195,8 +199,34 @@ function SearchPage() {
             {entitySection('service', shown.services)}
             {shown.results.length > 0 && <Attribution text={shown.attribution} />}
           </FocusGroup>}
+  </>
+  const record = <RecordDialog target={recording ? { channel: { id: recording.channel_id, name: recording.channel_name }, programmes: [recording] } : null} onClose={() => setRecording(null)} />
+  // On a TV: the keyboard and recent searches on the left, the results (or what is popular) on the right.
+  if (!phone) return (
+    <div className="page-pad search-page px-search" data-testid="search">
+      <h1 className="sr-only">Search</h1>
+      <ScreenTop className="px-search-top" />
+      {!painted ? <div className="px-search-cols"><div /><SearchSkeleton /></div> : <div className="px-search-cols" data-testid={asked ? undefined : 'search-idle'}>
+        <FocusGroup focusKey="search:panel" className="px-search-left" preferred="search:keys">
+          <SearchKeyboard q={q} results={asked && !!shown && found > 0} />
+          <RecentSearches />
+        </FocusGroup>
+        <div className="px-search-right" data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>
+          {results}
+        </div>
+      </div>}
+      {record}
+    </div>
+  )
+  return (
+    <div className="page-pad search-page" data-testid="search">
+      <h1 className="sr-only">Search</h1>
+      {/* The phone layout: the rail has no box of its own, so the page holds the one search box. */}
+      <div className="search-page-field"><SearchBox label="Search" page /></div>
+      <div data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>
+        {results}
       </div>
-      <RecordDialog target={recording ? { channel: { id: recording.channel_id, name: recording.channel_name }, programmes: [recording] } : null} onClose={() => setRecording(null)} />
+      {record}
     </div>
   )
 }

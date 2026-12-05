@@ -120,11 +120,11 @@ test('211k library titles render only one server page and remain searchable', as
   await browse.getByTestId('tile').nth(59).scrollIntoViewIfNeeded()
   await expect(browse.getByTestId('tile')).toHaveCount(120)
   const sixtyFirst = browse.getByTestId('tile').nth(60)
-  await expect(sixtyFirst).toHaveAttribute('aria-label', 'Catalog Movie 61')
+  await expect(sixtyFirst).toHaveAttribute('aria-label', /^Catalog Movie 61( \(\d{4}\))?$/)
   await sixtyFirst.click()
   await expect(page).toHaveURL(/\/title\//)
   await page.keyboard.press('Escape')
-  await expect(browse.getByTestId('tile').nth(60)).toHaveAttribute('aria-label', 'Catalog Movie 61')
+  await expect(browse.getByTestId('tile').nth(60)).toHaveAttribute('aria-label', /^Catalog Movie 61( \(\d{4}\))?$/)
   await expect(browse.getByTestId('tile').nth(60)).toHaveAttribute('data-focused', 'true')
   // One title among them is found by name from the search box in the bar.
   await page.getByRole('textbox', { name: 'Search', exact: true }).fill('Catalog Movie 211613')

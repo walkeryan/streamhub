@@ -9,7 +9,7 @@ import type { components } from '../api/schema'
 import type { Recording } from '../api/types'
 import { DvrSchedule } from '../recordings/DvrPlan'
 import { LiveAlternatives } from '../player/LiveAlternatives'
-import { Button, Chip, ErrorState, GlassIconButton, HRow, Icon, Modal, PageHeader, SectionHeader, SkeletonRow } from '../ds'
+import { Button, Chip, ErrorState, GlassIconButton, HRow, Icon, Modal, SectionHeader, SkeletonRow } from '../ds'
 import { LogoBlock } from '../components/ui'
 import { LanguageFilter } from '../components/LanguageFilter'
 import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
@@ -22,6 +22,9 @@ import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 import { LANG_NAMES, cn, fmtTime, useDebounced, useNow } from '../lib/util'
 import { MatchupArt, MatchupCard, MatchupTitle, matchupSpeech, matchupTitle } from './SportsMatchup'
+import { AmbientBackdrop, CardRowsSkeleton, Hero, HeroSkeleton, ScreenTop, leftOf, useSettled } from '../ds/Plex'
+import { usePhone } from '../lib/layout'
+import '../styles/px-sports.css'
 
 type Event = components['schemas']['SportsEvent']
 type Feed = components['schemas']['SportsEventFeed']
@@ -88,6 +91,9 @@ function SportsScreen() {
   const [picker, setPicker] = useState<Event | null>(null)
   const opener = useRef<string | null>(null)
   const [sheet, setSheet] = useState<Event | null>(null)
+  // On a TV the game in focus is described in the hero above the rows, once focus rests (~120 ms).
+  const phone = usePhone()
+  const [focusedGame, setFocusedGame] = useState<Event | null>(null)
   const [interacted, setInteracted] = useState(false)
   useEffect(() => {
     const mark = () => setInteracted(true)
@@ -168,6 +174,9 @@ function SportsScreen() {
     : firstRow ? `${cardKey(firstRow.games[0]!)}:${firstRow.name}`
     : firstOther ? cardKey(firstOther)
     : gameChannels[0] ? cardKey(gameChannels[0]) : 'sports:sport:all'
+  const shownGame = useSettled(focusedGame)
+  // Before anything is focused (or once the focused game has gone), the hero shows the first game on the screen.
+  const heroFallback = firstLive ?? unconfirmed[0] ?? firstRow?.games[0] ?? firstOther ?? null
   const waitingForFirstRow = rowsView && !firstLive && !unconfirmed.length && !firstRow && rows.some(row => row.isPending)
   useEffect(() => {
     if (!saved.ready || data || interacted) return
@@ -203,33 +212,46 @@ function SportsScreen() {
     else if (event.feeds.length > 1) setPicker(event)
   }
 
-  if (!saved.ready) return <div className="page-pad sports" data-testid="sports">
-    <PageHeader title="Sports" className="sports-head" />
+  if (!saved.ready) return <div className="page-pad sports px-sports" data-testid="sports">
+    <ScreenTop className="sports-top"><h1 className="px-title">Sports</h1></ScreenTop>
     {saved.error ? <div className="ds-empty" role="alert">
       <span className="ds-empty-icon ds-empty-icon-alert" aria-hidden="true"><Icon name="alert" /></span>
       <p className="muted">{saved.error}</p>
       <FocusGroup className="ds-empty-actions"><Button focusKey="sports:retry-prefs" primary icon="refresh" onEnter={() => void saved.retry()}>Retry</Button></FocusGroup>
     </div>
-      : <><p role="status" className="label">Loading saved filters…</p><div className="sports-skel"><SkeletonRow layout="landscape" count={4} /></div></>}
+      : <><p role="status" className="label">Loading saved filters…</p>{phone ? <div className="sports-skel"><SkeletonRow layout="landscape" count={4} /></div> : <><HeroSkeleton /><CardRowsSkeleton rows={1} count={5} /></>}</>}
   </div>
   const counts = data?.sports ?? []
   const total = counts.reduce((sum, entry) => sum + entry.count, 0)
   const languageLabel = language === 'mine' ? null : language === 'all' ? 'All languages' : LANG_NAMES[language] ?? language
-  return <div className="page-pad sports" data-testid="sports">
-    <PageHeader title="Sports" className="sports-head">
-      <div className="sports-tools">
+  const hero = shownGame ?? heroFallback
+  return <div className="page-pad sports px-sports" data-testid="sports">
+    {!phone && <AmbientBackdrop seed="Sports" steady />}
+    <ScreenTop className="sports-top" tools={<div className="sports-tools">
         {(search || languageLabel) && <p className="label truncate" data-testid="sports-filter-summary">{[search && `“${search}”`, languageLabel].filter(Boolean).join(' · ')}</p>}
         <GlassIconButton focusKey="sports:filters" icon="search" label="Search and language" className={search || languageLabel ? 'sports-changed' : undefined}
           expanded={filtersOpen} popup="dialog" onEnter={() => setFiltersOpen(true)} testId="sports-filters" />
-      </div>
-    </PageHeader>
+      </div>}>
+      <h1 className="px-title">Sports</h1>
+    </ScreenTop>
+    {!phone && <div className="sports-hero">
+      {hero ? <Hero title={hero.matchup ? matchupTitle(hero.matchup) : hero.title} live={isLive(hero, now) && hero.live_evidence && !hero.replay} testId="sports-hero"
+        facts={[
+          isLive(hero, now) ? (hero.replay ? 'Replay' : hero.live_evidence ? `Started ${fmtTime(hero.start)}` : 'On now') : `${dayLabel(dayOf(hero.start), today)} ${fmtTime(hero.start)}`,
+          isLive(hero, now) && leftOf(hero.stop, now),
+          sportLabel(hero.sport),
+          channelLine(hero.feeds),
+        ]}
+        synopsis={isLive(hero, now) ? (hero.feeds.length > 1 ? `On ${hero.feeds.length} channels: OK asks which one to watch.` : 'OK watches it now.') : 'OK shows when it starts and, where recording is on, records it.'} />
+        : q.isPending ? <HeroSkeleton /> : null}
+    </div>}
     <div className="sports-bar">
-      <FocusGroup focusKey="sports:sports" className="chip-scroll sports-chips" role="group" label="Sport">
+      <FocusGroup focusKey="sports:sports" className={cn('chip-scroll sports-chips', !phone && 'px-chips')} role="group" label="Sport">
         <Chip focusKey="sports:sport:all" pressed={!sport} onEnter={() => setSport('')} testId="sports-chip">All{data ? ` · ${total}` : ''}</Chip>
         {counts.map((entry) => <Chip key={entry.name} focusKey={`sports:sport:${entry.name}`} pressed={sport === entry.name} onEnter={() => setSport(entry.name)} testId="sports-chip">{entry.name} · {entry.count}</Chip>)}
         {sport && data && !counts.some((entry) => entry.name === sport) && <Chip focusKey="sports:sport:saved" pressed onEnter={() => setSport('')} testId="sports-chip">{sport} · 0</Chip>}
       </FocusGroup>
-      <FocusGroup focusKey="sports:days" className="sports-days" role="group" label="Day">
+      <FocusGroup focusKey="sports:days" className={cn('sports-days', !phone && 'px-chips')} role="group" label="Day">
         <Chip focusKey="sports:day:today" pressed={date === today} onEnter={() => setDate(today)}>Today</Chip>
         <Chip focusKey="sports:day:tomorrow" pressed={date === moveDay(today, 1)} onEnter={() => setDate(moveDay(today, 1))}>Tomorrow</Chip>
         <GlassIconButton focusKey="sports:day:prev" size="sm" icon="chevL" label="Previous day" disabled={date <= today} onEnter={() => setDate(moveDay(date, -1))} />
@@ -238,18 +260,18 @@ function SportsScreen() {
       </FocusGroup>
     </div>
     {saved.error && <p className="lib-alert" role="alert">{saved.error}</p>}
-    {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.isPending ? <div className="sports-skel"><SkeletonRow layout="landscape" count={4} /><SkeletonRow layout="landscape" count={4} /></div> : data && <>
+    {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.isPending ? (phone ? <div className="sports-skel"><SkeletonRow layout="landscape" count={4} /><SkeletonRow layout="landscape" count={4} /></div> : <CardRowsSkeleton rows={2} count={5} testId="sports-loading" />) : data && <>
       {rowsView ? <>
         {date === today && <section className="sports-section" aria-label="Live now" data-testid="sports-live">
           <SectionHeader title="Live now" />
           {liveTiles.length ? <HRow focusKey="sports:live" className="sports-tiles" label="Live games">
-            {liveTiles.map((event) => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} />)}
+            {liveTiles.map((event) => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} onFocus={setFocusedGame} />)}
           </HRow> : <p className="sports-quiet" role="status">No confirmed live games right now.{ahead[0] ? ` Next: ${ahead[0].title} ${dayOf(ahead[0].start) === today ? '' : `${dayLabel(dayOf(ahead[0].start), today).toLowerCase()} `}at ${fmtTime(ahead[0].start)}.` : ''}</p>}
         </section>}
         {unconfirmed.length > 0 && <section className="sports-section" aria-label="Also on now" data-testid="sports-also-on">
         <SectionHeader title="Also on now" />
         <HRow focusKey="sports:airing" className="sports-tiles" label="Also on now">
-          {unconfirmed.map(event => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} row="airing" />)}
+          {unconfirmed.map(event => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} onFocus={setFocusedGame} row="airing" />)}
         </HRow>
       </section>}
         {sportRows.map(({ name, games, total }) => {
@@ -258,7 +280,7 @@ function SportsScreen() {
           return <section key={name} className="sports-section" aria-label={label} data-testid="sports-row" data-sport={name}>
             <SectionHeader title={label} />
             <HRow focusKey={`sports:row:${name}`} className="sports-tiles" label={label}>
-              {games.map((event) => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} row={name} />)}
+              {games.map((event) => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} onFocus={setFocusedGame} row={name} />)}
               {total > games.length && <Focusable focusKey={`sports:more:${name}`} className="sports-tile sports-more tile-more fx-flat" data-testid="sports-see-all" label={`See all ${label}`} onEnter={() => setSport(name)}>
                 <Icon name="chevR" />
                 <span className="sports-more-text">See all</span>
@@ -301,7 +323,7 @@ function SportsScreen() {
       {unconfirmed.length > 0 && <section className="sports-section" aria-label="Also on now" data-testid="sports-also-on">
         <SectionHeader title="Also on now" />
         <HRow focusKey="sports:airing" className="sports-tiles" label="Also on now">
-          {unconfirmed.map(event => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} row="airing" />)}
+          {unconfirmed.map(event => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} onFocus={setFocusedGame} row="airing" />)}
         </HRow>
       </section>}
       <section className="sports-section" aria-label="Coming up" data-testid="sports-upcoming">
@@ -387,7 +409,7 @@ function SportsScreen() {
 
 /** A game as a 16:9 tile: the matchup card when both sides are known, else its title over the sport's tint. */
 /** `row`: the sport row it sits in. A live game is in Live now and in its sport's row, and a remote needs each tile to have its own key. */
-function GameTile({ event, now, today, recordings, onOpen, row }: { event: Event; now: number; today: string; recordings: Recording[] | undefined; onOpen: (event: Event) => void; row?: string }) {
+function GameTile({ event, now, today, recordings, onOpen, onFocus, row }: { event: Event; now: number; today: string; recordings: Recording[] | undefined; onOpen: (event: Event) => void; onFocus?: (event: Event) => void; row?: string }) {
   const on = isLive(event, now)
   const day = dayLabel(dayOf(event.start), today)
   const quality = event.feeds.find((feed) => feed.quality)?.quality
@@ -404,7 +426,7 @@ function GameTile({ event, now, today, recordings, onOpen, row }: { event: Event
     ? `Watch ${event.matchup ? matchupSpeech(event, event.matchup) : event.title}, ${event.sport}, ${event.replay ? 'replay' : event.live_evidence ? 'live' : 'on now'}, ${where}`
     : `${event.matchup ? matchupTitle(event.matchup) : event.title}, ${event.sport}, ${day} at ${fmtTime(event.start)}, ${where}`
   return <Focusable focusKey={row ? `${cardKey(event)}:${row}` : cardKey(event)} className={cn('sports-tile fx-flat', event.matchup ? 'sports-matchup' : 'sports-tile-plain')} data-testid="sports-listing"
-    data={{ kind: on ? event.replay ? 'replay' : event.live_evidence ? 'live' : 'current' : 'upcoming', matchup: !!event.matchup }} label={label} onEnter={() => onOpen(event)}
+    data={{ kind: on ? event.replay ? 'replay' : event.live_evidence ? 'live' : 'current' : 'upcoming', matchup: !!event.matchup }} label={label} onEnter={() => onOpen(event)} onFocus={onFocus ? () => onFocus(event) : undefined}
     style={event.matchup ? undefined : { '--sport-hue': hueOf(event.sport) } as CSSProperties}>
     {event.matchup ? <MatchupCard event={event} matchup={event.matchup} badge={badge} channel={channel} /> : <>
       <span className="matchup-top">{badge}<span className="matchup-channel truncate">{channel}</span></span>
