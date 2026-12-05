@@ -33,13 +33,24 @@ DEFAULTS: dict[str, Any] = {
     "home_public_address": False,
     # The shelves Home shows, in order ("Name", "movies:Name", "shows:Name"); empty: Home chooses.
     "home_shelves": [],
+    # Background media analysis (``services/media_analysis``) for files the hub can open itself:
+    # scrub previews made with ffmpeg, and intro/credits found by comparing a season's episodes.
+    "scrub_previews": True,
+    "intro_detection": True,
 }
 ALLOWED = {
     "transcode_hw": {"none", "vaapi", "nvenc", "qsv"},
     "proxy_mode": {"auto", "always", "never"},
     "signup_mode": {"approval", "invite_only"},
 }
-SWITCHES = ("plex_sign_in", "password_sign_in", "plex_friends_auto_approve", "home_public_address")
+SWITCHES = (
+    "plex_sign_in",
+    "password_sign_in",
+    "plex_friends_auto_approve",
+    "home_public_address",
+    "scrub_previews",
+    "intro_detection",
+)
 MAX_HOME_SHELVES = 24
 TMDB_KEY = "tmdb_api_key_enc"
 MDBLIST_KEY = "mdblist_api_key_enc"

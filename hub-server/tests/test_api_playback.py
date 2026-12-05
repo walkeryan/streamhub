@@ -454,6 +454,8 @@ async def test_settings(api: Api) -> None:
         "home_public_address_seen": None,
         "home_shelves": [],
         "home_shelves_unknown": [],
+        "scrub_previews": True,
+        "intro_detection": True,
     }
     s = (await api.patch("/settings", json={"region": "gb", "sleep_timer_min": 60, "transcode_hw": "vaapi"})).json()
     assert s["region"] == "GB" and s["sleep_timer_min"] == 60 and s["transcode_hw"] == "vaapi"

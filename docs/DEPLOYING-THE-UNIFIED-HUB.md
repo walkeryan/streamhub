@@ -22,6 +22,7 @@ the upgrade checklist for an existing installation. Design: `docs/superpowers/sp
 | Recording | Mount a directory on the library disk and set `RECORDINGS_DIR` to it; `RECORDINGS_MIN_FREE_GB` (default 50) is the floor at which captures stop. Pointing a library server's recordings library at the same directory makes recordings appear there too. |
 | Pause and rewind of live TV | Optional. Needs a dedicated, size-capped filesystem; see `docs/DVR_INTEGRATION.md`. |
 | Artwork cache | `IMAGE_CACHE_MAX_MB` (default 512) under `/config/cache/images`. |
+| Scrub previews and intro detection | For files the hub opens itself whose source has none (Jellyfin/Emby, VOD), made in the background with ffmpeg at the lowest priority, one job at a time, giving way to viewers. Switches in Settings (`scrub_previews`, `intro_detection`, on by default); progress at `GET /api/v1/settings/media_analysis`. Previews are capped by `PREVIEW_CACHE_MAX_MB` (default 2048) under `/config/cache/previews`. |
 | TV app updates | Put the signed APK and a `tv-release.json` manifest in the directory mounted at `/app/web-dist/downloads`; see "TV app release manifest" in `hub-server/README.md`. |
 
 ## After the first start

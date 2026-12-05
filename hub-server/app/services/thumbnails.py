@@ -3,7 +3,9 @@
 A library server that generated preview thumbnails keeps them per file as one BIF file
 (``/library/parts/{id}/indexes/sd`` on Plex): a header, an index of (timestamp, offset) pairs and
 the JPEG frames back to back. The hub fetches it once, keeps a few in memory, and answers
-``GET /thumbnails/{token}?ms=<position>`` with the nearest frame.
+``GET /thumbnails/{token}?ms=<position>`` with the nearest frame. For a file whose server has none
+the hub may have made one itself (``scrub_previews``); it is granted under ``LOCAL_PREFIX`` and the
+item's id, read from the hub's own preview cache and served the same way.
 
 The token is an artwork grant (``image_grants``): signed, the same for every viewer, with a weekly
 expiry. Whoever may play a title has been checked already when the descriptor carrying the URL was
@@ -37,6 +39,8 @@ MAX_BIF_BYTES = 96 * 1024 * 1024
 CACHED_INDEXES = 6
 # A failed fetch is not repeated on every scrub.
 FAILURE_RETRY_S = 60.0
+# The "address" of a preview index the hub made itself: ``LOCAL_PREFIX + ext_id``, never fetched.
+LOCAL_PREFIX = "streamhub-preview:"
 
 
 class BifError(ValueError):
@@ -114,6 +118,19 @@ class ThumbnailService:
         self._failed: dict[tuple[str, str], float] = {}
         self._background: set[asyncio.Task[Any]] = set()
 
+    # The hub's own preview cache (``ImageCache``), keyed like ``image_cache`` by (source, address).
+    local: Any = None
+
+    def local_descriptor(self, source_id: str, ext_id: str, interval_ms: int, absolute: Any) -> dict[str, Any]:
+        """The ``thumbnails`` field for a preview index the hub made (``scrub_previews``)."""
+        token = self._crypto.sign_json(image_payload(source_id, f"{LOCAL_PREFIX}{ext_id}"))
+        return {"url": absolute(f"/api/v1/thumbnails/{token}"), "interval_ms": interval_ms}
+
+    def forget(self, source_id: str, url: str) -> None:
+        """Drop a cached index (one the hub made again)."""
+        self._cache.pop((source_id, url), None)
+        self._failed.pop((source_id, url), None)
+
     def descriptor(self, source_id: str, url: str, absolute: Any) -> dict[str, Any]:
         """The ``thumbnails`` field of a descriptor, and the index fetched ahead so the first scrub is quick."""
         key = (source_id, url)
@@ -171,6 +188,8 @@ class ThumbnailService:
         return bif
 
     async def _fetch(self, source_id: str, url: str) -> Bif:
+        if url.startswith(LOCAL_PREFIX):
+            return await self._read_local(source_id, url)
         _src, prov = await self._sources.provider_for(source_id)
         # Only an address of the source's own server, fetched with its credential, never a foreign URL.
         headers = prov.image_headers(url) if isinstance(prov, ImageAuthProvider) else None
@@ -187,5 +206,14 @@ class ThumbnailService:
             raise NotFound("preview index too large")
         try:
             return parse_bif(resp.content)
+        except BifError as exc:
+            raise NotFound("thumbnail not found") from exc
+
+    async def _read_local(self, source_id: str, url: str) -> Bif:
+        hit = await self.local.get(source_id, url) if self.local is not None else None
+        if hit is None:
+            raise NotFound("thumbnail not found")
+        try:
+            return parse_bif(hit[0])
         except BifError as exc:
             raise NotFound("thumbnail not found") from exc
