@@ -208,7 +208,7 @@ function SearchPage() {
       <Clock />
       {!painted ? <div className="px-search-cols"><div /><SearchSkeleton /></div> : <div className="px-search-cols" data-testid={asked ? undefined : 'search-idle'}>
         <FocusGroup focusKey="search:panel" className="px-search-left" preferred="search:keys">
-          <SearchKeyboard q={q} results={asked && !!shown && found > 0} field={<div className="search-page-field px-search-field"><SearchBox label="Search" page /></div>} />
+          <SearchKeyboard q={q} results={asked && !!shown && found > 0} field={<div className="search-page-field px-search-field"><SearchBox label="Search" page mic={false} /></div>} />
           <RecentSearches />
         </FocusGroup>
         <div className="px-search-right" data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>

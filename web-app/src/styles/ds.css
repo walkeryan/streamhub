@@ -358,6 +358,9 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
   opacity: 0; transition: opacity var(--dur-fast) var(--ease);
 }
 .tile[data-focused='true'] .cap, .tile[data-title='always'] .cap, .tile-art-fallback + .cap { opacity: 1; }
+/* A poster's art carries its name, so a focused poster does not caption itself over it a second time (Home, the
+   library's rows); one with no art still does, and stills (landscape) keep the caption. */
+.tile-poster > .tile[data-focused='true']:not([data-title='always']) .cap { opacity: 0; }
 .tile-badges { position: absolute; right: 0.375rem; top: 0.375rem; max-width: calc(100% - 0.75rem); display: flex; gap: 0.25rem; }
 .tile-badges .badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-fav { position: absolute; top: 0.375rem; left: 0.375rem; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, .55); color: var(--t-accent); }
