@@ -37,7 +37,8 @@ export async function navTo(page: Page, name: string) {
   if (await direct.isVisible()) { await direct.click(); return }
   if (await page.getByTestId('nav-more').isVisible()) {
     await page.getByTestId('nav-more').click()
-    if (await direct.isVisible()) { await direct.click(); return }
+    // The rail's menu slides open: give its entries a moment before looking elsewhere.
+    if (await direct.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) { await direct.click(); return }
     // the phone's More sheet, or the rail's profile submenu
     if (await page.getByTestId('more-menu').isVisible()) {
       await page.getByTestId('more-menu').getByRole('link', { name, exact: true }).click()
