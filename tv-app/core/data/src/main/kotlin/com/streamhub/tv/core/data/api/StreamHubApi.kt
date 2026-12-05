@@ -289,6 +289,17 @@ class StreamHubApi @Inject constructor(
     suspend fun patchChannelGroup(groupId: String, patch: ChannelGroupPatch) =
         client.patch(url("/channels/groups/${id(groupId)}")) { setBody(patch) }.unit()
     suspend fun channelLanguages(): List<LanguageCount> = get("/channels/languages")
+    /** Channels this profile hid from its guide. */
+    suspend fun hiddenChannels(): List<Channel> = get("/channels/lineup/hidden")
+    /** Moves (`top`, `up`, `down`), hides or shows one channel in this profile's guide. */
+    suspend fun changeLineup(change: LineupChange) = client.post(url("/channels/lineup")) { setBody(change) }.unit()
+    /** This profile's default channel order and visibility again. */
+    suspend fun resetLineup() = client.delete(url("/channels/lineup")).unit()
+    /** Where the programme on [channelId] that started at [start] can be watched from besides live. */
+    suspend fun channelEntry(channelId: String, start: String): LiveProgrammeEntry = get("/channels/entry") {
+        parameter("channel_id", channelId)
+        parameter("start", start)
+    }
     suspend fun patchChannel(channel: Channel) = client.patch(url("/channels/${id(channel.id)}")) { setBody(channel) }.unit()
 
     suspend fun epg(channelIds: List<String>, from: String, to: String, country: String? = null): Map<String, List<Programme>> = get("/epg") {
@@ -440,6 +451,15 @@ class StreamHubApi @Inject constructor(
         }.unit()
 
     suspend fun deleteRecording(recordingId: String) = client.delete(url("/recordings/${id(recordingId)}")).unit()
+    /** Tuner conflicts, other airings and space for [req], before it is scheduled. */
+    suspend fun previewRecording(req: RecordRequest): RecordingPlan = client.post(url("/recordings/preview")) { setBody(req) }.ok()
+    /** The plan of a scheduled or finished recording: its conflicts, other airings and retention. */
+    suspend fun recordingPlan(recordingId: String): RecordingPlan = get("/recordings/${id(recordingId)}/plan")
+    suspend fun changeRecording(recordingId: String, change: RecordingChange): Recording =
+        client.patch(url("/recordings/${id(recordingId)}")) { setBody(change) }.ok()
+    /** PATCH /recording-rules/{id} with exactly the fields in [patch] (a null in it is sent: `keep: null` keeps all). */
+    suspend fun patchRecordingRule(ruleId: String, patch: JsonObject): RecordingRule =
+        client.patch(url("/recording-rules/${id(ruleId)}")) { setBody(patch) }.ok()
     suspend fun recordingRules(): RecordingRulesResponse = get("/recording-rules")
     suspend fun createRecordingRule(req: RecordingRuleCreate): RecordingRule = client.post(url("/recording-rules")) { setBody(req) }.ok()
     suspend fun patchRecordingRule(ruleId: String, patch: RecordingRulePatch): RecordingRule =

@@ -72,8 +72,21 @@ interface BrowseSource {
     suspend fun record(p: Programme): String? = null
 }
 
-/** Which channels a Live TV view lists: all, the person's favourites, or one group (its path). */
-data class LiveFilter(val group: String? = null, val favorites: Boolean = false) {
+/**
+ * Which channels a Live TV view lists: all, the person's favourites, or one group (its path or id).
+ * The rest is Live TV's Options and search, as `liveFilters.v1` keeps them: [languages] (null: the
+ * profile's own, empty: every language), [country] (null: the saved one), one [sourceId], a search
+ * [q], and [scheduledOnly] (only channels with a guide). Null and blank leave a choice to the server.
+ */
+data class LiveFilter(
+    val group: String? = null,
+    val favorites: Boolean = false,
+    val languages: List<String>? = null,
+    val country: String? = null,
+    val sourceId: String? = null,
+    val q: String? = null,
+    val scheduledOnly: Boolean = false,
+) {
     val key: String get() = if (favorites) "fav" else group ?: "all"
 }
 
@@ -163,11 +176,15 @@ class BrowseRepository @Inject constructor(
     }
     override suspend fun channels(filter: LiveFilter, offset: Int, limit: Int, hasEpg: Boolean?): ChannelList {
         val l = live()
-        val list = api.channels(group = filter.group, languages = l.languages, favorites = filter.favorites.takeIf { it }, hasEpg = hasEpg, limit = limit, offset = offset, country = l.country)
+        val languages = filter.languages ?: l.languages
+        val country = filter.country ?: l.country
+        val epg = hasEpg ?: filter.scheduledOnly.takeIf { it }
+        val q = filter.q?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+        val list = api.channels(sourceId = filter.sourceId, group = filter.group, languages = languages, favorites = filter.favorites.takeIf { it }, q = q, hasEpg = epg, limit = limit, offset = offset, country = country)
         // A region that lists nothing (a household outside the United States) is not a choice: everything is.
-        if (offset == 0 && list.channels.isEmpty() && l.country == "US") {
+        if (offset == 0 && list.channels.isEmpty() && country == "US" && filter.country == null && q == null && !filter.favorites) {
             liveScope = l.copy(country = "all")
-            return api.channels(group = filter.group, languages = l.languages, favorites = filter.favorites.takeIf { it }, hasEpg = hasEpg, limit = limit, offset = offset, country = "all")
+            return api.channels(sourceId = filter.sourceId, group = filter.group, languages = languages, favorites = filter.favorites.takeIf { it }, q = q, hasEpg = epg, limit = limit, offset = offset, country = "all")
         }
         return list
     }
