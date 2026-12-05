@@ -229,6 +229,24 @@ data class Tile(
     val playableInApp: Boolean get() = sources.any { it.playableInApp }
 }
 
+/**
+ * GET /titles/{id}/recap: the full plot of a film or an episode, spoilers included, for a page to show only
+ * when asked. Wikipedia text ([source] "wikipedia") is shown with its credit ([sourceTitle], [license]).
+ */
+@Serializable
+data class TitleRecap(
+    val id: String = "",
+    val available: Boolean = false,
+    val paragraphs: List<String> = emptyList(),
+    val source: String? = null,
+    @SerialName("source_label") val sourceLabel: String? = null,
+    @SerialName("source_title") val sourceTitle: String? = null,
+    @SerialName("source_url") val sourceUrl: String? = null,
+    val license: String? = null,
+    @SerialName("license_url") val licenseUrl: String? = null,
+    val attribution: String? = null,
+)
+
 /** GET /titles/{id}/similar. */
 @Serializable
 data class SimilarTitles(val id: String = "", val tiles: List<Tile> = emptyList())
