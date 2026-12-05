@@ -292,6 +292,31 @@ async def title_similar(id: str, c: C, p: P, response: Response) -> dict[str, An
         return await c.requests.annotate(p, await extras.similar_titles(c.catalog, id, p.profile_id))
 
 
+@router.get("/titles/{id}/extras", response_model=S.TitleExtras, tags=["catalog"])
+async def title_extras(id: str, c: C, p: P, response: Response) -> dict[str, Any]:
+    """Trailers & extras and Ratings & Reviews: asked for after the title, so the page never waits."""
+    await require_watch(c.db, p.permissions, id)
+    await require_adult(c.db, p, id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await extras.title_videos_reviews(c.catalog, id)
+
+
+def _person_number(id: str) -> int:
+    """``tmdb:person:31`` (the id a cast or crew entry carries) or a bare ``31``."""
+    text = id.removeprefix("tmdb:person:")
+    if not text.isascii() or not text.isdigit() or int(text) <= 0 or len(text) > 12:
+        raise NotFound("Person not found")
+    return int(text)
+
+
+@router.get("/people/{id}", response_model=S.Person, tags=["catalog"])
+async def person(id: str, c: C, p: P, response: Response) -> dict[str, Any]:
+    """A person page: biography and every acting and crew credit, each saying whether it plays here."""
+    response.headers["Cache-Control"] = "private, no-store"
+    with listing_scope(p, False):
+        return await c.catalog.person(_person_number(id), p.profile_id)
+
+
 @router.get("/people/{person_id}/credits", response_model=S.ActorFilmography, tags=["catalog"])
 async def actor_credits(
     person_id: Annotated[int, Path(gt=0)],
@@ -319,6 +344,7 @@ async def discover(
     source_id: str | None = None,
     actor: int | None = Query(None, gt=0),
     service: str | None = Query(None, min_length=1, max_length=128),
+    company: int | None = Query(None, gt=0),
     include_adult: IncludeAdult = False,
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "private, no-store"
@@ -327,7 +353,7 @@ async def discover(
             c.db,
             p.profile_id,
             "discover",
-            (section, page, sort, year, language, source_id, actor, service),
+            (section, page, sort, year, language, source_id, actor, service, company),
             lambda: c.catalog.discover(
                 section,
                 p.profile_id,
@@ -338,6 +364,7 @@ async def discover(
                 source_id=source_id,
                 actor=actor,
                 service=service,
+                company=company,
             ),
             ttl=30,
         )

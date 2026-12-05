@@ -269,6 +269,9 @@ class MetaTitle:
     cast: list[dict[str, Any]] = field(default_factory=list)
     logo: str | None = None
     popularity: float = 0.0
+    crew: list[dict[str, Any]] = field(default_factory=list)  # directors and writers (see adapters/tmdb)
+    studios: list[dict[str, Any]] = field(default_factory=list)  # production companies
+    tvdb_id: int | None = None  # tv: TheTVDB id (fanart.tv keys series by it)
 
     age_evidence: dict[str, Any] = field(default_factory=dict)
     season_numbers: list[int] = field(default_factory=list)  # tv: regular seasons, specials excluded

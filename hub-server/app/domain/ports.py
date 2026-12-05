@@ -209,6 +209,18 @@ class MetadataProvider(Protocol):
 
     async def actor_titles(self, actor: int, media_type: str, page: int) -> tuple[list[MetaTitle], int]: ...
 
+    async def person(self, person: int) -> dict[str, Any] | None:
+        """Biography and every acting and crew credit of a person (see the TMDB adapter)."""
+        ...
+
+    async def videos(self, media_type: str, tmdb_id: int) -> list[dict[str, Any]]:
+        """Trailers, teasers, clips and featurettes of a title, the best first."""
+        ...
+
+    async def reviews(self, media_type: str, tmdb_id: int) -> list[dict[str, Any]]:
+        """User reviews of a title, the newest first."""
+        ...
+
     async def discover(
         self,
         media_type: str,
@@ -218,6 +230,7 @@ class MetadataProvider(Protocol):
         *,
         providers: list[int] | None = None,
         region: str = "US",
+        company: int | None = None,
     ) -> tuple[list[MetaTitle], int]: ...
 
     async def details(self, media_type: str, tmdb_id: int) -> MetaTitle | None: ...

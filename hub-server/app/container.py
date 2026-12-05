@@ -14,6 +14,7 @@ import httpx
 
 from app.adapters import register_builtin_adapters
 from app.adapters.deeplink.registry import DeeplinkRegistry
+from app.adapters.fanart.client import FanartClient
 from app.adapters.language.inferrer import LanguageChain
 from app.adapters.mdblist.client import MdblistClient
 from app.adapters.plex.provider import PlexLinkFlow
@@ -160,7 +161,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     )
     registry = SourceRegistry(ctx)
     register_builtin_adapters(registry)
-    app_settings = SettingsService(db, crypto, settings.tmdb_api_key, settings.mdblist_api_key)
+    app_settings = SettingsService(db, crypto, settings.tmdb_api_key, settings.mdblist_api_key, settings.fanart_api_key)
     disclaimer = DisclaimerService(db)
     auth = AuthService(db, crypto, settings.access_token_ttl_s, settings.refresh_token_ttl_s)
     # One users service, the one the auth service validates against, now able to notify.
@@ -177,6 +178,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     sources = SourceService(db, crypto, registry, disclaimer, language)
     availability = AvailabilityService(db, tmdb)
     catalog = CatalogService(db, crypto, sources, availability, tmdb)
+    # Clear logos for titles TMDB has none for, while a fanart.tv key is set.
+    catalog.fanart = FanartClient(ctx, app_settings.fanart_key)
     catalog.content_policy = content_policy
     channels = ChannelService(db, sources)
     channels.image_fn = catalog.image_fn

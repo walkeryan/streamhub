@@ -43,6 +43,7 @@ SWITCHES = ("plex_sign_in", "password_sign_in", "plex_friends_auto_approve", "ho
 MAX_HOME_SHELVES = 24
 TMDB_KEY = "tmdb_api_key_enc"
 MDBLIST_KEY = "mdblist_api_key_enc"
+FANART_KEY = "fanart_api_key_enc"
 REQUEST_MANAGER_URL = "request_manager_url"
 REQUEST_MANAGER_KEY = "request_manager_api_key_enc"
 
@@ -100,7 +101,12 @@ def _origin(url: str | None) -> tuple[str, str, int | None] | None:
 
 class SettingsService:
     def __init__(
-        self, db: Database, crypto: Crypto, env_tmdb_key: str | None = None, env_mdblist_key: str | None = None
+        self,
+        db: Database,
+        crypto: Crypto,
+        env_tmdb_key: str | None = None,
+        env_mdblist_key: str | None = None,
+        env_fanart_key: str | None = None,
     ) -> None:
         self._db = db
         self._crypto = crypto
@@ -109,9 +115,12 @@ class SettingsService:
         self._cache: dict[str, Any] = {}
         self._tmdb_key: str | None = env_tmdb_key
         self._mdblist_key: str | None = env_mdblist_key
+        self._env_fanart = env_fanart_key
+        self._fanart_key: str | None = env_fanart_key
         self._request_manager_key: str | None = None
         secret_registry.add(env_tmdb_key)
         secret_registry.add(env_mdblist_key)
+        secret_registry.add(env_fanart_key)
 
     async def load(self) -> None:
         async with self._db.session() as s:
@@ -130,6 +139,12 @@ class SettingsService:
             if isinstance(val, str) and val:
                 self._mdblist_key = val
                 secret_registry.add(val)
+        enc = self._cache.get(FANART_KEY)
+        if isinstance(enc, str):
+            val = self._crypto.try_decrypt_json(enc)
+            if isinstance(val, str) and val:
+                self._fanart_key = val
+                secret_registry.add(val)
         enc = self._cache.get(REQUEST_MANAGER_KEY)
         val = self._crypto.try_decrypt_json(enc) if isinstance(enc, str) else None
         self._request_manager_key = val if isinstance(val, str) and val else None
@@ -144,10 +159,14 @@ class SettingsService:
     def mdblist_key(self) -> str | None:
         return self._mdblist_key
 
+    def fanart_key(self) -> str | None:
+        return self._fanart_key
+
     def public(self) -> dict[str, Any]:
         return {
             "tmdb_api_key_set": bool(self._tmdb_key),
             "mdblist_api_key_set": bool(self._mdblist_key),
+            "fanart_api_key_set": bool(self._fanart_key),
             "request_manager_configured": self.request_manager() is not None,
             "region": self.get("region"),
             "sleep_timer_min": self.get("sleep_timer_min"),
@@ -211,6 +230,13 @@ class SettingsService:
         key = (key or "").strip() or None
         await self._put(MDBLIST_KEY, self._crypto.encrypt_json(key) if key else None)
         self._mdblist_key = key or self._env_mdblist
+        secret_registry.add(key)
+
+    async def set_fanart_key(self, key: str | None) -> None:
+        """Stored encrypted, like the TMDB key; an empty key clears it (back to ``FANART_API_KEY``, if set)."""
+        key = (key or "").strip() or None
+        await self._put(FANART_KEY, self._crypto.encrypt_json(key) if key else None)
+        self._fanart_key = key or self._env_fanart
         secret_registry.add(key)
 
     def request_manager_url(self) -> str | None:

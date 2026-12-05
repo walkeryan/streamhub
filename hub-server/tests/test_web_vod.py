@@ -133,7 +133,13 @@ def grant_of(api: Api, descriptor: dict) -> Any:
 def test_parse_probe_keeps_what_playback_needs() -> None:
     parsed = parse_probe(FFPROBE_MKV)
     assert parsed is not None
-    assert parsed["video"] == {"codec": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le"}
+    assert parsed["video"] == {
+        "codec": "hevc",
+        "width": 3840,
+        "height": 2160,
+        "pix_fmt": "yuv420p10le",
+        "profile": "Main 10",
+    }
     assert parsed["audio"] == [
         {"index": 0, "language": "fra", "codec": "ac3", "channels": 6, "title": "Français 5.1", "default": False},
         {"index": 1, "language": "eng", "codec": "eac3", "channels": 2, "title": None, "default": True},

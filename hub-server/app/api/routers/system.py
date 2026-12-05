@@ -1,4 +1,5 @@
-"""/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/classification/run, /app/tv,
+"""/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
+/settings/classification/run, /app/tv,
 /health, /about."""
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Response
 from sqlalchemy import text
 
+from app.adapters.fanart.client import FANART_ATTRIBUTION
 from app.adapters.mdblist.client import MDBLIST_ATTRIBUTION
 from app.adapters.tmdb.client import JUSTWATCH_ATTRIBUTION, TMDB_ATTRIBUTION
 from app.api import schemas as S
@@ -80,6 +82,13 @@ async def put_mdblist_key(body: S.MdblistKey, c: C, p: Admin) -> Response:
     return Response(status_code=204)
 
 
+@router.put("/settings/fanart_key", status_code=204, tags=["system"])
+async def put_fanart_key(body: S.FanartKey, c: C, p: Admin) -> Response:
+    """The fanart.tv project key behind the fallback clear logos; an empty key turns them off."""
+    await c.app_settings.set_fanart_key(body.api_key)
+    return Response(status_code=204)
+
+
 @router.post("/settings/classification/run", response_model=S.ClassificationRun, tags=["system"])
 async def run_classification(c: C, p: Admin) -> dict[str, int]:
     """Run one batch of the rating lookups now instead of waiting for the schedule."""
@@ -128,4 +137,5 @@ async def about() -> dict[str, Any]:
         "tmdb_attribution": TMDB_ATTRIBUTION,
         "justwatch_attribution": JUSTWATCH_ATTRIBUTION,
         "mdblist_attribution": MDBLIST_ATTRIBUTION,
+        "fanart_attribution": FANART_ATTRIBUTION,
     }
