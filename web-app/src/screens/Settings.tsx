@@ -32,6 +32,7 @@ import { Avatar } from '../components/Avatar'
 import { GlassIconButton, GlassPanel, PageHeader, SectionHeader } from '../ds'
 import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
+import { setFocus } from '../nav/spatial'
 import { setTheme } from '../lib/theme'
 import { LANG_NAMES } from '../lib/util'
 import { themes } from '../tokens'
@@ -57,6 +58,10 @@ const GROUPS: Array<[string, Tab[]]> = [
   ['Family', ['parental']],
   ['Advanced', ['about']],
 ]
+
+/** Right from the open section's name goes to the top of that section (its first control in reading order),
+ *  wherever the list beside it is scrolled. */
+const firstInPane = () => document.querySelector<HTMLElement>('.px-set-pane [data-focus-key]:not([aria-disabled="true"])')?.dataset.focusKey ?? null
 
 export function Settings() {
   const { openShortcuts } = useOutletContext<{ openShortcuts: () => void }>()
@@ -97,7 +102,8 @@ export function Settings() {
               return <div key={group} className="px-set-group" role="presentation">
                 <span className="px-set-group-head" aria-hidden="true">{group}</span>
                 {shown.map((id) => <Focusable key={id} focusKey={`set:tab:${id}`} id={`set:tab:${id}`} role="tab" className="px-set-item fx-none"
-                  aria={{ selected: tab === id, controls: `set:tab:${id}:panel` }} data-testid={`tab-${id}`} onEnter={() => open(id)}>
+                  aria={{ selected: tab === id, controls: `set:tab:${id}:panel` }} data-testid={`tab-${id}`} onEnter={() => open(id)}
+                  onArrow={(d) => { if (d !== 'right' || id !== tab) return true; const first = firstInPane(); if (first) void setFocus(first); return !first }}>
                   <span>{tabs.find((t) => t[0] === id)![1]}</span><Icon name="chevR" size={16} />
                 </Focusable>)}
               </div>
@@ -107,7 +113,7 @@ export function Settings() {
             <Button focusKey="set:shortcuts" ghost icon="list" className="px-set-item" onEnter={openShortcuts}>Controls and shortcuts</Button>
           </FocusGroup>
         </nav>
-        <div className="px-set-pane">{panels}</div>
+        <FocusGroup focusKey="set:pane" className="px-set-pane">{panels}</FocusGroup>
       </div>
     </div>
   )
