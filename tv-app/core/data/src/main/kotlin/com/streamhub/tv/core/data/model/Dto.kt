@@ -79,6 +79,10 @@ data class Profile(
     @SerialName("disclaimer_accepted_version") val disclaimerAcceptedVersion: String? = null,
     @SerialName("has_password") val hasPassword: Boolean = false,
     @SerialName("content_restricted") val contentRestricted: Boolean = false,
+    /** "pin", "arrows" or "password": how this profile's own secret is asked for; null without one or from an older server. */
+    @SerialName("pin_kind") val pinKind: String? = null,
+    /** The length of an arrow-pattern secret. */
+    @SerialName("pin_arrows") val pinArrows: Int? = null,
 )
 
 /**

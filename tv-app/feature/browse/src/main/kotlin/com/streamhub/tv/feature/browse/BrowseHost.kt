@@ -57,6 +57,14 @@ class BrowseActions(
      * the app is in front. The screen adds its own checks (Live TV allowed, in front, not covered).
      */
     val previewAllowed: () -> Boolean = { true },
+    /** Native "Who's watching?" over browsing (a shared TV); null opens the web app's picker. */
+    val openSwitchProfile: (() -> Unit)? = null,
+    /** Signs this TV out (Devices: revoking this TV; Profile: "Sign out to switch profile"). */
+    val signOut: () -> Unit = {},
+    /** Settings changed the profile natively (name, theme, languages): the hidden web app reads it again. */
+    val profileChanged: () -> Unit = {},
+    /** Settings → This TV: the shell's own TV settings (server, native browsing, updates), drawn in the pane. */
+    val thisTv: (@Composable () -> Unit)? = null,
 )
 
 /** Who is browsing and what they may use (GET /auth/me permissions), for the menu. */
