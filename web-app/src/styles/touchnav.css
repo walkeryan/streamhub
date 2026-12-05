@@ -1,0 +1,87 @@
+/* ---------- A browser on a touch screen wider than a phone (ds/TouchNav.tsx, html[data-layout='tablet']) ----------
+   A tablet, an unfolded foldable, a touch laptop. The page keeps the ordinary gutters of a touch app (no TV safe
+   area): it starts 20 px after the navigation. A landscape screen of 1024 px and more keeps the navigation open
+   beside the page (data-nav='side'); anything narrower has a slim header with a menu button that opens it as a
+   drawer (data-nav='drawer'). No clock: the device shows the time. */
+html[data-layout='tablet'] {
+  --safe-x: 20px; --safe-y: 16px; --nr-w: 0px;
+  --tn-bar-h: 56px; --tn-side-w: 236px;
+  scroll-padding-block: calc(var(--bar-h) + 0.5rem) 1rem;
+}
+html[data-layout='tablet'][data-nav='drawer'] { --bar-h: var(--tn-bar-h); }
+html[data-layout='tablet'][data-nav='side'] { --bar-h: 0.5rem; }
+html[data-layout='tablet'] .main { margin-left: 0; }
+html[data-layout='tablet'][data-nav='side'] .main { margin-left: var(--tn-side-w); }
+html[data-layout='tablet'] .under-rail { margin-left: 0; }
+html[data-layout='tablet'] .sh-clock { display: none; }
+html[data-layout='tablet'] .px-top-end[data-clock] { padding-right: 0; }
+/* The title and person pages: the words start at the page's gutter, not 130 px in as on a TV. */
+html[data-layout='tablet'] :is(.tp, .pp) { --tp-left: var(--safe-x); --tp-top: 1rem; }
+
+.tn { font-family: var(--font-sans); }
+.tn-item, .tn-btn { -webkit-tap-highlight-color: transparent; }
+
+/* the header (drawer mode): menu, where the viewer is, then Search, Watch on a TV and the profile */
+.tn-bar {
+  position: fixed; z-index: 46; inset: 0 0 auto 0; height: var(--tn-bar-h); display: flex; align-items: center; gap: 0.25rem;
+  padding: 0 0.5rem 0 0.375rem; padding-top: env(safe-area-inset-top);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--t-bg) 88%, transparent), color-mix(in srgb, var(--t-bg) 0%, transparent));
+  transition: background-color var(--dur-base) var(--ease), box-shadow var(--dur-base) var(--ease);
+}
+html[data-scrolled] .tn-bar { background-color: var(--t-bg); box-shadow: 0 1px 0 var(--surface-edge); }
+.tn-btn {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 999px; color: var(--t-text);
+}
+.tn-btn svg { width: 24px; height: 24px; }
+.tn-btn[aria-current='page'] svg { color: var(--t-accent); }
+.tn-face > span[aria-hidden] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--t-text) 22%, transparent); }
+.tn-where { min-width: 0; margin-left: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.15rem; font-weight: 750; letter-spacing: -0.01em; color: var(--t-text); }
+.tn-where b { color: var(--t-accent); font-weight: inherit; }
+.tn-gap { flex: 1; }
+
+/* the navigation itself: a drawer over the page, or a column beside it */
+.tn-panel {
+  position: fixed; z-index: 48; inset: 0 auto 0 0; display: flex; flex-direction: column; gap: 2px;
+  padding: calc(0.75rem + env(safe-area-inset-top)) 0.625rem calc(1rem + env(safe-area-inset-bottom));
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  background: var(--t-surface); color: var(--t-text);
+}
+.tn-panel::-webkit-scrollbar { display: none; }
+.tn[data-mode='drawer'] .tn-panel {
+  top: var(--tn-bar-h); width: min(304px, 86vw); padding-top: 0.5rem; box-shadow: 1rem 0 3rem rgb(0 0 0 / 0.4);
+  border-top-right-radius: 1rem; animation: tn-in 200ms cubic-bezier(.2, .7, .2, 1);
+}
+.tn[data-mode='side'] .tn-panel {
+  width: var(--tn-side-w);
+  background: color-mix(in srgb, var(--t-surface) 72%, var(--t-bg)); border-right: 1px solid var(--surface-edge);
+}
+.tn-scrim {
+  position: fixed; z-index: 47; inset: var(--tn-bar-h) 0 0 0; background: rgb(0 0 0 / 0.5); opacity: 0; pointer-events: none;
+  transition: opacity 180ms ease-out;
+}
+.tn-scrim[data-open='true'] { opacity: 1; pointer-events: auto; }
+@keyframes tn-in { from { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .tn[data-mode='drawer'] .tn-panel { animation: none; } }
+
+.tn-item {
+  display: flex; align-items: center; gap: 0.875rem; flex: none; min-height: 44px; padding: 0 0.75rem; border-radius: 0.625rem;
+  font-size: 0.95rem; font-weight: 600; color: color-mix(in srgb, var(--t-text) 86%, transparent); white-space: nowrap;
+}
+.tn-item svg { flex: none; width: 22px; height: 22px; color: var(--t-text-muted); }
+.tn-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tn-item[aria-current='page'] { color: var(--t-text); background: color-mix(in srgb, var(--t-accent) 16%, transparent); }
+.tn-item[aria-current='page'] svg { color: var(--t-accent); }
+@media (hover: hover) { .tn-item:hover { background: color-mix(in srgb, var(--t-text) 8%, transparent); } }
+.tn-item:active { background: color-mix(in srgb, var(--t-text) 12%, transparent); }
+.tn-profile { min-height: 56px; margin-bottom: 0.25rem; padding-left: 0.5rem; }
+.tn-profile .tn-lbl { display: flex; flex-direction: column; line-height: 1.2; }
+.tn-profile b { font-size: 1rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.tn-profile small { font-size: 0.78rem; font-weight: 500; color: var(--t-text-muted); }
+.tn-head {
+  margin: 0.875rem 0.75rem 0.25rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--t-text-muted);
+}
+/* A keyboard on the tablet still sees where it is; a finger does not (core.css). */
+html:not([data-input='touch']) :is(.tn-item, .tn-btn).fx[data-focused='true'] {
+  outline: 2px solid var(--t-focus-ring); outline-offset: -2px; background: color-mix(in srgb, var(--t-text) 10%, transparent);
+}
