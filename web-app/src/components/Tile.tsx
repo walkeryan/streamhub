@@ -10,7 +10,11 @@ import { AvailabilityCorner, HRow, SectionHeader, StillCard, type OverflowItem }
 import { RequestTileStatus } from './RequestStatus'
 import { tileRequest } from '../lib/requests'
 import { useGo } from '../nav/back'
+import { prepareNativePlayback } from '../shell'
 import type { Tile as TileT, Channel, SourceBadge } from '../api/types'
+
+/** In the TV app a title that keeps focus is readied for Play (instant start); a no-op anywhere else. */
+const prepareTile = (t: TileT) => { if (t.sources.some((s) => s.playable_in_app)) prepareNativePlayback(t.id) }
 
 export type TileLayout = 'poster' | 'landscape' | 'channel'
 
@@ -69,7 +73,7 @@ export const MediaTile = memo(function MediaTile(p: {
       data-testid="tile"
       scroll
       onEnter={() => (p.onOpen ?? open)(p.tile)}
-      onFocus={() => p.onFocusTile?.(p.tile)}
+      onFocus={() => { p.onFocusTile?.(p.tile); prepareTile(p.tile) }}
     >
       {({ focused }) => (<>
         <div data-focused={focused} data-title={noArt || p.titleAlways ? 'always' : undefined} className={cn('tile', p.captionBelow && 'tile-poster')} style={p.captionBelow ? undefined : { position: 'absolute', inset: 0, borderRadius: 'inherit' }}>
@@ -135,7 +139,7 @@ export const LandscapeTile = memo(function LandscapeTile(p: { tile: TileT; scope
   const pct = t.progress_pct ?? 0
   const cardKey = `${p.scope}::${t.id}`
   return <MediaCardActions tile={t} className="media-card-landscape" cardKey={cardKey} menuKey={`${p.scope}:actions:${t.id}`} items={p.actions}>
-    <StillCard focusKey={`${p.scope}::${t.id}`} href={openPath(t)} testId="tile" label={t.title} onEnter={() => open(t)} onFocus={() => p.onFocusTile?.(t)}
+    <StillCard focusKey={`${p.scope}::${t.id}`} href={openPath(t)} testId="tile" label={t.title} onEnter={() => open(t)} onFocus={() => { p.onFocusTile?.(t); prepareTile(t) }}
       image={t.backdrop ?? t.poster} priority={p.priority} fallbackName={t.title} title={t.title} meta={t.subtitle ?? t.year ?? undefined}
       progressPct={pct} watched={pct >= 100}
       available={!request && t.sources.some(s => s.playable_in_app)}

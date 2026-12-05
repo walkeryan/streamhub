@@ -25,6 +25,8 @@ import java.time.OffsetDateTime
  *
  * Surface (version [BRIDGE_VERSION]), page → TV, on `window.StreamHubTV`:
  *  - `play(json): boolean` — start native playback ([parseShellPlay]); false when refused.
+ *  - `prepare(json): boolean` — a title got focus: get ready to play it ([parseShellPrepare]). Nothing
+ *    is resolved, no stream starts and no play is counted; false when refused or nothing to prepare.
  *  - `signedOut(reason)` — the web app has no session any more; the shell returns to pairing.
  *  - `capabilities(): string` — JSON ([capabilitiesJson]).
  *  - `deliverToken(id, json)` — the answer to a token request (see WebTokenBroker).
@@ -203,6 +205,8 @@ fun capabilitiesJson(versionName: String, versionCode: Int, hdr: List<String>, v
     put("shell", versionName)
     put("version_code", versionCode)
     put("native_playback", true)
+    // `prepare(json)` exists: the page may call it when a title or a Continue Watching tile gets focus.
+    put("prepare", true)
     // The native player can shrink into picture-in-picture and send `miniPlayer` events.
     put("mini_player", miniPlayer)
     // The TV can listen through the remote's microphone (`voice_command` / `voice` messages).
@@ -309,3 +313,16 @@ fun imeEventJson(visible: Boolean): String = buildJsonObject {
     put("kind", "ime")
     put("visible", visible)
 }.toString()
+
+/**
+ * Reads `prepare(json)`: the same `{"v":1,"kind":"title","id",…}` shape as [parseShellPlay] (only
+ * `id` and `source_id` matter; the rest is checked the same way and ignored). Null for anything else:
+ * a room, a channel, a recording, catch-up or a buffered position has nothing to prepare (see
+ * PlaybackPrewarm.prewarmable), and nor does a request that already names its copy.
+ */
+fun parseShellPrepare(json: String): PlaybackRequest? {
+    val play = (parseShellPlay(json) as? ParsedPlay.Ok)?.play as? ShellPlay.Title ?: return null
+    val r = play.request
+    if (r.variantId != null || r.catchupProgrammeId != null || r.rewindAt != null || !(r.id.startsWith("tmdb:") || r.id.startsWith("lib:"))) return null
+    return PlaybackRequest(id = r.id, sourceId = r.sourceId)
+}
