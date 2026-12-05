@@ -31,7 +31,7 @@ android {
         applicationId = "com.streamhub.tv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 40
+        versionCode = 41
         versionName = "1.9.0"
     }
 
