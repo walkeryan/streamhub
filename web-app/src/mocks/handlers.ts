@@ -8,6 +8,7 @@ import {
 import { mockWatchlist, viewingHandlers, writeMockWatchlist } from './viewing'
 import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } from './requests'
 import { roomHandlers } from './rooms'
+import { analysisSwitches, mediaAnalysisHandlers, takeAnalysisSwitches } from './mediaAnalysis'
 import { recordingHandlers, withRecordingState, withRecordingStates } from './recordings'
 import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, secretRefused, setProfilePin } from './people'
 import { portrait, titleLogo } from './art'
@@ -39,7 +40,7 @@ const knownShelf = (entry: string): boolean => {
 const settingsFor = (request: Request) => {
   const manages = holds(request, 'system.manage')
   return {
-    ...settings, request_manager_configured: requestManagerConfigured(), home_shelves: manages ? homeShelves() : null, home_shelves_unknown: manages ? homeShelves().filter((e) => !knownShelf(e)) : null,
+    ...settings, ...analysisSwitches(), request_manager_configured: requestManagerConfigured(), home_shelves: manages ? homeShelves() : null, home_shelves_unknown: manages ? homeShelves().filter((e) => !knownShelf(e)) : null,
     // The household's address in the mock is a documentation one.
     home_public_address: manages ? settings.home_public_address : null, home_public_address_seen: manages && settings.home_public_address ? '198.51.100.23' : null,
   }
@@ -152,6 +153,7 @@ export const handlers = [
   // first: these also stand in for the checks the server makes on every request
   ...peopleHandlers,
   ...requestHandlers,
+  ...mediaAnalysisHandlers,
   // watch rooms (REST and the room socket)
   ...roomHandlers,
   // recordings, rules and playing a finished recording (before the general resolve handler below)
@@ -648,7 +650,7 @@ export const handlers = [
       if (kept.length > 24 || kept.some((e) => e.length > 200)) return HttpResponse.json({ code: 'validation_error', message: 'home_shelves takes at most 24 entries of at most 200 characters.' }, { status: 422 })
       sessionStorage.setItem(HOME_SHELVES, JSON.stringify(kept))
     }
-    settings = { ...settings, ...rest }
+    settings = { ...settings, ...takeAnalysisSwitches(rest) }
     return HttpResponse.json(settingsFor(request))
   }),
   http.put(`${B}/settings/tmdb_key`, () => { settings.tmdb_api_key_set = true; return new HttpResponse(null, { status: 204 }) }),

@@ -79,3 +79,33 @@
 .px-set-pane .theme-card.fx[data-focused='true'] { outline-color: var(--px-fill); box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); transform: none; }
 /* three themes to a row in the pane, as on a wide page */
 .px-set-pane .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+
+/* Previews & intros (components/MediaAnalysisSettings.tsx): two switches, then the background work's status */
+.px-ma-switches { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.8rem; }
+.px-ma-switches .toggle .label { font-size: 0.84rem; line-height: 1.35; }
+.px-set-pane .px-ma-switches .toggle { background: none; border-color: transparent; border-radius: 999px; padding-inline: 1.1rem; }
+.px-set-pane .px-ma-switches .toggle .label { color: var(--px-dim); }
+.px-set-pane .px-ma-switches .toggle.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); outline: none; box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); }
+.px-set-pane .px-ma-switches .toggle.fx[data-focused='true'] .label { color: color-mix(in srgb, var(--px-on-fill) 72%, transparent); }
+.px-set-pane .px-ma-switches .toggle.fx[data-focused='true']:not([aria-pressed='true']) .toggle-box { background: color-mix(in srgb, var(--px-on-fill) 25%, transparent); }
+.px-ma-status { display: flex; flex-direction: column; gap: 1.1rem; margin-top: 0.8rem; }
+.px-ma-kind { display: flex; flex-direction: column; gap: 0.4rem; }
+.px-ma-kind-head { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.95rem; }
+.px-ma-dim { color: var(--px-dim, var(--t-text-muted)); font-weight: 500; }
+.px-ma-bar, .px-ma-bar-skel { display: block; height: 0.3rem; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--t-text) 14%, transparent); }
+.px-ma-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--t-accent); transition: width var(--dur-fast, 0.2s) ease; }
+.px-ma-bar[data-off] > span { background: color-mix(in srgb, var(--t-text) 40%, transparent); }
+.px-ma-bar-inline { flex: 0 1 9rem; min-width: 5rem; }
+.px-ma-facts { display: flex; flex-direction: column; gap: 0.55rem; margin: 0; font-size: 0.9rem; }
+.px-ma-facts > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1rem; align-items: baseline; }
+.px-ma-facts dt { color: var(--px-dim, var(--t-text-muted)); font-weight: 600; }
+.px-ma-facts dd { margin: 0; min-width: 0; }
+.px-ma-facts dd[data-testid='ma-storage'] { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+.px-ma-warn { display: flex; align-items: center; gap: 0.5rem; }
+.px-ma-disclose { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+.px-ma-failure-list { list-style: none; margin: 0.3rem 0 0; padding: 0 1rem; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.88rem; }
+.px-ma-failure-list li { display: flex; flex-direction: column; gap: 0.1rem; }
+.px-ma-error { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 0.6rem; }
+@media (max-width: 720px) {
+  .px-ma-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+}
