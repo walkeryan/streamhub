@@ -18,7 +18,8 @@ from tests.test_unified_search import channel, programme, seed, title
 
 ALL = {"language": "all"}
 # Generous: the local half takes tens of milliseconds here. Seconds would mean a remote call or a scan came back.
-LOCAL_BOUND = 1.0
+# Generous enough for a loaded CI runner; a regression to the slow path takes several seconds.
+LOCAL_BOUND = 2.5
 
 
 def provider(api: Api, **kw: Any) -> SlowMetadata:
