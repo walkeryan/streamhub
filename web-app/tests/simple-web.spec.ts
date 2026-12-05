@@ -114,24 +114,24 @@ test.describe('on a phone', () => {
     await expect(page.getByTestId('active-filter')).toHaveCount(0)
   })
 
-  test('title page: Play and the glass buttons on one row, the rest in the ⋯ sheet, audio and version from it', async ({ page }) => {
+  test('title page: Play and the round buttons on one row, the rest in the ⋯ panel, audio and version from it', async ({ page }) => {
     await enter(page, '/title/tmdb%3Amovie%3A103')
-    const play = page.getByTestId('title-play'), list = page.getByRole('button', { name: 'My List', exact: true }), more = page.getByTestId('title-more')
-    // Resume: the minutes left are under the picture; the button keeps them in its label.
+    const play = page.getByTestId('title-play'), list = page.getByTestId('title-watchlist'), more = page.getByTestId('title-more')
+    // Resume: a phone shows the word; the button keeps the time left in its label.
     await expect(play).toContainText('Resume')
-    await expect(play).toHaveAttribute('aria-label', /Resume · \d+ min left/)
+    await expect(play).toHaveAttribute('aria-label', /Resume, (\d+h )?\d+m left/)
     const line = await middle(play)
     for (const button of [page.getByRole('button', { name: 'Start over', exact: true }), page.getByRole('button', { name: 'Mark watched', exact: true }), list, more]) {
       expect(Math.abs((await middle(button)) - line)).toBeLessThan(2)
     }
     // The seldom-used actions and the audio and version pickers are not on the page itself.
-    await expect(page.getByTestId('title-detail').getByRole('button', { name: /Trailer|favorites|Watch together/ })).toHaveCount(0)
+    await expect(page.getByTestId('title-detail').getByRole('button', { name: /favorites|Watch together/ })).toHaveCount(0)
     await expect(page.getByTestId('title-audio-tracks')).toHaveCount(0)
     expect(await fits(page)).toBe(true)
 
     await more.tap()
     const menu = page.getByTestId('title-more-menu')
-    await expect(menu.getByRole('menuitem')).toContainText(['Add to favorites', 'Audio · English · 5.1 · AC-3', 'Version · Plex', 'Show trailer'])
+    await expect(menu.getByRole('menuitem')).toContainText(['Add to favorites', 'Audio · English · 5.1 · AC-3', 'Version · Plex', 'Thumbs up', 'Thumbs down'])
     await menu.getByRole('menuitem', { name: 'Add to favorites', exact: true }).tap()
     await expect(menu.getByRole('menuitem', { name: 'Remove from favorites', exact: true })).toBeVisible()
     await menu.getByRole('menuitem', { name: /^Audio · / }).tap()
@@ -143,7 +143,7 @@ test.describe('on a phone', () => {
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).tap()
     await more.tap()
     await expect(menu.getByRole('menuitem', { name: 'Audio · French · Stereo · AAC', exact: true })).toBeVisible()
-    await menu.getByRole('button', { name: 'Close', exact: true }).tap()
+    await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
     await list.tap()
     await expect(list).toHaveAttribute('aria-pressed', 'true')
@@ -527,12 +527,12 @@ test('TV browser at 1920x1080: Movies shows three shelves on the first screen an
 
   await tv.page.goto('/title/tmdb%3Amovie%3A103')
   await expect(tv.page.getByTestId('title-play')).toHaveAttribute('data-focused', 'true')
-  await expect(tv.page.getByTestId('title-play')).toHaveText(/Resume · \d+ min left/)
-  // Icon-only glass buttons beside Play, reached with the remote; the focused one names itself.
+  await expect(tv.page.getByTestId('title-play')).toHaveText(/Resume · (\d+h )?\d+m left/)
+  // Round buttons beside Play, reached with the remote; the focused one opens into a pill with its name.
   await tv.page.keyboard.press('ArrowRight')
   await expect(tv.page.getByRole('button', { name: 'Start over', exact: true })).toHaveAttribute('data-focused', 'true')
-  await expect(tv.page.locator('.ds-glass-wrap:has([data-focused="true"]) .ds-glass-tip')).toHaveText('Start over')
-  for (let i = 0; i < 3; i++) await tv.page.keyboard.press('ArrowRight')
+  await expect(tv.page.locator('.ds-circle[data-focused="true"] .ds-circle-label')).toHaveText('Start over')
+  for (let i = 0; i < 4; i++) await tv.page.keyboard.press('ArrowRight')
   await expect(tv.page.getByTestId('title-more')).toHaveAttribute('data-focused', 'true')
   await tv.page.keyboard.press('Enter')
   await expect(tv.page.getByTestId('title-more-menu')).toBeVisible()
@@ -540,9 +540,6 @@ test('TV browser at 1920x1080: Movies shows three shelves on the first screen an
   await tv.page.keyboard.press('Escape')
   await expect(tv.page.getByTestId('title-more-menu')).toHaveCount(0)
   await expect(tv.page.getByTestId('title-more')).toHaveAttribute('data-focused', 'true')
-  // The picture sits beside the text, not a screen-width away from it.
-  const picture = (await tv.page.locator('.tp-pic-art').boundingBox())!, head = (await tv.page.getByRole('heading', { level: 1 }).boundingBox())!
-  expect(head.x - (picture.x + picture.width)).toBeLessThan(60)
   expect(await fits(tv.page)).toBe(true)
   await tv.context.close()
 })

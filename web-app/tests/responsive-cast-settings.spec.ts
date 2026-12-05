@@ -9,7 +9,7 @@ async function signedIn(page: Page) {
   }, profile)
 }
 
-test('title actions fit phones while a portrait keeps its normal poster size', async ({ page }) => {
+test('title actions fit phones', async ({ page }) => {
   await signedIn(page)
   await page.goto('/')
   await expect(page.getByTestId('home')).toBeVisible()
@@ -30,11 +30,6 @@ test('title actions fit phones while a portrait keeps its normal poster size', a
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    const poster = await page.locator('.tp-pic-art[data-shape="poster"]').boundingBox()
-    expect(poster).not.toBeNull()
-    const normalPosterWidth = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) * 9)
-    expect(poster!.width).toBeCloseTo(normalPosterWidth, 0)
-    expect(poster!.height / poster!.width).toBeCloseTo(1.5, 1)
     const edges = await page.locator('.tp-actions [data-focus-key]').evaluateAll((controls) => controls.map((control) => {
       const rect = control.getBoundingClientRect()
       return { left: rect.left, right: rect.right }

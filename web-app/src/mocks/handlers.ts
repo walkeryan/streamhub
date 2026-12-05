@@ -10,9 +10,13 @@ import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } fro
 import { roomHandlers } from './rooms'
 import { recordingHandlers, withRecordingState, withRecordingStates } from './recordings'
 import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, secretRefused, setProfilePin } from './people'
+import { portrait, titleLogo } from './art'
 import { feedAlternates, sportsChannels, sportsEvents, sportsNetworks } from './sports'
 
 const B = '/api/v1'
+/** The fixture cast of every title, and their mock person ids (72 is the long-standing Casey Vale fixture). */
+export const MOCK_CAST = ['Mara Ellison', 'Theo Okafor', 'Junko Hale', 'Luis Ferreira', 'Ines Varga', 'Kofi Mensah']
+const castId = (name: string) => String(80 + MOCK_CAST.indexOf(name))
 const lineupKey = (id: string) => `mock.lineup.${id}`
 function lineup(profile: string): { order: string[]; hidden: string[] } {
   const raw = sessionStorage.getItem(lineupKey(profile))
@@ -329,7 +333,7 @@ export const handlers = [
     const shown = { titles: hits.slice(0, cap('titles', 40)).map(annotate), channels: chans.slice(0, cap('channels', 12)), programmes: broadcasts.slice(0, cap('programmes', 24)) }
     return HttpResponse.json({
       results: shown.titles,
-      actors: discover && 'casey vale'.includes(q) ? [{ id: '72', name: 'Casey Vale' }] : [],
+      actors: !discover ? [] : 'casey vale'.includes(q) ? [{ id: '72', name: 'Casey Vale' }] : MOCK_CAST.filter((n) => n.toLowerCase().includes(q)).map((name) => ({ id: castId(name), name })),
       services: 'netflix'.includes(q) ? [{ id: 'netflix', name: 'Netflix' }] : [],
       play_here: shown.titles.filter((t) => t.sources.some((s) => s.playable_in_app)),
       open_in_app: shown.titles.filter((t) => t.sources.length > 0 && !t.sources.some((s) => s.playable_in_app)),
@@ -373,7 +377,9 @@ export const handlers = [
     const show = seed.kind === 'show' && a.sources.length > 0
     return HttpResponse.json({
       ...a, overview: seed.overview, genres: seed.genres, runtime_min: seed.runtime,
-      cast: ['Mara Ellison', 'Theo Okafor', 'Junko Hale', 'Luis Ferreira', 'Ines Varga', 'Kofi Mensah'].map((name, i) => ({ name, character: ['Lead', 'Rival', 'Mentor', 'Stranger', 'Harbor Master', 'Ferryman'][i] ?? '', photo: null })),
+      cast: MOCK_CAST.map((name, i) => ({ name, character: ['Lead', 'Rival', 'Mentor', 'Stranger', 'Harbor Master', 'Ferryman'][i] ?? '', photo: i < 5 ? portrait(name) : null })),
+      // A clear logo for the films (TMDB's images.logos); series keep their name in type, as when TMDB has none.
+      logo: seed.kind === 'movie' ? titleLogo(t.title) : null,
       seasons: show ? seasonsOf(seed.n) : [], episodes: show ? episodesOf(seed.n, 1) : [],
       content_rating: seed.kind === 'show' ? 'TV-14' : 'PG-13', release_date: `${seed.year}-03-14`,
       request_seasons: seed.kind === 'show' && a.requestable ? [1, 2, 3] : [],
@@ -418,7 +424,12 @@ export const handlers = [
     const profile = profiles.find((p) => p.id === currentProfileId(request))
     const allowedAudio = !language || language === 'all' || language.split(',').includes('eng')
     let list = titles.filter((t) => t.kind === kind && (!year || t.year === Number(year)))
-    if (u.searchParams.has('actor')) list = list.filter(t => u.searchParams.get('actor') === '72' && t.id === 'tmdb:movie:101')
+    const actor = u.searchParams.get('actor')
+    if (actor) {
+      const n = Number(actor) - 80
+      // A fixture cast member is in every other title, from a different starting point each.
+      list = actor === '72' ? list.filter(t => t.id === 'tmdb:movie:101') : n >= 0 && n < MOCK_CAST.length ? [...titles, ...unavailable].filter((t, i) => t.kind === kind && (i + n) % 2 === 0) : []
+    }
     if (u.searchParams.has('service')) list = list.filter(t => u.searchParams.get('service') === 'netflix' && t.sources.some(s => s.source_id === 's_nf'))
     if (sort === 'rating') list = [...list].sort((a,b) => (b.rating ?? 0) - (a.rating ?? 0))
     if (sort === 'newest') list = [...list].sort((a,b) => (b.year ?? 0) - (a.year ?? 0))

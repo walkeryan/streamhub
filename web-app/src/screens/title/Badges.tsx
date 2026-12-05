@@ -46,15 +46,17 @@ export function QualityBadges({ quality, fallback }: { quality?: MediaQuality | 
 
 /** Rotten Tomatoes calls a score of 60% or more fresh. */
 export const FRESH_AT = 60
-/** The scores a title page shows, in this order. Letterboxd, Trakt and TMDB stay in the API. */
-const SHOWN = ['rt_critics', 'rt_audience', 'imdb', 'metacritic'] as const
+/** The scores a title page shows, in this order (IMDb first, as a TV's title page reads). Letterboxd and Trakt stay in the API. */
+const SHOWN = ['imdb', 'rt_critics', 'rt_audience', 'metacritic', 'tmdb'] as const
 
-export function shownRatings(ratings: TitleRating[] | null | undefined): TitleRating[] {
+/** The shown scores. TMDB's own vote (`fallbackTmdb`, the tile's rating) stands in when MDBList has no TMDB score. */
+export function shownRatings(ratings: TitleRating[] | null | undefined, fallbackTmdb?: number | null): TitleRating[] {
   const by = new Map((ratings ?? []).map((r) => [r.source, r]))
+  if (!by.has('tmdb') && fallbackTmdb && by.size) by.set('tmdb', { source: 'tmdb', value: fallbackTmdb, max: 10 })
   return SHOWN.flatMap((source) => by.get(source) ?? [])
 }
 
-const fmt = (r: TitleRating) => (r.max === 100 ? String(Math.round(r.value)) : r.value.toFixed(1))
+const fmt = (r: TitleRating) => (r.max === 100 && r.source !== 'tmdb' ? String(Math.round(r.value)) : (r.max === 100 ? r.value / 10 : r.value).toFixed(1))
 
 /** A tomato (fresh) or a splat (rotten); a full or a tipped bucket of popcorn. Drawn here, at text size. */
 function Mark({ source, fresh }: { source: string; fresh: boolean }) {
@@ -70,6 +72,7 @@ function Mark({ source, fresh }: { source: string; fresh: boolean }) {
 /** Metacritic's own colours: green from 61, yellow from 40, red below. */
 const metaBand = (v: number) => (v >= 61 ? 'good' : v >= 40 ? 'mixed' : 'bad')
 
+/** One compact line of scores: a small mark, then the number. The source is in each item's accessible name. */
 export function Scores({ ratings }: { ratings: TitleRating[] }) {
   if (!ratings.length) return null
   return (
@@ -82,21 +85,50 @@ export function Scores({ ratings }: { ratings: TitleRating[] }) {
           const label = `Rotten Tomatoes ${who} ${value}%, ${fresh ? 'fresh' : 'rotten'}`
           return (
             <li key={r.source} className="tp-score" data-source={r.source} data-fresh={fresh} aria-label={label} title={label}>
-              <Mark source={r.source} fresh={fresh} /><b>{value}%</b><small>{r.source === 'rt_critics' ? 'Rotten Tomatoes' : 'Audience'}</small>
+              <Mark source={r.source} fresh={fresh} /><b>{value}%</b>
             </li>
           )
         }
         if (r.source === 'imdb') return (
           <li key={r.source} className="tp-score" data-source="imdb" aria-label={`IMDb ${value} out of 10`} title={`IMDb ${value} out of 10`}>
-            <span className="tp-score-imdb" aria-hidden="true">IMDb</span><b>{value}</b>
+            <span className="tp-score-box tp-score-imdb" aria-hidden="true">IMDb</span><b>{value}</b>
+          </li>
+        )
+        if (r.source === 'tmdb') return (
+          <li key={r.source} className="tp-score" data-source="tmdb" aria-label={`TMDB ${value} out of 10`} title={`TMDB ${value} out of 10`}>
+            <span className="tp-score-box tp-score-tmdb" aria-hidden="true">TMDB</span><b>{value}</b>
           </li>
         )
         return (
           <li key={r.source} className="tp-score" data-source="metacritic" aria-label={`Metacritic ${value} out of 100`} title={`Metacritic ${value} out of 100`}>
-            <b className="tp-score-meta" data-band={metaBand(r.value)}>{value}</b><small>Metacritic</small>
+            <b className="tp-score-meta" data-band={metaBand(r.value)}>{value}</b>
           </li>
         )
       })}
     </ul>
   )
+}
+
+/** The picture of the copy that plays, in one chip's words: "4K Dolby Vision", "1080p HDR10", "720p". */
+export function videoChip(q: MediaQuality | null | undefined, fallback?: string | null): string | null {
+  const res = q?.resolution ? RESOLUTION[q.resolution]?.[0] : null
+  const range = q?.dynamic_range ? RANGE[q.dynamic_range] : null
+  const text = [res, range].filter(Boolean).join(' ')
+  return text || fallback || null
+}
+
+const CODEC_SHORT: Record<string, string> = { ac3: 'AC3', eac3: 'EAC3', aac: 'AAC', dts: 'DCA', truehd: 'TrueHD', flac: 'FLAC', opus: 'Opus', mp3: 'MP3', mp2: 'MP2', vorbis: 'Vorbis' }
+
+/** The sound that plays, as "English (DCA 7.1)": the track's language, then its codec and layout. */
+export function audioChip(track: { language?: string; codec?: string | null; channels?: number | null } | undefined, languageName: (code: string) => string, q?: MediaQuality | null): string | null {
+  if (track) {
+    const lang = !track.language || track.language === 'und' ? 'Unknown' : languageName(track.language)
+    const codec = track.codec ? CODEC_SHORT[track.codec] ?? track.codec.toUpperCase() : null
+    const layout = track.channels ? LAYOUT[track.channels] ?? (track.channels === 2 ? 'Stereo' : track.channels === 1 ? 'Mono' : `${track.channels}ch`) : null
+    const inner = [codec, layout].filter(Boolean).join(' ')
+    return inner ? `${lang} (${inner})` : lang
+  }
+  if (q?.atmos) return 'Dolby Atmos'
+  if (q?.audio_channels && LAYOUT[q.audio_channels]) return `${LAYOUT[q.audio_channels]} surround`
+  return null
 }

@@ -50,3 +50,16 @@ export function matchupArt(seed: string): string {
   for (let i = 0; i < 40; i++) sparks += `<circle cx="${(560 + (r() - 0.5) * 260).toFixed(0)}" cy="${(250 + (r() - 0.5) * 300).toFixed(0)}" r="${(1 + r() * 2.5).toFixed(1)}" fill="hsl(${30 + r() * 20} 95% ${60 + r() * 25}%)" opacity="${(0.4 + r() * 0.6).toFixed(2)}"/>`
   return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 630" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1220"/><stop offset=".62" stop-color="#121a28"/><stop offset="1" stop-color="#1d3a24"/></linearGradient><radialGradient id="l"><stop offset="0" stop-color="#cfd8e6" stop-opacity=".55"/><stop offset="1" stop-color="#cfd8e6" stop-opacity="0"/></radialGradient><radialGradient id="g"><stop offset="0" stop-color="#ffb35c" stop-opacity=".5"/><stop offset="1" stop-color="#ffb35c" stop-opacity="0"/></radialGradient></defs><rect width="1120" height="630" fill="url(#n)"/><circle cx="150" cy="90" r="120" fill="url(#l)"/><circle cx="970" cy="90" r="120" fill="url(#l)"/><ellipse cx="300" cy="270" rx="230" ry="190" fill="#5c6b80" opacity=".35"/><ellipse cx="820" cy="270" rx="230" ry="190" fill="#7b8698" opacity=".35"/><circle cx="560" cy="270" r="170" fill="url(#g)"/>${sparks}</svg>`)
 }
+
+/** A film's clear logo for mock mode: its name in heavy display type on a transparent ground. */
+export function titleLogo(title: string): string {
+  const t = title.replace(/&/g, '&amp;').toUpperCase()
+  const size = t.length > 12 ? 70 : 96
+  return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200"><text x="0" y="150" font-family="Impact,'Arial Black',Inter,sans-serif" font-weight="900" font-size="${size}" letter-spacing="2" fill="#f4f6f8" stroke="#0004" stroke-width="2">${t}</text></svg>`)
+}
+
+/** A stand-in head-and-shoulders portrait (no real person): a soft silhouette on a coloured ground. */
+export function portrait(name: string): string {
+  const seed = hash(name), hue = seed % 360, skin = 20 + (seed % 25), lit = 52 + (seed % 22)
+  return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="hsl(${hue} 45% 48%)"/><circle cx="100" cy="118" r="52" fill="hsl(${skin} 40% ${lit}%)"/><path d="M100 60c-34 0-54 20-54 46 10-14 30-22 54-22s44 8 54 22c0-26-20-46-54-46z" fill="hsl(${(hue + 180) % 360} 25% 22%)"/><path d="M20 300c4-60 40-96 80-96s76 36 80 96z" fill="hsl(${(hue + 200) % 360} 30% 18%)"/></svg>`)
+}

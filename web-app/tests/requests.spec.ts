@@ -71,12 +71,12 @@ test('keyboard only: request a movie, see it approved, open the notice when it a
   // Request is the primary action and takes focus; afterwards the page shows the state instead.
   const request = page.getByTestId('title-request')
   await expect(request).toHaveAttribute('data-focused', 'true')
-  await expect(request).toHaveClass(/btn-primary/)
+  await expect(request).toHaveClass(/ds-circle-pill/)
   await expect(page.getByTestId('title-play')).toHaveCount(0)
   await page.keyboard.press('Enter')
   await expect(titlePhase(page)).toHaveText('Requested')
   await expect(request).toHaveCount(0)
-  await expect(focused(page)).toHaveAttribute('aria-label', 'My List')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Add to My List')
 
   // My requests lists it; a viewer gets no approval controls.
   await more(page, 'nav-requests')
