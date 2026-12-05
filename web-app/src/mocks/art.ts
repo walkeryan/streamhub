@@ -53,9 +53,12 @@ export function matchupArt(seed: string): string {
 
 /** A film's clear logo for mock mode: its name in heavy display type on a transparent ground. */
 export function titleLogo(title: string): string {
-  const t = title.toUpperCase().replace(/&/g, '&amp;')
-  const size = t.length > 12 ? 70 : 96
-  return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200"><text x="0" y="150" font-family="Impact,'Arial Black',Inter,sans-serif" font-weight="900" font-size="${size}" letter-spacing="2" fill="#f4f6f8" stroke="#0004" stroke-width="2">${t}</text></svg>`)
+  // Heavy capitals in a tight box, as a real clear logo is cut; a long name on two lines.
+  const words = title.toUpperCase().split(' ')
+  const lines = title.length > 9 && words.length > 1 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [words.join(' ')]
+  const size = 120, w = Math.round(Math.max(...lines.map((l) => l.length)) * size * 0.66), h = Math.round(size * 0.92 * lines.length)
+  const text = lines.map((l, i) => `<text x="0" y="${Math.round(size * (0.84 + 0.92 * i))}" textLength="${w}" lengthAdjust="spacingAndGlyphs" font-family="Impact,'Arial Black',Inter,sans-serif" font-weight="900" font-size="${size}" fill="#f4f6f8">${l.replace(/&/g, '&amp;')}</text>`).join('')
+  return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">${text}</svg>`)
 }
 
 /** A stand-in head-and-shoulders portrait (no real person): a soft silhouette on a coloured ground. */

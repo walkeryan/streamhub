@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
@@ -6,13 +6,12 @@ import {
 } from '../api/hooks'
 import { api, ok } from '../api/client'
 import type { EpisodeTile, PlaybackOption, Room, SourceBadge } from '../api/types'
-import { Attribution, Button, Chip, Crossfade, ErrorState, Modal, Skeleton } from '../components/ui'
+import { Attribution, Button, Chip, ErrorState, Modal } from '../components/ui'
 import { HRow, Icon, Section, SectionHeader, type OverflowItem } from '../ds'
 import { CircleAction, ProgressRing } from '../ds/CircleAction'
-import { Clock } from '../ds/Clock'
-import { useArtTint } from '../ds/ArtTint'
+import { useArtTint } from '../ds/pageTint'
+import { creditLine, useTitleExtras, type TitleMetadata, type TitleReview, type TitleVideo } from '../api/titleExtras'
 import { useMediaActions } from '../api/mediaActions'
-import { useCastTiles } from '../api/person'
 import { SavedScenes } from '../components/ViewingScenes'
 import { OfflineEpisodeAction } from '../components/OfflineEpisodes'
 import { CatalogPicker } from '../components/CatalogPicker'
@@ -33,8 +32,10 @@ import { useUi } from '../store/ui'
 import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
 import { handOff, inShell } from '../shell'
-import { ActivityLine, ActivityRow, CastRow, EpisodeCard, PosterRow, SimilarRow } from './title/Sections'
-import { Scores, audioChip, qualitySummary, shownRatings, videoChip } from './title/Badges'
+import { ActivityLine, ActivityRow, CastMoreRow, CastRow, EpisodeCard, ExtrasRow, ReviewsRow, SimilarRow, StudioRow, personPath } from './title/Sections'
+import { AfterFirstPaint, TitleFrame, TitlePreviewBody } from './title/Preview'
+import { sizedBackdrop, titleSeed } from './title/seed'
+import { Scores, audioChip, qualitySummary, shownRatings, subtitleChip, videoChip } from './title/Badges'
 
 /** Seasons shown as chips; a series with more gets one drop-down. */
 const MAX_SEASON_CHIPS = 8
@@ -84,6 +85,8 @@ function TitleDetails({ id }: { id: string }) {
   const [picker, setPicker] = useState<null | 'play'>(params.get('choose') ? 'play' : null)
   // The ⋯ More Actions panel and the household activity panel, both from the right edge.
   const [panel, setPanel] = useState<null | 'more' | 'activity'>(null)
+  // A review opened from Ratings & Reviews, read in full in a panel.
+  const [review, setReview] = useState<TitleReview | null>(null)
   // A clear logo that failed to load: the name in type instead.
   const [logoBroken, setLogoBroken] = useState<string | null>(null)
   useEffect(() => {
@@ -127,11 +130,16 @@ function TitleDetails({ id }: { id: string }) {
   const activity = useTitleActivity(extrasId)
   const similar = useSimilarTitles(extrasId)
   useAdaptiveAccent(parent?.show?.backdrop ?? t?.backdrop ?? t?.poster)
-  // The page colour comes from the picture behind it (computed once per picture, then cached).
-  const pageArt = t?.backdrop ?? parent?.show?.backdrop ?? t?.poster
-  const tint = useArtTint(pageArt)
+  // The page colour comes from the picture behind it (computed once per picture, then cached), and is read
+  // from what the opening tile knew while the detail loads.
+  const seed = titleSeed(id)
+  const rawArt = t ? t.backdrop ?? parent?.show?.backdrop ?? t.poster : seed?.backdrop ?? seed?.poster
+  const pageArt = sizedBackdrop(rawArt)
+  const tint = useArtTint(rawArt)
+  // Directors, studios, extras and reviews: shown once the hub carries them (api/titleExtras.ts).
+  const meta = (t ?? {}) as TitleMetadata
+  const extras = useTitleExtras(extrasId, !!t)
   const castNames = (t?.cast?.length ? t.cast : nested ? showQ.data?.cast ?? [] : []).flatMap((c) => (c.name ? [c.name] : []))
-  const castTiles = useCastTiles(t && t.kind !== 'channel' ? castNames : [], [extrasId ?? '', id])
   // Thumbs up and down for this profile: read when the More Actions panel opens.
   const rating = useMediaActions(t ?? { id, kind: 'movie', title: '', sources: [], is_favorite: false }, panel === 'more' && !!t && t.kind !== 'channel')
 
@@ -177,7 +185,7 @@ function TitleDetails({ id }: { id: string }) {
   }, !!up)
 
   if (error) return <div className="page-pad"><ErrorState error={error} onRetry={() => void refetch()} /></div>
-  if (!t) return <div className="page-pad flex gap-8"><Skeleton style={{ width: '23.5rem', aspectRatio: '16 / 9' }} /><div className="flex-1 flex flex-col gap-3"><Skeleton style={{ height: '3rem', width: '60%' }} /><Skeleton style={{ height: '8rem' }} /></div></div>
+  if (!t) return <TitleFrame tint={tint} art={pageArt} loaded={false}><TitlePreviewBody seed={seed} /></TitleFrame>
 
   const onWatchlist = (watchlist.data ?? []).some((w) => w.id === t.id)
   const pct = t.progress_pct ?? 0
@@ -259,6 +267,11 @@ function TitleDetails({ id }: { id: string }) {
     if (inShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
     const name = parent?.show?.title ?? t.title
     window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} ${t.year ?? ''} trailer`)}`, '_blank', 'noopener')
+  }
+  // A trailer or extra from Trailers & Extras: its page on its site (the TV hands trailers to its YouTube app).
+  const openVideo = (v: TitleVideo) => {
+    if (inShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
+    window.open(v.url, '_blank', 'noopener')
   }
   const watchTogether = async () => {
     if (startingRoom) return
@@ -348,27 +361,24 @@ function TitleDetails({ id }: { id: string }) {
   const logo = nested ? showQ.data?.logo ?? null : t.logo ?? null
   const heading = showTitle ?? t.title
   const mark = logo && logoBroken !== logo
-    ? <><img className="tp-logo-img" src={logo} alt="" onError={() => setLogoBroken(logo)} /><span className="sr-only">{heading}</span></>
+    ? <><img className="tp-logo-img" src={logo} alt="" fetchPriority="high" onError={() => setLogoBroken(logo)} /><span className="sr-only">{heading}</span></>
     : <span className="tp-logo-text">{heading}</span>
   const year = t.release_date && t.kind === 'episode' ? formatDate(t.release_date) : t.year ? String(t.year) : formatDate(t.release_date)
   const runtime = runtimeText(t.runtime_min)
   const genres = (t.genres?.length ? t.genres : nested ? showQ.data?.genres ?? [] : []).slice(0, 2).join(', ')
   const starring = cast.flatMap((c) => (c.name ? [c.name] : [])).slice(0, 4)
+  const credit = creditLine(meta.crew) ?? (starring.length ? `Starring ${starring.join(', ')}` : null)
   // The right end of the actions line: the picture, the sound (and later subtitles) of the copy that plays.
   const video = t.kind === 'channel' ? null : videoChip(media ?? trackOption?.media_quality, badgeQuality)
   const sound = t.kind === 'channel' ? null : audioChip(playing, languageName, media)
+  const subs = t.kind === 'channel' ? null : subtitleChip((media as { subtitles?: { language: string; codec?: string; forced: boolean }[] | null } | null)?.subtitles, languageName)
   const resume = canPlay && inProgress && t.kind !== 'channel'
   const leftText = left ? `${left >= 60 ? runtimeText(left) : `${left}m`} left` : null
   const entries = activity.data?.entries ?? []
   const crumbs = (t.kind === 'episode' && (parent?.season || parent?.episode_number != null)) || (t.kind === 'season' && episodes.length > 0)
 
   return (
-    <div data-testid="title-detail" className="tp" data-kind={t.kind} data-tinted={tint ? 'true' : 'false'} style={tint ? { '--tp-tint': tint } as CSSProperties : undefined}>
-      <div className="tp-bg" aria-hidden="true">
-        <div className="tp-art"><Crossfade src={pageArt} priority /></div>
-        <div className="tp-veil" />
-      </div>
-      <Clock className="tp-clock" />
+    <TitleFrame kind={t.kind} tint={tint} art={pageArt} loaded>
       <div className="tp-page">
         <div className="tp-hero">
           {showId && showTitle ? (
@@ -399,10 +409,10 @@ function TitleDetails({ id }: { id: string }) {
           </p>
           <Scores ratings={scores} />
           {t.overview && <p className="tp-overview">{t.overview}</p>}
-          {starring.length > 0 && <p className="tp-credit" data-testid="title-starring">Starring {starring.join(', ')}</p>}
+          {credit && <p className="tp-credit" data-testid="title-starring">{credit}</p>}
 
           <div className="tp-actrow">
-            <FocusGroup focusKey="title:actions" className="tp-actions" preferred="title:play">
+            <FocusGroup focusKey="title:actions" className="tp-actions ds-circle-row" preferred="title:play">
               {(canPlay || handoff.length > 0) && (
                 <CircleAction pill focusKey="title:play" testId="title-play" className="tp-play" onEnter={primary}
                   label={resume && leftText ? `Resume, ${leftText}` : playLabel}
@@ -426,7 +436,7 @@ function TitleDetails({ id }: { id: string }) {
                 <CircleAction focusKey="title:more" icon="dots" label="More actions" text="More" expanded={panel === 'more'} popup="dialog" onEnter={() => setPanel('more')} testId="title-more" />
               )}
             </FocusGroup>
-            {(video || sound) && (
+            {(video || sound || subs) && (
               <FocusGroup focusKey="title:formats" className="tp-formats" label="Picture and sound">
                 {video && (choosable
                   ? <Focusable focusKey="title:fmt:video" className="tp-fmt" label={`Picture ${video}. Choose the version`} onEnter={() => setPicker('play')} data-testid="title-format-video"><span>{video}</span></Focusable>
@@ -434,6 +444,7 @@ function TitleDetails({ id }: { id: string }) {
                 {sound && (choosable
                   ? <Focusable focusKey="title:fmt:audio" className="tp-fmt" label={`Audio ${sound}. Choose the audio`} onEnter={() => setPicker('play')} data-testid="title-format-audio"><Icon name="volume" /><span>{sound}</span></Focusable>
                   : <span className="tp-fmt" data-testid="title-format-audio"><Icon name="volume" /><span>{sound}</span></span>)}
+                {subs && <span className="tp-fmt" data-testid="title-format-subtitles"><Icon name="cc" /><span>{subs}</span></span>}
               </FocusGroup>
             )}
           </div>
@@ -471,11 +482,17 @@ function TitleDetails({ id }: { id: string }) {
           </Section>
         )}
 
-        <CastRow cast={cast} onOpen={(c) => go(`/person/${encodeURIComponent(c.name)}`, { state: { photo: c.photo ?? null, character: c.character || null } })} />
-        {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <SavedScenes id={id} />}
-        <SimilarRow tiles={similar.data?.tiles ?? []} />
-        <PosterRow title="More From This Cast" tiles={castTiles} scope="castmore" testId="title-cast-more" />
-        <div className="tp-attribution"><Attribution text={t.attribution || 'Availability data by JustWatch'} /></div>
+        <CastRow cast={cast} onOpen={(c) => go(personPath(c.name, c.id), { state: { photo: c.photo ?? null, character: c.character || null } })} />
+        {/* The rows below the first screen mount after its first paint (only this part renders then). */}
+        <AfterFirstPaint>{() => <>
+          <ReviewsRow reviews={extras.data?.reviews ?? []} onOpen={setReview} />
+          {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <SavedScenes id={id} />}
+          <ExtrasRow videos={extras.data?.videos ?? []} onOpen={openVideo} />
+          <SimilarRow tiles={similar.data?.tiles ?? []} />
+          {t.kind !== 'channel' && <CastMoreRow names={castNames} exclude={[extrasId ?? '', id]} />}
+          {meta.studios?.[0] && <StudioRow studio={meta.studios[0]} kind={t.kind === 'movie' || t.kind === 'vod' ? 'movies' : 'shows'} exclude={showId ?? id} />}
+          <div className="tp-attribution"><Attribution text={t.attribution || 'Availability data by JustWatch'} /></div>
+        </>}</AfterFirstPaint>
       </div>
 
       <Modal open={panel === 'more'} onClose={() => setPanel(null)} title="More Actions" firstFocusKey={`title:menu:${(menu.find((m) => !m.disabled) ?? menu[0])?.key ?? ''}`} variant="panel" testId="title-more-panel">
@@ -490,7 +507,14 @@ function TitleDetails({ id }: { id: string }) {
         </FocusGroup>
       </Modal>
 
-      <Modal open={panel === 'activity'} onClose={() => setPanel(null)} title="Activity" firstFocusKey="title:activity:close" variant="panel">
+      <Modal open={review !== null} onClose={() => setReview(null)} title={review ? `Review by ${review.username || review.author}` : 'Review'} firstFocusKey="title:review:close" variant="panel" testId="title-review-panel">
+        {review && <div className="tp-review-full">
+          {review.rating != null && <p className="tp-review-score">★ {(review.rating / 2).toFixed(1)} / 5</p>}
+          <p>{review.content}</p>
+        </div>}
+        <div className="lib-actions"><Button focusKey="title:review:close" ghost onEnter={() => setReview(null)}>Close</Button></div>
+      </Modal>
+      <Modal open={panel === 'activity'} onClose={() => setPanel(null)} title="Activity" firstFocusKey="title:activity:close" variant="panel" testId="title-activity-panel">
         <ActivityRow entries={entries} bare />
         <div className="lib-actions"><Button focusKey="title:activity:close" ghost onEnter={() => setPanel(null)}>Close</Button></div>
       </Modal>
@@ -551,6 +575,6 @@ function TitleDetails({ id }: { id: string }) {
           <Button focusKey="reqpick:cancel" ghost onEnter={() => setSeasonPick(null)}>Cancel</Button>
         </div>
       </Modal>
-    </div>
+    </TitleFrame>
   )
 }

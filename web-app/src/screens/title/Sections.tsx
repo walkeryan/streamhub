@@ -1,9 +1,13 @@
+import { useCallback } from 'react'
 import type { CastMember, EpisodeTile, Tile, TitleActivityEntry } from './types'
+import { useStudioTiles, type Studio, type TitleReview, type TitleVideo } from '../../api/titleExtras'
+import { useCastTiles } from '../../api/person'
 import { Focusable } from '../../nav/Focusable'
 import { SafeImg, initialsOf } from '../../components/SafeImg'
 import { Avatar } from '../../components/Avatar'
 import { MediaCardActions } from '../../components/CardActions'
-import { MediaTile, openPath } from '../../components/Tile'
+import { MediaTile, openPath, useOpenTile } from '../../components/Tile'
+import { preloadTitleArt, seedTitle } from './seed'
 import { ProgressBar } from '../../components/ui'
 import { HRow, Section, StillCard, nameGradient as gradient } from '../../ds'
 
@@ -60,15 +64,15 @@ export function ActivityRow({ entries, bare }: { entries: TitleActivityEntry[]; 
 }
 
 /** Cast & Crew: big round faces, the name, the part. OK on a face opens that person's page. */
-export function CastRow({ cast, onOpen }: { cast: CastMember[]; onOpen: (member: CastMember & { name: string }) => void }) {
-  const people = cast.filter((c): c is CastMember & { name: string } => !!c.name).slice(0, 20)
+export function CastRow({ cast, onOpen }: { cast: (CastMember & { id?: string | null })[]; onOpen: (member: CastMember & { name: string; id?: string | null }) => void }) {
+  const people = cast.filter((c): c is CastMember & { name: string; id?: string | null } => !!c.name).slice(0, 20)
   if (!people.length) return null
   return (
     <Section className="tp-section tp-cast-section" title="Cast & Crew" label="Cast and crew" testId="title-cast">
       <HRow focusKey="title:cast" className="tp-cast-row">
         {people.map((c, i) => (
           <Focusable key={`${c.name}:${i}`} focusKey={`cast:${i}`} className="tp-cast" role="link" label={c.character ? `${c.name} as ${c.character}` : c.name} onEnter={() => onOpen(c)}
-            href={`/person/${encodeURIComponent(c.name)}`}>
+            href={personPath(c.name, c.id)}>
             <div className="tp-cast-photo">
               <SafeImg className="art" src={c.photo} alt="" loading="lazy" fallback={<span className="tp-cast-initials" style={{ background: gradient(c.name) }}>{initialsOf(c.name)}</span>} />
             </div>
@@ -79,6 +83,11 @@ export function CastRow({ cast, onOpen }: { cast: CastMember[]; onOpen: (member:
       </HRow>
     </Section>
   )
+}
+
+/** A person's page: by name (looked up), with the hub's id when the cast entry carries one. */
+export function personPath(name: string, id?: string | null): string {
+  return `/person/${encodeURIComponent(name)}${id ? `?id=${encodeURIComponent(id)}` : ''}`
 }
 
 /** "Activity by you and Alex": the household's faces, overlapped, and who they are. OK opens the detail. */
@@ -98,24 +107,81 @@ export function ActivityLine({ entries, onOpen }: { entries: TitleActivityEntry[
   )
 }
 
-/** A row of posters with the name and year under each (More Like This, More From This Cast). */
-export function PosterRow({ title, tiles, scope, testId }: { title: string; tiles: Tile[]; scope: string; testId: string }) {
+/**
+ * A row of posters with the name and year under each (More Like This, More From This Cast, a person's titles).
+ * A poster that takes focus starts fetching its page's backdrop and logo; one that is opened leaves what it
+ * knows for that page's first frame (seed.ts).
+ */
+export function PosterRow({ title, tiles, scope, testId, focusKey }: { title: string; tiles: Tile[]; scope: string; testId: string; focusKey?: string }) {
+  const open = useOpenTile()
+  const openSeeded = useCallback((t: Tile) => { seedTitle(t); open(t) }, [open])
   if (!tiles.length) return null
   return (
     <Section className="tp-section" title={title} testId={testId}>
-      <HRow focusKey={`title:${scope}`} className="tp-similar-row">
-        {tiles.map(t => <MediaTile key={t.id} tile={t} scope={scope} mark="availability" captionBelow />)}
+      <HRow focusKey={focusKey ?? `title:${scope}`} className="tp-similar-row">
+        {tiles.map(t => <MediaTile key={t.id} tile={t} scope={scope} mark="availability" captionBelow onFocusTile={preloadTitleArt} onOpen={openSeeded} />)}
       </HRow>
     </Section>
   )
 }
 
+/** More From This Cast: the films and series of the first three people (asked for only once this row mounts). */
+export function CastMoreRow({ names, exclude }: { names: string[]; exclude: string[] }) {
+  const tiles = useCastTiles(names, exclude)
+  return <PosterRow title="More From This Cast" tiles={tiles} scope="castmore" testId="title-cast-more" />
+}
+
+/** More From <studio>: once the hub names a title's studios. */
+export function StudioRow({ studio, kind, exclude }: { studio: Studio; kind: 'movies' | 'shows'; exclude: string }) {
+  const tiles = useStudioTiles(studio, kind, exclude)
+  return <PosterRow title={`More From ${studio.name}`} tiles={tiles} scope="studio" testId="title-studio" />
+}
+
 export function SimilarRow({ tiles }: { tiles: Tile[] }) {
-  if (!tiles.length) return null
+  return <PosterRow title="More Like This" tiles={tiles} scope="similar" testId="title-similar" />
+}
+
+/** Ratings & Reviews: one card per review, the reviewer, when, their score and the start of what they wrote. */
+export function ReviewsRow({ reviews, onOpen }: { reviews: TitleReview[]; onOpen: (r: TitleReview) => void }) {
+  if (!reviews.length) return null
   return (
-    <Section className="tp-section" title="More Like This" testId="title-similar">
-      <HRow focusKey="title:similar" className="tp-similar-row">
-        {tiles.map(t => <MediaTile key={t.id} tile={t} scope="similar" mark="availability" captionBelow />)}
+    <Section className="tp-section" title="Ratings & Reviews" testId="title-reviews">
+      <HRow focusKey="title:reviews" className="tp-review-row">
+        {reviews.map((r) => {
+          const when = r.created_at ? new Date(r.created_at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : null
+          return (
+            <Focusable key={r.id} focusKey={`review:${r.id}`} className="tp-review" label={`Review by ${r.author}${r.rating != null ? `, ${r.rating} out of 10` : ''}`} onEnter={() => onOpen(r)} data-testid="review">
+              <div className="tp-review-head">
+                <span className="tp-review-face" aria-hidden="true">
+                  <SafeImg className="art" src={r.avatar} alt="" loading="lazy" fallback={<span style={{ background: gradient(r.author) }}>{initialsOf(r.author)}</span>} />
+                </span>
+                <span className="tp-review-who"><b>{r.username || r.author}</b>{when && <small>{when}</small>}</span>
+                {r.rating != null && <span className="tp-review-score" aria-hidden="true">★ {(r.rating / 2).toFixed(1)}</span>}
+              </div>
+              <p className="tp-review-text">{r.excerpt}</p>
+            </Focusable>
+          )
+        })}
+      </HRow>
+    </Section>
+  )
+}
+
+/** Trailers & Extras: wide stills, the name and what it is (Trailer, Featurette) under each. */
+export function ExtrasRow({ videos, onOpen }: { videos: TitleVideo[]; onOpen: (v: TitleVideo) => void }) {
+  if (!videos.length) return null
+  return (
+    <Section className="tp-section" title="Trailers & Extras" testId="title-extras">
+      <HRow focusKey="title:extras" className="tp-similar-row">
+        {videos.map((v) => (
+          <Focusable key={v.id} focusKey={`extra:${v.id}`} className="tp-extra" role="link" href={v.url} label={`${v.name}, ${v.type}`} onEnter={() => onOpen(v)} data-testid="extra">
+            <div className="tp-extra-still">
+              <SafeImg className="art" src={v.thumbnail} alt="" loading="lazy" fallback={<span className="tp-extra-none" style={{ background: gradient(v.name) }} />} />
+            </div>
+            <b>{v.name}</b>
+            <small>{v.type}</small>
+          </Focusable>
+        ))}
       </HRow>
     </Section>
   )
