@@ -20,7 +20,7 @@ import logging
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -450,6 +450,10 @@ class PlaybackResolver:
     thumbnails: Any = None
     # ``ChapterFrames``: signs chapter-frame URLs for files with chapters but no chapter images.
     chapter_frames: Any = None
+    # ``MediaAnalysis``: scrub previews and intro/credits markers the hub made for files without them.
+    analysis: Any = None
+    # ``StreamProxy.background_slot``: background work's admission, giving way to viewers.
+    background_slot: Any = None
 
     async def _require_slot(self) -> None:
         """409 ``user_stream_limit`` when the caller's other devices already use every stream they may play."""
@@ -1399,12 +1403,36 @@ class PlaybackResolver:
                 log.info("player extras left out", extra={"part": name, "err": type(exc).__name__})
 
         await asyncio.gather(bounded(extras, "markers"), bounded(neighbours, "episodes"))
+        await bounded(lambda: self._hub_made(row, src, out, openable), "analysis")
         if not out["chapters"]:
             # The file's own chapters, when a probe has already read them; nothing is probed for this.
             probe = cached_probe(row.extra) or {}
             out["chapters"] = [{**c, "thumb": None} for c in probe.get("chapters") or [] if isinstance(c, dict)]
         out["chapters"] = self._finish_chapters(out["chapters"], row, src, openable and out["thumbnails"] is None)
         return out
+
+    async def _hub_made(self, row: Title, src: Source, out: dict[str, Any], openable: bool) -> None:
+        """Fill in the scrub previews and markers the source lacks from what the hub made itself
+        (``MediaAnalysis``), and queue what is still missing for a file the hub can open."""
+        if self.analysis is None or row.kind not in ("movie", "episode", "vod"):
+            return
+        found = await self.analysis.lookup(row)
+        if out["thumbnails"] is None and found.preview_interval_ms and self.thumbnails is not None:
+            out["thumbnails"] = self.thumbnails.local_descriptor(
+                src.id, row.ext_id, found.preview_interval_ms, absolute
+            )
+        if not out["markers"] and found.markers:
+            out["markers"] = [
+                {"type": m["type"], "start_ms": m["start_ms"], "end_ms": m["end_ms"]}
+                for m in found.markers
+                if m.get("type") in ("intro", "credits")
+            ]
+        if openable:
+            self.analysis.played(
+                row,
+                previews=out["thumbnails"] is None and found.previews_state is None,
+                intro=row.kind == "episode" and not out["markers"] and found.intro_state is None,
+            )
 
     def _finish_chapters(
         self, chapters: list[dict[str, Any]], row: Title, src: Source, frames: bool
@@ -1455,6 +1483,53 @@ class PlaybackResolver:
             if self.pin is not None:
                 url = await self.pin(f"chapter-frames:{src.id}:{ext_id}", url, dict(target.headers))
             yield url, dict(target.headers)
+
+    @contextlib.asynccontextmanager
+    async def open_for_analysis(
+        self, source_id: str, ext_id: str, stop: Callable[[], None]
+    ) -> AsyncIterator[tuple[str, dict[str, str]]]:
+        """The URL and headers to read one title's file for background analysis (``MediaAnalysis``).
+
+        Only a file this server may open. On a connection-limited source only while nobody plays from
+        it and into a free connection, and ``stop`` is called the moment a viewer needs it (anyone
+        resolving a title of the source, or the proxy admitting anything: ``background_slot``). Never
+        pinned to a viewer's session. ``NotFound`` when the file cannot be opened here, ``Conflict``
+        when every connection is in use.
+        """
+        row = await self._catalog.title_row(source_id, ext_id)
+        if row is None:
+            raise NotFound("title not found")
+        src, prov = await self._sources.provider_for(source_id)
+        if not src.enabled or not isinstance(prov, PlaybackProvider):
+            raise NotFound("title not found")
+        target = await prov.stream_for_item(row_to_item(row))
+        if not self._probe_applies(src, target):
+            raise NotFound("file cannot be opened here")
+        limit = self._sources.max_connections(src)
+        # A merged title (tmdb:...) may be any source's: it counts as this one's too.
+        prefixes = (f"lib:{src.id}:", f"ch:{src.id}:", "tmdb:")
+        async with contextlib.AsyncExitStack() as stack:
+            if limit and self.streams is not None:
+                # A viewer playing straight from the source holds a connection the proxy cannot see.
+                if self.streams.source_active(src.id):
+                    raise Conflict("Source connection limit is occupied.", code="source_busy")
+
+                def on_admit(ref: str) -> None:
+                    if ref.startswith(prefixes):
+                        stop()
+
+                self.streams.on_admit.append(on_admit)
+                stack.callback(self.streams.on_admit.remove, on_admit)
+            if self.background_slot is not None:
+                await stack.enter_async_context(self.background_slot(src.id, limit, stop))
+            yield target.url, dict(target.headers)
+
+    async def source_extras(self, row: Title) -> PlaybackExtras | None:
+        """What the title's own library server offers (markers, previews), or None if it offers nothing."""
+        src, prov = await self._sources.provider_for(row.source_id)
+        if not isinstance(prov, PlaybackExtrasProvider):
+            return None
+        return await self._file_extras(src, prov, row)
 
     async def _file_extras(self, src: Source, prov: PlaybackExtrasProvider, row: Title) -> PlaybackExtras:
         key, now = (src.id, row.ext_id), time.monotonic()

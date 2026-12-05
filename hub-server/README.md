@@ -43,6 +43,8 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 | `FFMPEG_PATH`, `VAAPI_DEVICE` | `ffmpeg`, `/dev/dri/renderD128` | remux / transcode |
 | `FFPROBE_PATH` | `ffprobe` | reads a VOD file's codecs and audio tracks before web playback; without it files are served unprobed |
 | `IMAGE_CACHE_MAX_MB` | `512` | cap for proxied artwork in `CONFIG_DIR/cache/images` (oldest evicted first; `0` disables) |
+| `PREVIEW_CACHE_MAX_MB` | `2048` | cap for scrub previews the hub makes itself in `CONFIG_DIR/cache/previews` (about 3 MB an episode, 8 MB a film; least recently used evicted first; `0` turns making them off) |
+| `FPCALC_PATH` | `fpcalc` | chromaprint's fingerprinter for intro detection; without it ffmpeg's band filters are used |
 | `RECORDINGS_DIR` | – | where recordings are written; recording is off until this names an existing, writable directory |
 | `RECORDINGS_MIN_FREE_GB` | `50` | recordings stop, and none start, when free space under `RECORDINGS_DIR` falls below this |
 | `SPORTS_FACTS_ENABLED` | `true` | football team facts (rankings, records, clock, win probability) from ESPN's public API for the Sports screen's matchup cards; see `docs/SPORTS_MATCHUP_CARDS.md` |
