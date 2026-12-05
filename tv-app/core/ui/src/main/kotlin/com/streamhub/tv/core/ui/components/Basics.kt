@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
@@ -68,7 +67,8 @@ fun ScreenBackground(modifier: Modifier = Modifier, content: @Composable BoxScop
 
 enum class ButtonStyle { Primary, Secondary, Danger }
 
-private val ButtonShape = RoundedCornerShape(10.dp)
+private val ButtonCorner = 10.dp
+private val ButtonShape = RoundedCornerShape(ButtonCorner)
 
 /**
  * The text button of the glass look (the player's "Continue watching" / "Back to the show"):
@@ -108,7 +108,7 @@ fun ShButton(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .alpha(if (enabled) 1f else 0.45f)
             .height(46.dp)
-            .then(if (focused) Modifier.shadow(14.dp, ButtonShape, ambientColor = t.accent, spotColor = t.accent) else Modifier)
+            .then(if (focused) Modifier.outerGlow(t.accent, 14.dp, ButtonCorner) else Modifier)
             .clip(ButtonShape)
             .background(fill)
             .border(
