@@ -1,8 +1,15 @@
-/** The hub puts 24 JPEG tiles and their offset from the first audio sample into each two-second
- * HLS segment. Native HLS and hls.js expose the private ID3 frame on the audio metadata track. */
+/** The hub puts every video frame of a two-second HLS segment, each as its own JPEG with the time it is
+ * shown, into a private ID3 frame (`streamhub.canvas.v2`, see hub-server/app/proxy/canvas.py). Native HLS
+ * and hls.js expose that frame on the audio metadata track, so the pictures follow the audio clock. */
 interface PictureCue extends TextTrackCue {
   value?: { key?: string; info?: string; data?: ArrayBuffer }
 }
+
+const OWNER = 'streamhub.canvas.v2'
+/** Decoded frames kept ready ahead of the playhead: enough to cover a slow decode, few enough for a phone. */
+const AHEAD_FRAMES = 8
+const AHEAD_SECONDS = 0.35
+const MAX_DECODES = 4
 
 type Sheet = { startTime: number; bytes: Uint8Array<ArrayBuffer> }
 const timelines = new WeakMap<HTMLMediaElement, Map<number, Sheet>>()
@@ -12,7 +19,7 @@ const timelines = new WeakMap<HTMLMediaElement, Map<number, Sheet>>()
 export function startCanvasTimeline(media: HTMLMediaElement) {
   const sheets = new Map<number, Sheet>()
   timelines.set(media, sheets)
-  const owner = new TextEncoder().encode('streamhub.canvas.v1\0')
+  const owner = new TextEncoder().encode(`${OWNER}\0`)
   return {
     add(startTime: number, tag: Uint8Array) {
       const header = new DataView(tag.buffer, tag.byteOffset, tag.byteLength)
@@ -21,11 +28,11 @@ export function startCanvasTimeline(media: HTMLMediaElement) {
         const end = i + 10 + size
         if (!size || end > tag.length) break
         if (header.getUint32(i) === 0x50524956 /* PRIV */ &&
-          size > owner.length + 4 && owner.every((byte, k) => tag[i + 10 + k] === byte)) {
+          size > owner.length + 2 && owner.every((byte, k) => tag[i + 10 + k] === byte)) {
           const bytes = tag.slice(i + 10 + owner.length, end)
           sheets.set(startTime, { startTime, bytes })
           // Bound memory even on engines that never report a back-buffer flush.
-          if (sheets.size > 40) sheets.delete(sheets.keys().next().value!)
+          if (sheets.size > 20) sheets.delete(sheets.keys().next().value!)
           break
         }
         i = end
@@ -38,23 +45,46 @@ export function startCanvasTimeline(media: HTMLMediaElement) {
   }
 }
 
-// SD has one 4×6 JPEG after the timing offset. HD stores a count and length-prefixed 2×3 JPEGs.
-function unpackSheets(bytes: Uint8Array<ArrayBuffer>) {
-  const count = bytes[4] ?? 0
-  if (count === 0xff) return [bytes.subarray(4)]
-  const sheets = []
+export type Frame = { at: number; bytes: Uint8Array<ArrayBuffer> }
+type Segment = { startTime: number; end: number; frames: Frame[] }
+
+/** A frame count, then for each frame its time after the segment's first audio sample (ms), its length and its JPEG. */
+export function unpackFrames(bytes: Uint8Array<ArrayBuffer>): Frame[] {
+  if (bytes.length < 2) return []
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let pos = 5
-  if (count < 1 || count > 4) return []
+  const count = view.getUint16(0)
+  const frames: Frame[] = []
+  let pos = 2
   for (let i = 0; i < count; i++) {
-    if (pos + 4 > bytes.length) return []
-    const length = view.getUint32(pos)
-    pos += 4
+    if (pos + 8 > bytes.length) return []
+    const at = view.getInt32(pos) / 1000
+    const length = view.getUint32(pos + 4)
+    pos += 8
     if (!length || pos + length > bytes.length) return []
-    sheets.push(bytes.subarray(pos, pos + length))
+    frames.push({ at, bytes: bytes.subarray(pos, pos + length) })
     pos += length
   }
-  return pos === bytes.length ? sheets : []
+  return pos === bytes.length ? frames : []
+}
+
+type Picture = { image: CanvasImageSource; width: number; height: number; close: () => void }
+
+/** Decode off the main thread where the browser can: drawing a JPEG that is not decoded yet decodes it on the spot. */
+async function decode(bytes: Uint8Array<ArrayBuffer>): Promise<Picture> {
+  const blob = new Blob([bytes], { type: 'image/jpeg' })
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(blob)
+    return { image: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() }
+  }
+  const url = URL.createObjectURL(blob)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return { image, width: image.naturalWidth, height: image.naturalHeight, close: () => undefined }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 export function paintServerFrames(media: HTMLMediaElement, canvas: HTMLCanvasElement): () => void {
@@ -62,84 +92,115 @@ export function paintServerFrames(media: HTMLMediaElement, canvas: HTMLCanvasEle
   if (!ctx) return () => {}
   const listeners = new AbortController()
   const options = { signal: listeners.signal }
-  let current: Sheet | PictureCue | null = null
-  let image: HTMLImageElement | null = null
-  let url = ''
-  let offset = 0
-  let lastFrame = -1
+  const parsed = new WeakMap<object, Segment | null>()
+  /** Decoded or decoding pictures by the JPEG they come from. */
+  const pictures = new Map<Uint8Array, { picture?: Picture; failed?: boolean }>()
+  let decoding = 0
+  let painted: Uint8Array | null = null
   let timer = 0
-  let sheets: Uint8Array<ArrayBuffer>[] = []
-  let columns = 4, rows = 6
-  let loaded = -1
+  let stopped = false
+  // The audio clock. Some engines move currentTime in coarse steps; between them it is carried on by wall time.
+  let clockMedia = -1, clockWall = 0
 
-  /** Forget the sheet. What is painted stays on the canvas. */
-  function drop() {
-    if (url) URL.revokeObjectURL(url)
-    current = image = null
-    url = ''
-    sheets = []
-    loaded = -1
-    lastFrame = -1
-  }
-  function clear() {
-    drop()
-    canvas.hidden = true
-  }
-  function draw() {
-    if (!current || !sheets.length || media.seeking) return
-    const perSheet = columns * rows
-    const frame = Math.min(sheets.length * perSheet - 1, Math.max(0, Math.floor((media.currentTime - current.startTime - offset) * 12)))
-    const index = Math.floor(frame / perSheet)
-    if (index !== loaded) {
-      loaded = index
-      if (url) URL.revokeObjectURL(url)
-      const sheet = new Image()
-      image = sheet
-      sheet.onload = () => { if (sheet === image) draw() }
-      url = URL.createObjectURL(new Blob([sheets[index]!], { type: 'image/jpeg' }))
-      sheet.src = url
+  function now() {
+    const t = media.currentTime
+    const wall = performance.now()
+    if (t !== clockMedia || media.paused || media.seeking || media.readyState < 3) {
+      clockMedia = t
+      clockWall = wall
+      return t
     }
-    if (!image?.naturalWidth || frame === lastFrame) return
-    const w = image.naturalWidth / columns, h = image.naturalHeight / rows
-    if (canvas.width !== w) canvas.width = w
-    if (canvas.height !== h) canvas.height = h
-    ctx!.drawImage(image, (frame % columns) * w, Math.floor((frame % perSheet) / columns) * h, w, h, 0, 0, w, h)
-    canvas.hidden = false
-    lastFrame = frame
+    return t + Math.min(0.1, ((wall - clockWall) / 1000) * (media.playbackRate || 1))
   }
-  function refresh() {
-    let active: Sheet | PictureCue | null = null
+  function segment(entry: Sheet | PictureCue): Segment | null {
+    if (parsed.has(entry)) return parsed.get(entry)!
+    const bytes = 'bytes' in entry ? entry.bytes : entry.value?.data && new Uint8Array(entry.value.data)
+    const frames = bytes ? unpackFrames(bytes) : []
+    const last = frames.at(-1)
+    const value = last ? { startTime: entry.startTime, end: entry.startTime + Math.max(2.12, last.at + 0.12), frames } : null
+    parsed.set(entry, value)
+    return value
+  }
+  /** Segments that hold a picture for the playhead or just after it, earliest first. */
+  function segments(t: number): Segment[] {
+    const entries: (Sheet | PictureCue)[] = []
     const timeline = timelines.get(media)
     if (timeline) {
-      for (const sheet of timeline.values()) {
-        if (sheet.startTime <= media.currentTime + 0.001 && media.currentTime < sheet.startTime + 2.12 &&
-            (!active || active.startTime < sheet.startTime)) active = sheet
+      for (const sheet of timeline.values()) if (sheet.startTime < t + 3 && t < sheet.startTime + 4) entries.push(sheet)
+    } else {
+      for (const track of Array.from(media.textTracks)) {
+        if (track.kind !== 'metadata') continue
+        if (track.mode === 'disabled') track.mode = 'hidden'
+        for (const cue of Array.from(track.cues ?? []) as PictureCue[]) {
+          if (cue.value?.key === 'PRIV' && cue.value.info === OWNER && cue.startTime < t + 3 && t < cue.startTime + 4) entries.push(cue)
+        }
       }
     }
-    for (const track of timeline ? [] : Array.from(media.textTracks)) {
-      if (track.kind !== 'metadata') continue
-      if (track.mode === 'disabled') track.mode = 'hidden'
-      for (const cue of Array.from(track.activeCues ?? []) as PictureCue[]) {
-        if (cue.value?.key === 'PRIV' && cue.value.info === 'streamhub.canvas.v1' && (!active || active.startTime < cue.startTime)) active = cue
+    return entries.map(segment).filter((s): s is Segment => !!s).sort((a, b) => a.startTime - b.startTime)
+  }
+  function forget() {
+    for (const { picture } of pictures.values()) picture?.close()
+    pictures.clear()
+    painted = null
+  }
+  function clear() {
+    forget()
+    canvas.hidden = true
+  }
+  function want(frames: Frame[]) {
+    const keep = new Set<Uint8Array>(frames.map(f => f.bytes))
+    if (painted) keep.add(painted)
+    for (const [bytes, entry] of pictures) {
+      if (!keep.has(bytes)) { entry.picture?.close(); pictures.delete(bytes) }
+    }
+    for (const { bytes } of frames) {
+      if (decoding >= MAX_DECODES) break
+      if (pictures.has(bytes)) continue
+      const entry: { picture?: Picture; failed?: boolean } = {}
+      pictures.set(bytes, entry)
+      decoding++
+      decode(bytes).then(picture => {
+        if (stopped || pictures.get(bytes) !== entry) { picture.close(); return }
+        entry.picture = picture
+      }, () => { entry.failed = true }).finally(() => {
+        decoding--
+        if (!stopped) refresh()
+      })
+    }
+  }
+  function refresh() {
+    if (media.seeking) return
+    const t = now()
+    const all = segments(t)
+    let index = -1
+    for (let i = 0; i < all.length; i++) if (all[i]!.startTime <= t + 0.001 && t < all[i]!.end) index = i
+    const current = all[index]
+    if (!current) {
+      // Nothing for this time: a gap in the metadata, or before the first segment arrives.
+      if (!all.some(s => s.startTime > t && s.startTime < t + 0.5)) clear()
+      return
+    }
+    // The last frame due by now. Before the first one (a small offset from the audio) show the first.
+    let frame = 0
+    while (frame + 1 < current.frames.length && current.startTime + current.frames[frame + 1]!.at <= t + 0.001) frame++
+    const upcoming: Frame[] = []
+    for (const s of all.slice(index)) {
+      for (const [i, f] of s.frames.entries()) {
+        if (s === current && i < frame) continue
+        if (upcoming.length >= AHEAD_FRAMES || (upcoming.length && s.startTime + f.at > t + AHEAD_SECONDS)) break
+        upcoming.push(f)
       }
     }
-    if (active !== current) {
-      const bytes = active && ('bytes' in active ? active.bytes : active.value?.data && new Uint8Array(active.value.data))
-      const next = bytes && bytes.byteLength > 4 ? unpackSheets(bytes) : []
-      if (active && bytes && next.length) {
-        // The next segment's JPEG takes a moment to decode. Hiding the canvas until then showed the
-        // black behind it every two seconds, so the last picture stays up until the new one is ready.
-        drop()
-        current = active
-        offset = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt32(0) / 1000
-        sheets = next
-        columns = bytes[4] === 0xff ? 4 : 2
-        rows = bytes[4] === 0xff ? 6 : 3
-      } else {
-        clear()
-      }
-    }
-    draw()
+    want(upcoming)
+    const target = current.frames[frame]!.bytes
+    // Until this frame is decoded the last one stays up: hiding the canvas showed the black behind it.
+    const picture = pictures.get(target)?.picture
+    if (!picture || target === painted) return
+    if (canvas.width !== picture.width) canvas.width = picture.width
+    if (canvas.height !== picture.height) canvas.height = picture.height
+    ctx!.drawImage(picture.image, 0, 0)
+    canvas.hidden = false
+    painted = target
   }
   function tick() {
     cancelAnimationFrame(timer)
@@ -151,5 +212,5 @@ export function paintServerFrames(media: HTMLMediaElement, canvas: HTMLCanvasEle
   media.textTracks.addEventListener('addtrack', tick, options)
   document.addEventListener('visibilitychange', tick, options)
   tick()
-  return () => { listeners.abort(); cancelAnimationFrame(timer); clear() }
+  return () => { stopped = true; listeners.abort(); cancelAnimationFrame(timer); clear() }
 }

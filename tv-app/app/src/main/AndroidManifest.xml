@@ -8,8 +8,11 @@
     <!-- Settings → About → Install: opens the system installer on an update downloaded from the paired server. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- TV-only app: leanback required, touchscreen not required. -->
-    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <!--
+      One APK for TVs, phones and tablets: neither leanback nor a touchscreen is required. On a TV it
+      browses natively with the remote; on a phone or tablet the web app is the interface (TouchShell.kt).
+    -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.faketouch" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -59,17 +62,23 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:launchMode="singleTask"
-            android:screenOrientation="landscape"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:banner="@drawable/banner">
-            <!-- The WebView survives every configuration change listed above: the page is never reloaded for one. -->
+            <!--
+              The WebView survives every configuration change listed above: the page is never reloaded for one,
+              a phone turning or a Fold opening and closing included. The orientation is set in code
+              (shellOrientation): landscape on a TV, free on a phone or tablet. Picture-in-picture is only
+              ever entered on a phone or tablet, for the web player (entersPipOnLeave).
+            -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- Allows `adb shell am start -n …/.MainActivity` and launcher on phones (debug). -->
+            <!-- The app drawer on phones and tablets. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

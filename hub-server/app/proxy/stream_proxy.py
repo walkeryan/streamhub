@@ -459,7 +459,7 @@ def canvas_args(
     retained_segments: int | None = None,
     silent: bool = False,
 ) -> list[str]:
-    from app.proxy.canvas import COLUMNS, FPS, ROWS
+    from app.proxy.canvas import JPEG_QUALITY, fps_filter
 
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *_upstream_args(url, headers, live=live)]
     if vod and vod.start_s:
@@ -471,10 +471,9 @@ def canvas_args(
         args += ["-readrate", "1", "-readrate_initial_burst", CANVAS_LIVE_BURST_S]
     else:
         args += ["-readrate", VOD_READRATE, "-readrate_initial_burst", VOD_BURST_S]
-    # Apply the input display aspect ratio before packing square-pixel tiles.
+    # Apply the input display aspect ratio: the browser draws square-pixel JPEGs.
     height = vod.max_height if vod and vod.max_height in (720, 1080) else 480
     width = {480: 854, 720: 1280, 1080: 1920}[height]
-    cols, rows = (2, 3) if height > 480 else (COLUMNS, ROWS)
     scale = (
         f"scale=w='max(2,trunc(min({width},min(ih,{height})*dar)/2)*2)'"
         f":h='max(2,trunc(min(min(ih,{height}),{width}/dar)/2)*2)'"
@@ -497,13 +496,14 @@ def canvas_args(
         "-map",
         "1:a:0" if silent else audio,
         "-vf",
-        f"fps={FPS},{scale},setsar=1,tile={cols}x{rows}",
+        # Every frame is its own JPEG at the source's rate (see app.proxy.canvas).
+        f"{fps_filter()},{scale},setsar=1",
         "-c:v",
         "mjpeg",
         "-pix_fmt",
         "yuvj420p",
         "-q:v",
-        "6",
+        str(JPEG_QUALITY),
         "-threads:v",
         "2",
         "-c:a",
@@ -514,7 +514,9 @@ def canvas_args(
         "2",
         "-b:a",
         "128k",
-        *(["-shortest"] if silent else []),
+        # Stop with the audio. Every frame is its own keyframe, so a picture that outlasts the sound by one
+        # frame made a last segment without audio, which cannot be packed and failed the end of a film.
+        "-shortest",
         "-f",
         "hls",
         "-hls_segment_options",

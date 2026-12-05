@@ -24,17 +24,20 @@ export const useWide = (): boolean => useSyncExternalStore(watchWide, () => wind
  *  - tablet: wider, in a browser on a touch screen (a tablet, an unfolded foldable, a touch laptop): a
  *            labelled side navigation, kept open on a landscape screen of 1024 px and more ('side'), else a
  *            drawer behind a menu button that stays open until it is answered ('drawer'). ds/TouchNav.tsx.
- *  - tv:     everything else, and always inside the Android TV app: the slim rail that opens on focus
- *            (ds/NavRail.tsx), driven by a remote, a keyboard or a mouse.
+ *  - tv:     everything else, and always inside the Android app on a TV: the slim rail that opens on focus
+ *            (ds/NavRail.tsx), driven by a remote, a keyboard or a mouse. The same app on a phone or tablet
+ *            (html[data-shell='android-touch'], shell.ts) is a touch screen like any other.
  * ---------------------------------------------------------------------------------------------------- */
 export type Layout = 'phone' | 'tablet' | 'tv'
 export type TouchNavMode = 'side' | 'drawer'
 const TOUCH = '(any-pointer: coarse)'
 const SIDE = '(min-width: 1024px) and (orientation: landscape)'
 
-const inTvApp = () => document.documentElement.hasAttribute('data-shell')
+const inTvApp = () => document.documentElement.dataset.shell === 'android-tv'
+const inTouchApp = () => document.documentElement.dataset.shell === 'android-touch'
 function layoutNow(): Layout {
   if (window.matchMedia(PHONE).matches) return 'phone'
+  if (inTouchApp()) return 'tablet'
   return !inTvApp() && window.matchMedia(TOUCH).matches ? 'tablet' : 'tv'
 }
 const navNow = (): TouchNavMode => (window.matchMedia(SIDE).matches ? 'side' : 'drawer')
@@ -61,7 +64,7 @@ export function installLayout(): void {
   for (const media of [PHONE, TOUCH, SIDE]) window.matchMedia(media).addEventListener('change', apply)
   const root = document.documentElement
   const input = (value: string) => { if (root.dataset.input !== value) root.dataset.input = value }
-  if (!inTvApp() && window.matchMedia('(pointer: coarse)').matches) input('touch')
+  if (inTouchApp() || (!inTvApp() && window.matchMedia('(pointer: coarse)').matches)) input('touch')
   window.addEventListener('pointerdown', (e) => input(e.pointerType === 'mouse' ? 'mouse' : 'touch'), { capture: true, passive: true })
   window.addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) input('keys') }, { capture: true, passive: true })
 }

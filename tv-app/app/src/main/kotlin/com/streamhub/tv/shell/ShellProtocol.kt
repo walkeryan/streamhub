@@ -200,11 +200,15 @@ fun mayLoad(serverUrl: String, url: String): Boolean {
 }
 
 /** `capabilities()`: what this shell is and can do, for the web app to adapt to. */
-fun capabilitiesJson(versionName: String, versionCode: Int, hdr: List<String>, videoCodecs: List<String>, audioPassthrough: List<String>, miniPlayer: Boolean = false, voiceSearch: Boolean = false): String = buildJsonObject {
+fun capabilitiesJson(versionName: String, versionCode: Int, hdr: List<String>, videoCodecs: List<String>, audioPassthrough: List<String>, miniPlayer: Boolean = false, voiceSearch: Boolean = false, host: String = "tv", nativePlayback: Boolean = true): String = buildJsonObject {
     put("bridge", BRIDGE_VERSION)
+    // What the page runs on: "tv", "phone" or "tablet" (TouchShell.kt). The web app picks its touch layouts
+    // and its own player for a phone or tablet; a page that does not know the field takes it as a TV.
+    put("host", host)
     put("shell", versionName)
     put("version_code", versionCode)
-    put("native_playback", true)
+    // False on a phone or tablet: the page plays in its own player there.
+    put("native_playback", nativePlayback)
     // `prepare(json)` exists: the page may call it when a title or a Continue Watching tile gets focus.
     put("prepare", true)
     // The native player can shrink into picture-in-picture and send `miniPlayer` events.

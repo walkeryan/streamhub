@@ -6,6 +6,7 @@
 - find/{imdb_id}
 - movie|tv recommendations ("More like this" on a title page), videos and reviews
 - person details with combined credits (the person page)
+- one episode with its external_ids (the recap's Wikidata id) and a title's external_ids
 - responses cached in the SQLite cache table with TTL; 429 handled with backoff
 """
 
@@ -459,16 +460,19 @@ class TmdbClient:
             # playback request into an outage. Missing durable evidence is unknown.
             log.warning("classification persistence unavailable", extra={"error_type": type(exc).__name__})
 
-    async def details(self, media_type: str, tmdb_id: int) -> MetaTitle | None:
-        if media_type not in ("movie", "tv"):
-            return None
-        data = await self._get(
+    async def _details_raw(self, media_type: str, tmdb_id: int) -> dict[str, Any] | None:
+        return await self._get(
             f"/{media_type}/{tmdb_id}",
             TTL_DETAILS,
             append_to_response="images,credits,external_ids,"
             + ("release_dates" if media_type == "movie" else "content_ratings"),
             include_image_language="en,null",
         )
+
+    async def details(self, media_type: str, tmdb_id: int) -> MetaTitle | None:
+        if media_type not in ("movie", "tv"):
+            return None
+        data = await self._details_raw(media_type, tmdb_id)
         if not data:
             if self._evidence_writer:
                 evidence = tmdb_age_evidence({"id": tmdb_id}, media_type)
@@ -602,6 +606,20 @@ class TmdbClient:
                 for e in candidates
                 if isinstance(e, dict) and today.isoformat() <= str(e.get("air_date") or "") < end
             }.values()
+        )
+
+    async def external_ids(self, media_type: str, tmdb_id: int) -> dict[str, Any]:
+        """A film's or series' ids elsewhere (``imdb_id``, ``wikidata_id``…), from the cached details answer."""
+        if media_type not in ("movie", "tv"):
+            return {}
+        data = await self._details_raw(media_type, tmdb_id)
+        ext = (data or {}).get("external_ids")
+        return ext if isinstance(ext, dict) else {}
+
+    async def episode(self, tmdb_id: int, season: int, episode: int) -> dict[str, Any] | None:
+        """One episode of a series (name, overview, air date) with its ``external_ids``."""
+        return await self._get(
+            f"/tv/{tmdb_id}/season/{season}/episode/{episode}", TTL_DETAILS, append_to_response="external_ids"
         )
 
     async def season(self, tmdb_id: int, season: int) -> dict[str, Any] | None:

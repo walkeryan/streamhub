@@ -49,7 +49,7 @@ import { canPlayOn, openPlayOn, usePlayOnUi } from '../cast/usePlayOn'
 import { disarmPlayOn, playOnArmed, startPlayOn } from '../cast/controller'
 import { CanvasPicture } from '../player/CanvasPicture'
 import { PlayerSettingPicker, type PlayerSetting } from '../player/PlayerSettingPicker'
-import { inShell } from '../shell'
+import { inTouchShell, inTvShell, reportWebPlayer } from '../shell'
 import { useProfilePreference } from '../api/profilePreferences'
 import { EXPAND_STATE, useDock } from '../player/dock'
 import { GlassButton, MiniBar } from '../player/MiniBar'
@@ -122,7 +122,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   const pictureRef = useRef<HTMLVideoElement>(null)
   const canvasAudioRef = useRef<HTMLAudioElement>(null)
   // The Android TV app plays with its own player; should this one ever show there, it has no window to leave.
-  const tv = inShell()
+  const tv = inTvShell()
   const isChannel = id.startsWith('ch:')
   // A finished recording (rec:<id>) plays like a title, but has no title page to choose a source on.
   const isRecording = id.startsWith('rec:')
@@ -147,6 +147,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
     reportPlayerActivity(pb.state === 'playing')
     return () => reportPlayerActivity(false)
   }, [pb.state])
+  // The Android app on a phone or tablet: full screen it hides the system bars, plays in landscape on a
+  // phone and shrinks into picture-in-picture on Home while it plays. It does all of that itself, so this
+  // player offers neither a full-screen nor a picture-in-picture button there.
+  const touchApp = inTouchShell()
+  useEffect(() => { if (touchApp && !mini) reportWebPlayer(true, pb.state === 'playing') }, [touchApp, mini, pb.state])
+  useEffect(() => { if (touchApp && !mini) return () => reportWebPlayer(false, false) }, [touchApp, mini])
 
   const videoRef = pb.mediaRef
   const { desc, state } = pb
@@ -856,7 +862,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
     ...(mayTogether ? [{ key: 'together', icon: 'people', label: 'Watch together', onEnter: () => void startTogether(), testId: 'player-together-btn', disabled: startingRoom } as OverflowItem] : []),
     ...(mayPlayOn ? [{ key: 'play-on', icon: 'tv', label: 'Play on…', onEnter: playOnElsewhere, testId: 'player-play-on' } as OverflowItem] : []),
     ...(lockable ? [{ key: 'lock', icon: 'lock', label: 'Lock player controls', onEnter: () => setLockId(id), testId: 'player-lock', group: 1 } as OverflowItem] : []),
-    ...(!tv ? [{ key: 'fs', icon: 'fullscreen', label: 'Full screen', onEnter: fullscreen, group: 1 } as OverflowItem] : []),
+    ...(!tv && !touchApp ? [{ key: 'fs', icon: 'fullscreen', label: 'Full screen', onEnter: fullscreen, group: 1 } as OverflowItem] : []),
   ]
   // Back to full screen from the mini player: the controls show, as on opening a film.
   const wasMini = useRef(mini)
@@ -1090,7 +1096,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
                 {!compact && <>
                   {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" className="pbtn" />}
                   {mayPlayOn && <GlassButton focusKey="pb:playon" icon="tv" label="Play on…" title="Play on another of your devices" onEnter={playOnElsewhere} testId="player-play-on" className="pbtn" />}
-                  {!tv && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
+                  {!tv && !touchApp && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
                 </>}
                 {compact && <OverflowMenu focusKey="pb:more" menuKey="pmore" items={moreItems} title={title} label="More playback actions" tip={false}
                   testId="player-more" menuTestId="player-more-menu" onOpenChange={setMoreOpen} />}
@@ -1196,7 +1202,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
                   <Focusable focusKey="pm:info" className="pm-action" onEnter={() => { closeOverlay(); setInfo(true) }} data-testid="player-info-btn">
                     <Icon name="info" size={18} />Stream information
                   </Focusable>
-                  {!tv && !desc?.canvas && <Focusable focusKey="pm:pip" className="pm-action" onEnter={() => { closeOverlay(); void pip() }} data-testid="player-pip">
+                  {!tv && !touchApp && !desc?.canvas && <Focusable focusKey="pm:pip" className="pm-action" onEnter={() => { closeOverlay(); void pip() }} data-testid="player-pip">
                     <Icon name="pip" size={18} />Picture in picture
                   </Focusable>}
                   <Focusable focusKey="pm:keys" className="pm-action" onEnter={() => { closeOverlay(); setHelp(true) }} data-testid="player-keys-btn">

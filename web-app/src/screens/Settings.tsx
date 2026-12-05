@@ -12,7 +12,7 @@ import { ContentPolicySettings } from '../components/ContentPolicySettings'
 import { AndroidDownload } from '../components/AndroidDownload'
 import { SecretControls } from '../components/SignInSecret'
 import { CanvasPlaybackOptions } from '../player/CanvasPlaybackOptions'
-import { inShell, openNativeScreen, tvAppScreens } from '../shell'
+import { inShell, inTouchShell, inTvShell, openNativeScreen, tvAppScreens } from '../shell'
 import { StreamRecovery } from '../components/StreamRecovery'
 import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
@@ -265,14 +265,14 @@ function ProfilesTab() {
         </div>
       </GlassPanel>
       <NameSetting key={me.id} />
-      {(!inShell() || nativeCastAvailable()) && (
+      {(!inTvShell() || nativeCastAvailable()) && (
         <GlassPanel as="section" className="acct-group" testId="profile-tv-controls">
-          <SectionHeader title={inShell() ? 'Phone control for this TV' : 'Watch on a TV'} />
-          <p className="acct-note">{inShell()
+          <SectionHeader title={inTvShell() ? 'Phone control for this TV' : 'Watch on a TV'} />
+          <p className="acct-note">{inTvShell()
             ? 'Allow a phone using this profile to request control of this TV. You approve each new connection.'
             : 'Choose a TV using this profile, control its playback, or connect a new TV.'}</p>
           {/* A group as wide as the card: Down from the profile's button, at the far end of the card above, lands here. */}
-          <FocusGroup className="acct-actions"><CastSettingsButton />{tvApp && <Button focusKey="prof:tv-settings" ghost icon="settings" onEnter={() => openNativeScreen('tv_settings')} testId="tv-settings">TV settings</Button>}</FocusGroup>
+          <FocusGroup className="acct-actions"><CastSettingsButton />{tvApp && <Button focusKey="prof:tv-settings" ghost icon="settings" onEnter={() => openNativeScreen('tv_settings')} testId="tv-settings">{inTouchShell() ? 'App settings' : 'TV settings'}</Button>}</FocusGroup>
         </GlassPanel>
       )}
       {!inShell() && (
@@ -530,7 +530,7 @@ function PlaybackTab() {
     <>
       <GlassPanel as="section" className="acct-group">
         <SectionHeader title="Player" />
-        {!inShell() && <CanvasPlaybackSetting />}
+        {!inTvShell() && <CanvasPlaybackSetting />}
         <AutoplaySetting />
         <OfflineSettings />
         <BackMinimisesSetting />

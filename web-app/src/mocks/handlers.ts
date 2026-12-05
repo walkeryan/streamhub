@@ -422,6 +422,27 @@ export const handlers = [
     const tiles = kind ? [...titles, ...unavailable].filter((t) => t.kind === kind && t.id !== id).slice(0, 10) : []
     return HttpResponse.json({ id, tiles })
   }),
+  // The full plot (spoilers): an invented Wikipedia plot for one film and one episode, an overview elsewhere.
+  http.get(`${B}/titles/:id/recap`, async ({ params }) => {
+    const id = decodeURIComponent(String(params.id))
+    await delay(90)
+    if (id === 'tmdb:movie:101') return HttpResponse.json({
+      id, available: true, source: 'wikipedia', source_label: 'Wikipedia', source_title: 'Mock Film (film)',
+      source_url: 'https://en.wikipedia.org/wiki/Mock_Film_(film)#Plot', license: 'CC BY-SA 4.0', license_url: 'https://creativecommons.org/licenses/by-sa/4.0/',
+      attribution: 'From the Wikipedia article “Mock Film (film)”, available under CC BY-SA 4.0.',
+      paragraphs: [
+        'A harbour pilot finds a stranger asleep in her boat and agrees to take him across the bay before the storm.',
+        'Halfway across, the stranger admits he is her brother, presumed drowned twenty years earlier, and the storm turns them back.',
+        'In the final scene she lets him go ashore alone, and the lighthouse goes dark behind him.',
+      ],
+    })
+    if (id === 'tmdb:episode:201:1:2') return HttpResponse.json({
+      id, available: true, source: 'wikipedia', source_label: 'Wikipedia', source_title: 'Low Tide season 1',
+      source_url: 'https://en.wikipedia.org/wiki/Low_Tide_season_1#Episodes', license: 'CC BY-SA 4.0', license_url: 'https://creativecommons.org/licenses/by-sa/4.0/',
+      paragraphs: ['The crew discovers the net was cut on purpose, and Mara suspects her own father.'],
+    })
+    return HttpResponse.json({ id, available: false, paragraphs: [] })
+  }),
   // Fixture metadata catalog; source/language scope changes availability only.
   // Audio evidence here is the explicit English fixture used by playback/options.
   http.get(`${B}/discover/:section`, async ({ params, request }) => {

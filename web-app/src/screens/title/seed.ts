@@ -1,5 +1,5 @@
 import type { Tile } from '../../api/types'
-import { shellBridge } from '../../shell'
+import { inTvShell } from '../../shell'
 
 /**
  * Making a title page open at once. A tile the viewer opens leaves what it knows (name, year, art, logo)
@@ -26,7 +26,7 @@ export function titleSeed(id: string): Tile | undefined {
  */
 export function sizedBackdrop(src: string | null | undefined): string | null {
   if (!src) return null
-  const small = !!shellBridge() || (typeof window !== 'undefined' && window.innerWidth * (window.devicePixelRatio || 1) * 0.64 < 1250)
+  const small = inTvShell() || (typeof window !== 'undefined' && window.innerWidth * (window.devicePixelRatio || 1) * 0.64 < 1250)
   return small ? src.replace(/(image\.tmdb\.org\/t\/p\/)w1280\//, '$1w780/') : src
 }
 

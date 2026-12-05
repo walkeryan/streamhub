@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bridgeOf, expiresSoon, roomPlay, shellViewport, titlePlay, SHELL_WIDTH } from '../src/shellProtocol.ts'
+import { bridgeOf, expiresSoon, hostOf, roomPlay, shellViewport, titlePlay, webPlayerMessage, SHELL_WIDTH } from '../src/shellProtocol.ts'
 
 const bridge = { play: () => true, signedOut: () => {}, capabilities: () => '{}', deliverToken: () => {} }
 const noConsent = () => false
@@ -84,4 +84,21 @@ test('a title that keeps focus is passed to prepare() as a title envelope; nothi
   assert.deepEqual(JSON.parse(prepareMessage('tmdb:movie:603')), { v: 1, kind: 'title', id: 'tmdb:movie:603' })
   assert.deepEqual(JSON.parse(prepareMessage('lib:plex:72', 'plex-home')), { v: 1, kind: 'title', id: 'lib:plex:72', source_id: 'plex-home' })
   for (const id of ['ch:bbc1', 'rec:1', '', 'lib:', 'tmdb:movie:1 2', `lib:${'x'.repeat(600)}`]) assert.equal(prepareMessage(id), null, id)
+})
+
+test('the host comes from capabilities(): a phone or tablet says so, anything else is a TV', () => {
+  assert.equal(hostOf(JSON.stringify({ host: 'phone' })), 'phone')
+  assert.equal(hostOf(JSON.stringify({ host: 'tablet' })), 'tablet')
+  assert.equal(hostOf(JSON.stringify({ host: 'tv' })), 'tv')
+  // An older TV app has no host field; garbage and other values are a TV too.
+  assert.equal(hostOf(JSON.stringify({ bridge: 1, native_playback: true })), 'tv')
+  assert.equal(hostOf(JSON.stringify({ host: 'fridge' })), 'tv')
+  assert.equal(hostOf('not json'), 'tv')
+  assert.equal(hostOf(undefined), 'tv')
+})
+
+test('web_player tells the app whether the web player is full screen and playing', () => {
+  assert.deepEqual(JSON.parse(webPlayerMessage(true, true)), { v: 1, kind: 'web_player', active: true, playing: true })
+  // Not full screen is never playing, as far as the app is concerned.
+  assert.deepEqual(JSON.parse(webPlayerMessage(false, true)), { v: 1, kind: 'web_player', active: false, playing: false })
 })

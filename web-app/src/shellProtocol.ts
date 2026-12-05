@@ -17,6 +17,12 @@
  *                                                          "voice_command" (voiceCommand)
  * `message` is optional on the TV side: a TV app without it simply never shows the bar, nor a microphone.
  * Voice search is offered only when capabilities() says `voice_search: true`.
+ *
+ * Phones and tablets run the same Android app. capabilities() then says `host: "phone"` or `"tablet"`
+ * (absent or `"tv"`: a TV) and `native_playback: false`: the page wears its touch layouts and plays in
+ * its own player, telling the app with `web_player` messages (webPlayerMessage) so it can turn the
+ * screen, hide the system bars and offer picture-in-picture. The app sets `--shell-inset-*` on <html>
+ * to the system bars' size; the CSS reads them before env(safe-area-inset-*).
  */
 
 export const SHELL_BRIDGE_VERSION = 1
@@ -42,6 +48,26 @@ export interface StreamHubTVBridge {
    * Absent on TV apps older than instant start.
    */
   prepare?(json: string): boolean
+}
+
+/** What the Android app runs on (capabilities().host). */
+export type ShellHost = 'tv' | 'phone' | 'tablet'
+
+/** The host in a capabilities() JSON. Anything else, an older TV app included, is a TV. */
+export function hostOf(capabilities: unknown): ShellHost {
+  if (typeof capabilities !== 'string') return 'tv'
+  try {
+    const host = (JSON.parse(capabilities) as { host?: unknown } | null)?.host
+    return host === 'phone' || host === 'tablet' ? host : 'tv'
+  } catch { return 'tv' }
+}
+
+/** The viewport on a phone or tablet: the device's own width, as in its browser, drawn under the system bars. */
+export const TOUCH_SHELL_VIEWPORT = 'width=device-width, initial-scale=1, viewport-fit=cover'
+
+/** A page → app message on a phone or tablet: the web player is full screen (`active`) and playing, or not. */
+export function webPlayerMessage(active: boolean, playing: boolean): string {
+  return JSON.stringify({ v: SHELL_BRIDGE_VERSION, kind: 'web_player', active, playing: active && playing })
 }
 
 /** The bridge on `w` (the window), or null in every ordinary browser. */

@@ -33,9 +33,10 @@ import { RequestStatus } from '../components/RequestStatus'
 import { useUi } from '../store/ui'
 import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
-import { handOff, inShell, prepareNativePlayback } from '../shell'
+import { handOff, inTvShell, prepareNativePlayback } from '../shell'
 import { ActivityLine, ActivityRow, CastMoreRow, CastRow, EpisodeCard, ExtrasRow, ReviewsRow, SimilarRow, StudioRow, personPath } from './title/Sections'
 import { AfterFirstPaint, TitleFrame, TitlePreviewBody } from './title/Preview'
+import { RecapSection } from './title/Recap'
 import { sizedBackdrop, titleSeed } from './title/seed'
 import { Scores, audioChip, qualitySummary, shownRatings, subtitleChip, videoChip } from './title/Badges'
 
@@ -269,13 +270,13 @@ function TitleDetails({ id }: { id: string }) {
     // The TV app loads only this server's pages, so a new YouTube tab opens nowhere there. It is asked to
     // play `trailer:<id>` instead: the server answers with a hand-off to the TV's YouTube app, at the
     // trailer itself when TMDB knows it. A refusal is said by handOff. An episode's trailer is its show's.
-    if (inShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
+    if (inTvShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
     const name = parent?.show?.title ?? t.title
     window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} ${t.year ?? ''} trailer`)}`, '_blank', 'noopener')
   }
   // A trailer or extra from Trailers & Extras: its page on its site (the TV hands trailers to its YouTube app).
   const openVideo = (v: TitleVideo) => {
-    if (inShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
+    if (inTvShell()) return void handOff({ v: 1, kind: 'title', id: `trailer:${showId ?? t.id}` })
     window.open(v.url, '_blank', 'noopener')
   }
   const watchTogether = async () => {
@@ -493,6 +494,9 @@ function TitleDetails({ id }: { id: string }) {
           </Section>
         )}
 
+        {/* The whole story of a film or an episode, spoilers included, only when asked for (loaded after the page).
+            Below the season strip, which Down from the actions reaches first. */}
+        {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <RecapSection id={t.id} overview={t.overview} ready />}
         <CastRow cast={cast} onOpen={(c) => go(personPath(c.name, c.id), { state: { photo: c.photo ?? null, character: c.character || null } })} />
         {/* The rows below the first screen mount after its first paint (only this part renders then). */}
         <AfterFirstPaint>{() => <>

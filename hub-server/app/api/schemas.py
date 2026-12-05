@@ -505,6 +505,21 @@ class TitleExtras(_M):
     reviews: list[TitleReview] = Field(default_factory=list)
 
 
+class TitleRecap(_M):
+    """The full plot of a film or an episode (spoilers included), for a page to show only when asked."""
+
+    id: str
+    available: bool = False
+    paragraphs: list[str] = Field(default_factory=list)
+    source: Literal["wikipedia", "tmdb", "library"] | None = None
+    source_label: str | None = None
+    source_title: str | None = Field(None, description="The Wikipedia article (or the overview's title) it is from")
+    source_url: str | None = None
+    license: str | None = Field(None, description="CC BY-SA 4.0 for Wikipedia text")
+    license_url: str | None = None
+    attribution: str | None = None
+
+
 class BrowsePage(_M):
     tiles: list[Tile]
     page: int

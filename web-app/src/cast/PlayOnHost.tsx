@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { usePlayAction } from '../components/playAction'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { useSession } from '../store/session'
 import { PlayOnSheet } from './PlayOnSheet'
 import { RemoteControls } from './RemoteControls'
@@ -16,7 +16,7 @@ export function PlayOnHost() {
   const profile = useSession((s) => s.profile?.id)
   const play = usePlayAction()
   useEffect(() => { registerTilePlay((tile) => void play(tile)); return () => registerTilePlay(null) })
-  if (!profile || inShell()) return null
+  if (!profile || inTvShell()) return null
   return <>
     <PlayOnSheet />
     <RemoteControls />

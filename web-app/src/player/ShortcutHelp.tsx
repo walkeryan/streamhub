@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Button, Chip, Modal } from '../components/ui'
 import { PadGlyphs } from '../components/PadHints'
 import { FocusGroup, Focusable, type FocusableHandle } from '../nav/Focusable'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { CONTROLLER_HELP, SHORTCUT_HELP, type ShortcutLine } from './shortcuts'
 import '../styles/shortcuts.css'
 
@@ -11,8 +11,8 @@ const modes = ['Keyboard', 'Remote', 'Touch', 'Controller'] as const
 type Mode = typeof modes[number]
 
 export function ShortcutHelp({ open, live, onClose }: { open: boolean; live?: boolean; onClose: () => void }) {
-  const initial: Mode = inShell() ? 'Remote' : window.matchMedia('(pointer: coarse)').matches ? 'Touch' : 'Keyboard'
-  const available = modes.filter(m => m !== 'Controller' || !inShell())
+  const initial: Mode = inTvShell() ? 'Remote' : window.matchMedia('(pointer: coarse)').matches ? 'Touch' : 'Keyboard'
+  const available = modes.filter(m => m !== 'Controller' || !inTvShell())
   const [mode, setMode] = useState<Mode>(initial)
   const guide = useRef<FocusableHandle>(null)
   const applies = (line: Pick<ShortcutLine, 'only'>) => live === undefined || !line.only || (line.only === 'live') === live

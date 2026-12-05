@@ -24,6 +24,8 @@ export type SubtitleTrack = S['SubtitleTrack']
 export type TitleExtras = S['TitleExtras']
 export type TitleVideo = S['TitleVideo']
 export type TitleReview = S['TitleReview']
+/** The full plot of a film or an episode, spoilers included (GET /titles/{id}/recap). */
+export type TitleRecap = S['TitleRecap']
 /** A person page (GET /people/{id}). */
 export type Person = S['Person']
 export type PersonCredit = S['PersonCredit']

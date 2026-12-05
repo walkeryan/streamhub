@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { matchPath, useLocation } from 'react-router'
-import { inShell } from '../shell'
+import { inTvShell } from '../shell'
 import { isExpand, useDock } from './dock'
 import { ShellMiniPlayer } from './ShellMiniPlayer'
 import { useMiniPlayerSpace } from './useMiniPlayerSpace'
@@ -38,7 +38,7 @@ export function PlayerHost() {
     current = { key: loc.key, onPlay, instance: track.instance + (fresh ? 1 : 0) }
     setTrack(current)
   }
-  const shell = inShell()
+  const shell = inTvShell()
   // Arriving at a /play address, the player is full screen: whatever was minimised is over (expanded, or replaced).
   // Only on arrival: minimising sets `mini` while the address is still /play, just before it goes back.
   useEffect(() => { if (onPlay && !shell && useDock.getState().mini) close() }, [loc.key]) // eslint-disable-line react-hooks/exhaustive-deps

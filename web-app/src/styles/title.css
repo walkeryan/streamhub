@@ -130,6 +130,27 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 .tp-like.fx[data-focused='true'] .tile-poster { outline: 0.2rem solid #fff; outline-offset: 0.15rem; }
 .tp-attribution { margin-top: -0.5rem; }
 
+/* Full plot: a glass pill that reveals the whole story (spoilers) on request, then readable paragraphs at a
+   comfortable measure. Each paragraph is a stop for the remote: a thin white bar marks the one being read. */
+.tp-recap-group { display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; }
+.tp-recap-toggle {
+  display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: var(--r-pill);
+  background: rgb(0 0 0 / 0.32); border: 1px solid rgb(255 255 255 / 0.22); color: #fff; font-size: 0.9rem; font-weight: 650; line-height: 1.2;
+  cursor: pointer; min-height: 2.5rem;
+}
+.tp-recap-toggle svg { width: 1.1em; height: 1.1em; }
+.tp-recap-toggle.fx[data-focused='true'] { transform: none; outline: none; background: #f2f2f3; color: #16161a; box-shadow: none; border-color: transparent; }
+@media (hover: hover) { .tp-recap-toggle:hover { background: rgb(255 255 255 / 0.16); } }
+.tp-recap-body { display: flex; flex-direction: column; gap: 0.75rem; max-width: 46rem; }
+.tp-recap-p {
+  font-size: 0.95rem; font-weight: 500; line-height: 1.6; color: rgb(255 255 255 / 0.92); cursor: text; user-select: text;
+  padding-left: 0.85rem; border-left: 0.18rem solid transparent; border-radius: 0; transition: border-color 120ms ease-out;
+}
+.tp-recap-p.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; border-left-color: #fff; color: #fff; }
+.tp-recap-credit { padding-left: 1.03rem; font-size: 0.78rem; color: var(--t-text-muted); line-height: 1.4; }
+.tp-recap-credit a { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
+.tp-recap-credit a:hover { color: #fff; }
+
 /* Ratings & Reviews: dark cards, the reviewer and their score on top, the start of the review under. */
 .tp-review-row { gap: 1.1rem; padding-block: 0.3rem; }
 .tp-review { flex: none; width: 22rem; height: 11rem; display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem; border-radius: var(--r-lg); background: rgb(0 0 0 / 0.26); }

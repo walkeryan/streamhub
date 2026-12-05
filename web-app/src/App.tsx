@@ -35,7 +35,7 @@ import { Requests } from './screens/Requests'
 import { Sources } from './screens/Sources'
 import { Pair } from './screens/Pair'
 import { ShellPlay } from './screens/ShellPlay'
-import { inShell, useShellAttention } from './shell'
+import { inTvShell, useShellAttention } from './shell'
 import { ShortcutHelp } from './player/ShortcutHelp'
 import { PlayerHost } from './player/PlayerHost'
 import { PlayOnHost } from './cast/PlayOnHost'
@@ -186,7 +186,7 @@ export function App() {
         <Routes key={`routes:${profile.id}`}>
           {/* The player itself lives above the routes (PlayerHost), so it can keep playing minimised.
               Inside the Android TV app the TV's own player plays (shell.ts). */}
-          <Route path="/play/:id" element={inShell() ? <ShellPlay /> : null} />
+          <Route path="/play/:id" element={inTvShell() ? <ShellPlay /> : null} />
           <Route path="/room/:code" element={<RoomScreen />} />
           <Route element={<Shell />}>
             <Route index element={<Home />} />
