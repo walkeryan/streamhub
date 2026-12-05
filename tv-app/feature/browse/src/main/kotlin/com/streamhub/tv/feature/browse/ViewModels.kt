@@ -205,34 +205,3 @@ class PersonViewModel @Inject constructor(private val source: BrowseSource) : Vi
         }
     }
 }
-
-data class LibraryState(val tiles: List<Tile> = emptyList(), val page: Int = 0, val more: Boolean = true, val loading: Boolean = false, val error: String? = null)
-
-@HiltViewModel
-class LibraryViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
-    private val _state = MutableStateFlow(LibraryState())
-    val state: StateFlow<LibraryState> = _state.asStateFlow()
-    private var section: String? = null
-
-    fun load(section: String) {
-        if (this.section == section) return
-        this.section = section
-        _state.value = LibraryState()
-        more()
-    }
-
-    /** The next page, when focus nears the end of what is loaded. */
-    fun more() {
-        val s = _state.value
-        val section = section ?: return
-        if (s.loading || !s.more) return
-        _state.update { it.copy(loading = true) }
-        viewModelScope.launch {
-            try {
-                val page = source.library(section, s.page + 1)
-                _state.update { it.copy(tiles = (it.tiles + page.tiles).distinctBy { t -> t.id }, page = page.page, more = page.more, loading = false, error = null) }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _state.update { it.copy(loading = false, more = false, error = ApiErrors.describe(e).body) } }
-        }
-    }
-}

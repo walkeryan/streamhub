@@ -77,4 +77,36 @@ class BrowseContractTest {
         // Preferences written before categories existed.
         assertNull(StreamHubJson.decodeFromString(NativeBrowseFilters.serializer(), """{"source":"source-a","sort":"year"}""").category)
     }
+
+    @Test fun browseQueryCarriesOrderAndAdultScope() {
+        assertEquals(
+            mapOf("sort" to "title", "order" to "desc", "page" to "2", "language" to "all", "include_adult" to "true"),
+            browseParameters(sort = "title", page = 2, language = "all", order = "desc", includeAdult = true),
+        )
+        // Only asc and desc are directions; anything else is the sort's natural one.
+        assertEquals(mapOf("page" to "1"), browseParameters(order = ""))
+        // The jumps listing is the same query without a page.
+        assertEquals(mapOf("sort" to "added"), browseParameters(sort = "added", page = null))
+    }
+
+    @Test fun jumpsAndShelvesDecode() {
+        val jumps = StreamHubJson.decodeFromString(com.streamhub.tv.core.data.model.BrowseJumps.serializer(),
+            """{"sort":"title","page_size":60,"jumps":[{"label":"#","offset":0},{"label":"A","offset":4}]}""")
+        assertEquals(listOf("#" to 0, "A" to 4), jumps.jumps.map { it.label to it.offset })
+        assertEquals(60, jumps.pageSize)
+        val shelves = StreamHubJson.decodeFromString(com.streamhub.tv.core.data.model.ShelfList.serializer(),
+            """{"shelves":[{"name":"New Releases","count":120,"items":[{"id":"lib:1","kind":"movie","title":"One","sources":[]}],"browse_path":"/browse/movies?category=New%20Releases"}]}""")
+        assertEquals("New Releases", shelves.shelves.single().name)
+        assertEquals(120, shelves.shelves.single().count)
+        assertEquals(listOf("lib:1"), shelves.shelves.single().items.map { it.id })
+    }
+
+    @Test fun ratingBodyAlwaysCarriesTheVote() {
+        // The hub's Rating requires `vote`; clearing it sends JSON null rather than leaving the key out.
+        assertEquals("""{"id":"lib:1","vote":null}""", com.streamhub.tv.core.data.model.mediaRatingBody("lib:1", null).toString())
+        assertEquals("""{"id":"lib:1","vote":"up"}""", com.streamhub.tv.core.data.model.mediaRatingBody("lib:1", "up").toString())
+        val state = StreamHubJson.decodeFromString(com.streamhub.tv.core.data.model.MediaState.serializer(), """{"id":"lib:1","vote":"down","saved":true}""")
+        assertEquals("down", state.vote)
+        assertTrue(state.saved)
+    }
 }
