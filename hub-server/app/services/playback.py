@@ -28,6 +28,7 @@ from urllib.parse import quote, quote_plus
 
 from app.adapters.language.inferrer import normalise_code
 from app.domain.entities import (
+    IPTV_SOURCE_TYPES,
     LIBRARY_SOURCE_TYPES,
     PlaybackExtras,
     PlaybackMode,
@@ -463,8 +464,23 @@ class PlaybackResolver:
         if self.streams is not None and principal is not None and principal.user_id:
             await self.streams.require_slot(principal.user_id, principal.session_id, principal.limits.max_streams)
 
+    async def _require_iptv(self, src: Any) -> None:
+        """403 ``iptv_disabled`` / 409 ``user_iptv_limit`` for a stream from an IPTV source the caller may not open."""
+        from app.services.content_policy import active_principal
+
+        principal = active_principal.get()
+        if self.streams is not None and principal is not None and principal.user_id and is_iptv(src):
+            await self.streams.require_iptv(principal.user_id, principal.session_id, principal.limits)
+
     def _admit(
-        self, principal: Any, profile_id: str, ref: str, title: str | None, kind: str | None, client: str
+        self,
+        principal: Any,
+        profile_id: str,
+        ref: str,
+        title: str | None,
+        kind: str | None,
+        client: str,
+        src: Any = None,
     ) -> None:
         if self.streams is not None and principal is not None and principal.user_id:
             self.streams.admit(
@@ -476,6 +492,9 @@ class PlaybackResolver:
                 kind=kind,
                 client=client,
                 limit=principal.limits.max_streams,
+                iptv=src is not None and is_iptv(src),
+                source_id=src.id if src is not None else None,
+                iptv_limit=principal.limits.max_iptv_streams,
             )
 
     def _governed(self) -> bool:
@@ -1080,6 +1099,7 @@ class PlaybackResolver:
         ch = await self._authorized_channel(profile_id, hub_id, at=policy_at)
         await self._require_slot()
         src, prov = await self._sources.provider_for(ch.source_id)
+        await self._require_iptv(src)
         if not isinstance(prov, LiveProvider):
             raise ServiceError("source cannot play live channels")
         info = row_to_channel(ch)
@@ -1218,6 +1238,7 @@ class PlaybackResolver:
         await self._require_slot()
         display_title = display_title or await self._catalog.display_title(row)
         src, prov = await self._sources.provider_for(row.source_id)
+        await self._require_iptv(src)
         if not isinstance(prov, PlaybackProvider):
             raise ServiceError("source cannot play titles")
         try:
@@ -1994,7 +2015,7 @@ class PlaybackResolver:
         # Adult rows stay out of everything nobody asked for by id, a busy answer included.
         shown = None if private else title[:80]
         device = client if client == "android_tv" else "web"
-        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device)
+        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device, src)
         if mode in (PlaybackMode.PROXY, PlaybackMode.HLS):
             token = self.tokens.issue(
                 StreamGrant(
@@ -2099,3 +2120,8 @@ def up_next(row: Title, image: str | None) -> dict[str, Any]:
 
 def is_library(src: Source) -> bool:
     return SourceType(src.type) in LIBRARY_SOURCE_TYPES
+
+
+def is_iptv(src: Any) -> bool:
+    """An Xtream or M3U source: what the per-user IPTV allowance (``Limits.iptv``) governs."""
+    return str(getattr(src, "type", "")) in {t.value for t in IPTV_SOURCE_TYPES}

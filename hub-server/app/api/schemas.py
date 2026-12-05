@@ -1374,6 +1374,8 @@ class Limits(_M):
     rating_ceiling_movie: str | None = None
     rating_ceiling_tv: str | None = None
     allow_unrated: bool = True
+    iptv: bool = True
+    max_iptv_streams: int | None = None
 
 
 class LimitsWrite(_M):
@@ -1384,6 +1386,8 @@ class LimitsWrite(_M):
     rating_ceiling_movie: str | None = None
     rating_ceiling_tv: str | None = None
     allow_unrated: bool | None = None
+    iptv: bool | None = None
+    max_iptv_streams: int | None = None
 
 
 class RoleRef(_M):

@@ -34,7 +34,7 @@ from sqlalchemy import select
 from app.infra.models import Profile, utcnow
 from app.proxy.stream_proxy import UpstreamRefused
 from app.services.content_policy import restricts
-from app.services.errors import BadGateway, Conflict, ServiceError, Unauthorized
+from app.services.errors import BadGateway, Conflict, Forbidden, ServiceError, Unauthorized
 
 RECENT_S = 30.0
 # A record nobody touched for this long is dropped; its grant re-creates it if it comes back.
@@ -135,6 +135,8 @@ class StreamRecord:
     aliases: set[str] = field(default_factory=set)
     # A newer stream on the same device took this one's place under the user's limit.
     replaced: bool = False
+    # From an IPTV source (Xtream, M3U): counted again under the user's ``max_iptv_streams``.
+    iptv: bool = False
 
     @property
     def key(self) -> Key:
@@ -150,6 +152,9 @@ class StreamRegistry:
         self.external: list[Callable[[str], list[StreamRecord]]] = []
         # Told the content ref of every stream resolved (background analysis gives way to it).
         self.on_admit: list[Callable[[str], None]] = []
+        # Sources seen to be IPTV, so a grant that comes back after its record was forgotten is
+        # counted as IPTV again (``touch``).
+        self._iptv_sources: set[str] = set()
 
     def _live(self, record: StreamRecord, now: float) -> bool:
         return not record.replaced and (now - record.started < RECENT_S or now - record.seen < RECENT_S)
@@ -198,6 +203,50 @@ class StreamRegistry:
             extra={"active": listed, "limit": limit},
         )
 
+    async def iptv_conflict(self, active: list[StreamRecord], limit: int) -> Conflict:
+        """``user_iptv_limit``: the shape of ``user_stream_limit``, for the user's IPTV allowance."""
+        names: dict[str, str] = {}
+        if self._db is not None and active:
+            async with self._db.session() as s:
+                wanted = {r.profile_id for r in active}
+                rows = await s.execute(select(Profile.id, Profile.name).where(Profile.id.in_(wanted)))
+                names = {pid: name for pid, name in rows.all()}
+        return self._iptv_conflict(active, limit, names)
+
+    @staticmethod
+    def _iptv_conflict(active: list[StreamRecord], limit: int, names: dict[str, str]) -> Conflict:
+        listed = [
+            {"profile_name": names.get(r.profile_id), "title": r.title, "kind": r.kind, "since": r.since.isoformat()}
+            for r in active
+        ]
+        playing = ", ".join(r.title for r in active if r.title)
+        plural = "stream" if limit == 1 else "streams"
+        message = f"You're using all {limit} of your live TV {plural}"
+        message += f": {playing}." if playing else "."
+        return Conflict(
+            message + " Stop one first.", code="user_iptv_limit", extra={"active": listed, "limit": limit, "iptv": True}
+        )
+
+    def iptv_elsewhere(self, user_id: str, session_id: str) -> list[StreamRecord]:
+        """The user's active IPTV streams on their other devices."""
+        return [r for r in self.active(user_id) if r.iptv and r.session_id != session_id]
+
+    async def require_iptv(self, user_id: str, session_id: str, limits: Any) -> None:
+        """403 ``iptv_disabled`` or 409 ``user_iptv_limit`` before an IPTV stream is resolved.
+
+        As with ``require_slot``, only the user's other devices count: on this device the new stream
+        takes the place of the one it was playing.
+        """
+        if limits is None or not user_id:
+            return
+        if not limits.iptv:
+            raise Forbidden("Live TV isn't enabled for your account.", code="iptv_disabled")
+        cap = limits.max_iptv_streams
+        if cap:
+            elsewhere = self.iptv_elsewhere(user_id, session_id)
+            if len(elsewhere) + _slots.get() > cap:
+                raise await self.iptv_conflict(elsewhere, cap)
+
     async def require_slot(self, user_id: str, session_id: str, limit: int | None, *, slots: int = 1) -> None:
         """409 when the user's other devices already use every stream the limit allows."""
         if not limit or not user_id:
@@ -217,6 +266,9 @@ class StreamRegistry:
         kind: str | None,
         client: str | None,
         limit: int | None,
+        iptv: bool = False,
+        source_id: str | None = None,
+        iptv_limit: int | None = None,
     ) -> StreamRecord:
         """Record a resolved stream. Resolving the same title on the same device again is the same stream."""
         now = self.clock()
@@ -228,11 +280,18 @@ class StreamRegistry:
             elsewhere = [r for r in others if r.session_id != session_id]
             if len(elsewhere) + slots > limit:  # lost a race since ``require_slot``
                 raise self._conflict(elsewhere, limit, {})
+        if iptv and iptv_limit:
+            elsewhere = [r for r in others if r.iptv and r.session_id != session_id]
+            if len(elsewhere) + slots > iptv_limit:  # lost a race since ``require_iptv``
+                raise self._iptv_conflict(elsewhere, iptv_limit, {})
+        if iptv and source_id:
+            self._iptv_sources.add(source_id)
         record = self._records.get(key)
         if record is None or not self._live(record, now):
             record = StreamRecord(user_id, profile_id, session_id, ref, title, kind, client, utcnow(), now, now)
             self._records[key] = record
         record.title, record.kind, record.client, record.seen = title, kind, client, now
+        record.iptv = iptv
         alias = requested_ref.get()
         if alias and alias != ref:
             record.aliases.add(alias)
@@ -246,13 +305,24 @@ class StreamRegistry:
             here = [r for r in others if r.session_id == session_id and r.key in self._records]
             for old in here[: max(0, len(others) + 1 - limit)]:
                 old.replaced = True
+        if iptv and iptv_limit and slots == 1:
+            # The same for the IPTV allowance: this device's older IPTV stream gives way.
+            mine = [r for r in self.active(user_id) if r.iptv and r.key != key]
+            here = [r for r in mine if r.session_id == session_id and r.key in self._records]
+            for old in here[: max(0, len(mine) + 1 - iptv_limit)]:
+                old.replaced = True
         return record
 
-    def touch(self, user_id: str, grant: Any, limit: int | None) -> list[StreamRecord] | None:
+    def touch(
+        self, user_id: str, grant: Any, limit: int | None, iptv_limit: int | None = None
+    ) -> tuple[list[StreamRecord], bool] | None:
         """Note activity on a grant's stream. Returns what blocks it when it may not (re)start, else None.
 
+        The flag is True when the IPTV allowance blocks it rather than the stream limit.
+
         A stream that went quiet (paused, or replaced on its device) gave its place up; it only
-        comes back while the user is under the limit.
+        comes back while the user is under the limit, and an IPTV stream only while they are also
+        under their IPTV allowance.
         """
         now = self.clock()
         key = (user_id, str(grant.session_id or ""), str(grant.content_ref or ""))
@@ -260,17 +330,25 @@ class StreamRegistry:
         if record is not None and self._live(record, now):
             record.seen = now
             return None
-        if limit:
-            others = [r for r in self.active(user_id) if r.key != key]
-            if len(others) >= limit:
-                return others
+        iptv = record.iptv if record is not None else self.is_iptv(grant)
+        others = [r for r in self.active(user_id) if r.key != key]
+        if limit and len(others) >= limit:
+            return others, False
+        if iptv and iptv_limit:
+            mine = [r for r in others if r.iptv]
+            if len(mine) >= iptv_limit:
+                return mine, True
         if record is None:
             record = StreamRecord(
                 user_id, grant.profile_id, key[1], key[2], grant.title, grant.kind, grant.client, utcnow(), now, now
             )
+            record.iptv = iptv
             self._records[key] = record
         record.replaced, record.seen = False, now
         return None
+
+    def is_iptv(self, grant: Any) -> bool:
+        return str(getattr(grant, "source_id", "") or "") in self._iptv_sources
 
     def _named(self, user_id: str, session_id: str, ref: str) -> list[StreamRecord]:
         return [
@@ -305,6 +383,8 @@ class Validated:
     at: float
     user_id: str
     max_streams: int | None
+    iptv: bool  # may play IPTV streams at all
+    max_iptv_streams: int | None
     remote: bool  # holds ``remote.access``: served away from the home network too
     rated: bool  # under a rating ceiling: every segment is checked, and nothing sent is cacheable
 
@@ -342,12 +422,19 @@ class GrantGuard:
                 now,
                 str(user.id),
                 identity.limits.max_streams,
+                identity.limits.iptv,
+                identity.limits.max_iptv_streams,
                 "remote.access" in identity.permissions,
                 restricts(identity.limits),
             )
-        blocking = self._streams.touch(held.user_id, grant, held.max_streams)
+        if not held.iptv and self._streams.is_iptv(grant):
+            raise Forbidden("Live TV isn't enabled for your account.", code="iptv_disabled")
+        blocking = self._streams.touch(held.user_id, grant, held.max_streams, held.max_iptv_streams)
         if blocking is not None:
-            raise await self._streams.conflict(blocking, held.max_streams or 0)
+            active, by_iptv = blocking
+            if by_iptv:
+                raise await self._streams.iptv_conflict(active, held.max_iptv_streams or 0)
+            raise await self._streams.conflict(active, held.max_streams or 0)
         return held
 
     async def require_grant(self, grant: Any) -> Validated:

@@ -4998,7 +4998,16 @@ export interface paths {
                         "application/json": components["schemas"]["PlaybackDescriptor"];
                     };
                 };
-                /** @description user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. Also audio_selection_required and the other playback conflicts. */
+                /** @description iptv_disabled: the title or channel comes from an IPTV source (Xtream, M3U) and the user's limits switch IPTV off (Limits.iptv false). The message reads "Live TV isn't enabled for your account.". Also the permission and content refusals. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. user_iptv_limit: the same, for the user's max_iptv_streams and their streams from IPTV sources (iptv is true). Also audio_selection_required and the other playback conflicts. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -5093,7 +5102,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. */
+                /** @description remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. iptv_disabled: the user's IPTV access was switched off. */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -8247,10 +8256,12 @@ export interface components {
             message: string;
             /** @description A previously saved edition or verified audio changed and must be chosen again. */
             remembered_edition_changed?: boolean;
-            /** @description On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit. */
+            /** @description On source_busy: the streams this server is running on the source, longest-running first; may be empty when something outside this server holds the connections. On user_stream_limit: the user's own streams that use up their limit. On user_iptv_limit: the user's own IPTV streams that use up their max_iptv_streams. */
             active?: components["schemas"]["ActiveStream"][];
-            /** @description On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams. */
+            /** @description On source_busy: how many connections the source allows, when known. On user_stream_limit: the user's max_streams. On user_iptv_limit: the user's max_iptv_streams. */
             limit?: number | null;
+            /** @description On user_iptv_limit: true (the IPTV allowance, not the overall stream limit, was reached). */
+            iptv?: boolean;
             /** @description 403 forbidden only: the permissions the caller lacks */
             missing?: components["schemas"]["Permission"][];
         };
@@ -8277,6 +8288,10 @@ export interface components {
             /** @enum {string|null} */
             rating_ceiling_tv: "TV-Y" | "TV-Y7" | "TV-G" | "TV-PG" | "TV-14" | "TV-MA" | null;
             allow_unrated: boolean;
+            /** @description May play streams from IPTV sources (Xtream, M3U: live channels and their VOD). false refuses them with 403 iptv_disabled, whatever the permissions say. */
+            iptv: boolean;
+            /** @description Concurrent streams from IPTV sources, inside max_streams; null = no cap of its own. Over it a resolve on another device gets 409 user_iptv_limit. */
+            max_iptv_streams: number | null;
         };
         /** @description Only the fields present are set. Null lifts that limit; on a user an empty object clears every override. */
         LimitsInput: {
@@ -8284,6 +8299,8 @@ export interface components {
             rating_ceiling_movie?: string | null;
             rating_ceiling_tv?: string | null;
             allow_unrated?: boolean;
+            iptv?: boolean;
+            max_iptv_streams?: number | null;
         };
         RoleRef: {
             id: string;
@@ -9442,6 +9459,8 @@ export interface components {
             } | null;
             /** @description Skippable stretches of a title (its intro, its end credits), in time order. Empty for live, recordings, watch rooms, sources that know none, and whenever looking them up failed: never a reason playback fails. */
             markers?: components["schemas"]["PlaybackMarker"][];
+            /** @description The file's chapters in time order, from its library server (Plex) or, for a file the hub has probed, from the file itself. Empty when the file has none, for live, recordings and watch rooms, and whenever looking them up failed: never a reason playback fails. Chapters are never invented. */
+            chapters?: components["schemas"]["Chapter"][];
             /** @description Episodes: the series (id opens its title page). */
             show?: components["schemas"]["ShowRef"] | null;
             /** @description Episodes only. */
@@ -9460,6 +9479,15 @@ export interface components {
             type: "intro" | "credits";
             start_ms: number;
             end_ms: number;
+        };
+        Chapter: {
+            /** @description The file's name for the chapter, else "Chapter N" (N counts from 1). */
+            title: string;
+            start_ms: number;
+            /** @description Where it ends; the next chapter's start when the file gives no end, null for a last chapter without one. */
+            end_ms?: number | null;
+            /** @description An image URL to GET as it is (a signed, viewer-independent grant like artwork; never a library server credential): the server's chapter image, or a frame the hub takes from the file at start_ms. Null when the server has none and either the descriptor's thumbnails can show it (GET thumbnails.url?ms=<start_ms>) or no image can be offered. */
+            thumb?: string | null;
         };
         ShowRef: {
             id: string;

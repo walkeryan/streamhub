@@ -12,6 +12,7 @@ import { CatalogPicker } from '../components/CatalogPicker'
 import { Icon } from '../components/Icon'
 import { LinkToCopy } from '../components/LinkToCopy'
 import { LimitsEditor, PermissionSwitches, Toggle } from '../components/PeopleControls'
+import { LiveTvAllowance } from '../components/LiveTvAllowance'
 import { PASSWORD_MAX, PASSWORD_MIN, type PinKind } from '../components/SignInSecret'
 import { TabPanels, Button, Chip, Empty, ErrorState, Modal, Skeleton } from '../components/ui'
 import { GlassIconButton, PageHeader, Section, SectionHeader } from '../ds'
@@ -268,7 +269,7 @@ function AddManagedUser({ roles, fallback, onClose }: { roles: Role[]; fallback:
 /* ------------------------------ roles ------------------------------ */
 const NEW_ROLE: { permissions: Permission[]; limits: Limits } = {
   permissions: ['watch.library', 'watch.vod', 'watch.live', 'rooms.join', 'requests.create'],
-  limits: { max_streams: null, rating_ceiling_movie: null, rating_ceiling_tv: null, allow_unrated: true },
+  limits: { max_streams: null, rating_ceiling_movie: null, rating_ceiling_tv: null, allow_unrated: true, iptv: true, max_iptv_streams: null },
 }
 
 function RolesTab({ roles }: { roles: Role[] }) {
@@ -334,6 +335,8 @@ function RoleEditor({ role, onClose, onRemove }: { role: Role | null; onClose: (
       {!fixed && <>
         <h3 className="ds-section-title">Limits</h3>
         <LimitsEditor scope="role:limit" limits={limits} onChange={(change) => setLimits({ ...limits, ...change })} />
+        <h3 className="ds-section-title">Live TV (IPTV)</h3>
+        <LiveTvAllowance scope="role:iptv" limits={limits} onChange={(change) => setLimits({ ...limits, ...change })} />
         <Toggle focusKey="role:shared" label="Show on shared devices" hint={'People with this role are offered on a household device\'s "Who\'s watching?"'} on={shared} onChange={setShared} />
       </>}
       {error && <p role="alert" className="acct-error">{error}</p>}
