@@ -142,7 +142,7 @@
 @media (max-width: 720px) {
   .live-screen { padding: 0.75rem 1rem 1rem; }
   /* .main keeps the bottom bar's height free under every screen. */
-  .live-screen[data-view] { height: calc(100dvh - 4rem - env(safe-area-inset-bottom)); padding-bottom: 0.25rem; }
+  .live-screen[data-view] { height: calc(100dvh - 4rem - var(--shell-inset-bottom, env(safe-area-inset-bottom))); padding-bottom: 0.25rem; }
   /* Title, switch and the two icons share the first line; an open search field takes the next one. */
   .live-bar.ds-page-head { gap: 0.5rem; }
   .live-bar .ds-page-title { flex: none; font-size: 1.45rem; white-space: nowrap; }

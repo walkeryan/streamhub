@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -52,13 +53,32 @@ import com.streamhub.tv.core.ui.components.ShButton
 import com.streamhub.tv.core.ui.components.Wordmark
 import com.streamhub.tv.core.ui.theme.LocalThemeTokens
 import com.streamhub.tv.core.ui.theme.glass
+import com.streamhub.tv.core.ui.components.DeviceKind
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 /** The web app could not be loaded: the address, Retry, a way to another server, and the TV's own settings. */
 @Composable
-fun UnreachableScreen(serverUrl: String?, onRetry: () -> Unit, onChangeServer: () -> Unit, onSettings: () -> Unit) {
+fun UnreachableScreen(serverUrl: String?, onRetry: () -> Unit, onChangeServer: () -> Unit, onSettings: () -> Unit, kind: DeviceKind = DeviceKind.Tv) {
     val t = LocalThemeTokens.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (kind.isTouch) {
+        // A phone or tablet: one column that scrolls, a button per row. ([kind] comes from the activity; a TV keeps the layout below.)
+        TouchColumn {
+            IconBadge(GlassIcons.Server, t.danger)
+            ScreenTitle("Cannot reach your server", Modifier.padding(top = 20.dp))
+            ScreenLead(
+                "StreamHub could not load ${serverUrl ?: "your server"}. Check that the server is running and that this ${kind.noun} is on the same network.",
+                Modifier.padding(top = 10.dp, bottom = 28.dp),
+            )
+            ShButton("Retry", onRetry, Modifier.fillMaxWidth().focusRequester(focus), icon = GlassIcons.Retry, style = ButtonStyle.Primary)
+            ShButton("Change server", onChangeServer, Modifier.fillMaxWidth(), icon = GlassIcons.Server)
+            ShButton("App settings", onSettings, Modifier.fillMaxWidth(), icon = GlassIcons.Settings)
+        }
+        return
+    }
     ScreenBackground {
         Box(Modifier.fillMaxSize().padding(SafeArea)) {
             Wordmark(Modifier.align(Alignment.TopStart))
@@ -100,10 +120,11 @@ fun TvSettingsScreen(
     nativeBrowse: Boolean? = null,
     onNativeBrowse: (Boolean) -> Unit = {},
     vm: TvSettingsViewModel = hiltViewModel(),
+    kind: DeviceKind = DeviceKind.Tv,
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
-    TvSettingsContent(s, appVersion, onBack, onChangeServer, onSignOut, onInstall = vm::installUpdate, onCheck = vm::checkForUpdate, nativeBrowse = nativeBrowse, onNativeBrowse = onNativeBrowse)
+    TvSettingsContent(s, appVersion, onBack, onChangeServer, onSignOut, onInstall = vm::installUpdate, onCheck = vm::checkForUpdate, nativeBrowse = nativeBrowse, onNativeBrowse = onNativeBrowse, kind = kind)
 }
 
 /**
@@ -121,10 +142,32 @@ internal fun TvSettingsContent(
     onCheck: () -> Unit,
     nativeBrowse: Boolean? = null,
     onNativeBrowse: (Boolean) -> Unit = {},
+    kind: DeviceKind = DeviceKind.Tv,
 ) {
     val g = glass
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (kind.isTouch) {
+        // A phone or tablet: the app's settings in one scrolling column (it has no native browsing to switch).
+        TouchColumn(maxWidth = 640) {
+            ScreenTitle("App settings")
+            DialogText("What belongs to this ${kind.noun}. Everything else is in StreamHub's own Settings.", Modifier.padding(top = 10.dp, bottom = 12.dp))
+            SettingsPanel(GlassIcons.Server, "Server") {
+                Text(s.serverUrl ?: "No server set", color = g.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ShButton("Change server", onChangeServer, Modifier.fillMaxWidth())
+                ShButton("Sign out of this ${kind.noun}", onSignOut, Modifier.fillMaxWidth(), icon = GlassIcons.Leave, style = ButtonStyle.Danger)
+            }
+            SettingsPanel(GlassIcons.Download, "App version") {
+                Text("StreamHub for Android $appVersion", color = g.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                s.updateStatus?.let { DialogText(it, maxLines = 3, fontSize = 16.sp) }
+                val update = s.update
+                if (update != null) ShButton("Install ${update.versionName}", onInstall, Modifier.fillMaxWidth(), enabled = !s.updateBusy, icon = GlassIcons.Download, style = ButtonStyle.Primary)
+                ShButton(if (s.checking) "Checking…" else "Check for updates", onCheck, Modifier.fillMaxWidth(), enabled = !s.checking && !s.updateBusy)
+            }
+            ShButton("Back", onBack, Modifier.fillMaxWidth().focusRequester(focus), style = ButtonStyle.Primary)
+        }
+        return
+    }
     ScreenBackground {
         Row(Modifier.fillMaxSize().padding(SafeArea), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
             Column(Modifier.width(270.dp)) {
@@ -161,6 +204,22 @@ internal fun TvSettingsContent(
                         ShButton(if (s.checking) "Checking…" else "Check for updates", onCheck, enabled = !s.checking && !s.updateBusy)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A phone or tablet's native screen: the wordmark, then [content] in one column that scrolls, at most [maxWidth] dp wide. */
+@Composable
+private fun TouchColumn(maxWidth: Int = 560, content: @Composable ColumnScope.() -> Unit) {
+    ScreenBackground {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = maxWidth.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Wordmark(Modifier.padding(bottom = 28.dp))
+                content()
             }
         }
     }

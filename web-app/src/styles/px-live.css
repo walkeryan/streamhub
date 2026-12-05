@@ -112,7 +112,7 @@
 }
 @media (max-width: 720px) {
   .px-live.live-screen { padding: 0.75rem 1rem 0.25rem; }
-  .px-live.live-screen[data-view] { height: calc(100dvh - 4rem - env(safe-area-inset-bottom)); }
+  .px-live.live-screen[data-view] { height: calc(100dvh - 4rem - var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
   .live-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0.5rem; }
   .live-cats { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .live-cats .px-row-item, .live-cats .chip { width: auto; white-space: nowrap; }

@@ -12,14 +12,17 @@ import com.streamhub.tv.shell.capabilitiesJson
 
 /** What `capabilities()` reports: read once from the platform, nothing that needs a stream to find out. */
 object DeviceCapabilities {
-    fun json(context: Context): String = capabilitiesJson(
+    /** [host]: `tv`, `phone` or `tablet` ([com.streamhub.tv.shell.hostName]); [nativePlayer]: Play opens the native player (a TV). */
+    fun json(context: Context, host: String = "tv", nativePlayer: Boolean = true): String = capabilitiesJson(
         versionName = BuildConfig.VERSION_NAME,
         versionCode = BuildConfig.VERSION_CODE,
         hdr = runCatching { hdr(context) }.getOrDefault(emptyList()),
         videoCodecs = runCatching { videoCodecs() }.getOrDefault(emptyList()),
         audioPassthrough = runCatching { passthrough(context) }.getOrDefault(emptyList()),
-        miniPlayer = PlayerLink.pipSupported(context),
+        miniPlayer = nativePlayer && PlayerLink.pipSupported(context),
         voiceSearch = runCatching { VoiceSearch.available(context) }.getOrDefault(false),
+        host = host,
+        nativePlayback = nativePlayer,
     )
 
     @Suppress("DEPRECATION")

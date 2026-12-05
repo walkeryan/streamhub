@@ -6,7 +6,7 @@ import { setFocus } from '../nav/spatial'
 import { castRequest, sendCastCommand, setCastSession, useCastController, type CastSession } from './controller'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
-import { inShell, nativeReceiverActive, openNativeScreen } from '../shell'
+import { inTvShell, nativeReceiverActive, openNativeScreen } from '../shell'
 import { nativeCastAvailable } from '../player/castNative'
 import { ReceiverPanel } from './ReceiverPanel'
 import { useCastPanelUi } from './panelUi'
@@ -20,14 +20,14 @@ const clock = (ms: number) => {
 export function CastPanel() {
   const profile = useSession(s => s.profile?.id)
   if (!profile) return null
-  return inShell() ? (nativeCastAvailable() ? <ReceiverPanel key={profile} profile={profile} /> : null) : <SenderPanel key={profile} />
+  return inTvShell() ? (nativeCastAvailable() ? <ReceiverPanel key={profile} profile={profile} /> : null) : <SenderPanel key={profile} />
 }
 
 /** The visible entry belongs with this profile's settings, not in the global navigation. */
 export function CastSettingsButton() {
   const session = useCastController((state) => state.session)
   const show = useCastPanelUi((state) => state.show)
-  const receiver = inShell() && nativeCastAvailable()
+  const receiver = inTvShell() && nativeCastAvailable()
   const label = receiver ? 'TV controls' : session ? `TV controls for ${session.target_name}` : 'Choose where to watch'
   // With native browsing the TV runs phone control itself: its own dialog opens.
   const open = () => { if (!(receiver && nativeReceiverActive() && openNativeScreen('phone_control'))) show() }

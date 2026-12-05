@@ -41,4 +41,4 @@
 .cast-ask-icon { width: 4rem; height: 4rem; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .1); }
 .cast-ask-icon svg { width: 1.9rem; height: 1.9rem; fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; }
 @media (prefers-reduced-motion: reduce) { .dialog.cast-sheet { animation: none; } }
-@media (max-width: 720px) { .dialog.cast-sheet { width: 100%; border-radius: 1.05rem 1.05rem 0 0; padding: 1.6rem 1rem calc(1.25rem + env(safe-area-inset-bottom)); } }
+@media (max-width: 720px) { .dialog.cast-sheet { width: 100%; border-radius: 1.05rem 1.05rem 0 0; padding: 1.6rem 1rem calc(1.25rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); } }

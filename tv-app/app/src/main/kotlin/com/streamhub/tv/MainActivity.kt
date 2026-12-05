@@ -2,6 +2,36 @@ package com.streamhub.tv
 
 import kotlinx.coroutines.flow.first
 import android.content.Intent
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.net.Uri
+import android.util.Rational
+import android.view.WindowManager
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.streamhub.tv.core.ui.components.DeviceKind
+import com.streamhub.tv.shell.RootBack
+import com.streamhub.tv.shell.SafeArea
+import com.streamhub.tv.shell.WebPlayerState
+import com.streamhub.tv.shell.PAUSE_MEDIA_SCRIPT
+import com.streamhub.tv.shell.drawsEdgeToEdge
+import com.streamhub.tv.shell.entersPipOnLeave
+import com.streamhub.tv.shell.hidesSystemBars
+import com.streamhub.tv.shell.hostName
+import com.streamhub.tv.shell.nativeBrowseFor
+import com.streamhub.tv.shell.offersNativeBrowseSetting
+import com.streamhub.tv.shell.opensOutside
+import com.streamhub.tv.shell.playsNatively
+import com.streamhub.tv.shell.rootBackFor
+import com.streamhub.tv.shell.safeAreaCss
+import com.streamhub.tv.shell.safeAreaScript
+import com.streamhub.tv.shell.shellOrientation
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
@@ -117,6 +147,11 @@ import javax.inject.Inject
  *
  * The WebView lives as long as the activity, which handles configuration changes itself (manifest),
  * so neither a change of display mode nor a trip to the player or the home screen reloads the page.
+ *
+ * Phones and tablets (a Galaxy Z Fold folded or open) run the same APK: there the web app is the whole
+ * interface, browsing and playback, in its touch layouts; the screen turns, the page is drawn edge to
+ * edge and told the system bars' size. Every such difference is decided by [kind] through TouchShell.kt,
+ * whose answers for a TV are what the shell did before.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -151,7 +186,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var composeView: ComposeView
     private lateinit var controller: ShellWebController
-    private val capabilities by lazy { DeviceCapabilities.json(this) }
+    /** What this runs on, read once at start (a Fold stays a phone open or closed). */
+    private lateinit var kind: DeviceKind
+    private val capabilities by lazy { DeviceCapabilities.json(this, hostName(kind), nativePlayer = playsNatively(kind)) }
+    /** A phone or tablet's web player, as the page reports it (`web_player`). Always the default on a TV. */
+    private val webPlayer = MutableStateFlow(WebPlayerState())
+    /** The system bars around the page as last told to it (touch devices only). */
+    private var safeArea: SafeArea? = null
 
     private val speech by lazy { VoiceSearch(this, ::voiceEvent) }
 
@@ -212,6 +253,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun rootBack() {
+        // A phone keeps its place in the background, like any other app; the TV asks for a second press.
+        if (rootBackFor(kind) == RootBack.MoveToBack) { resetExit(); moveTaskToBack(true); return }
         if (exitConfirmation.press(SystemClock.elapsedRealtime())) {
             resetExit()
             finish()
@@ -244,11 +287,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        kind = DeviceKind.of(this, resources.configuration.smallestScreenWidthDp)
+        applyOrientation()
+        if (drawsEdgeToEdge(kind)) {
+            // The theme's full-screen flag is for the TV: a phone shows its status bar, drawn over by the page.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = navigateBack()
         })
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        webView = createShellWebView(this)
+        webView = createShellWebView(this, touch = kind.isTouch)
         // Once the page is up: the decoder lists read and an engine ready for the first Play (PlayerFactory.warm).
         webView.postDelayed({ if (!isFinishing) playerFactory.warm() }, WARM_AFTER_START_MS)
         controller = ShellWebController(
@@ -258,6 +308,7 @@ class MainActivity : ComponentActivity() {
             onFailed = vm::pageFailed,
             // The page's renderer died (memory pressure): a new activity brings a new WebView.
             onRendererGone = { recreate() },
+            openOutside = if (kind.isTouch) ::openOutside else null,
         )
         webView.webViewClient = controller.client
         webView.addJavascriptInterface(
@@ -274,7 +325,8 @@ class MainActivity : ComponentActivity() {
                 onKeepClear = { report -> keepClear = report; applyKeepClear() },
                 receiverNative = { nativeMode },
                 onAttention = ::attention,
-                onOpenNative = { kind -> if (kind == "tv_settings") vm.openSettings() else phoneControlOpen.value = true },
+                onOpenNative = { screen -> if (screen == "tv_settings") vm.openSettings() else phoneControlOpen.value = true },
+                onWebPlayer = { state -> if (kind.isTouch) webPlayer.value = state },
             ),
             ShellBridge.NAME,
         )
@@ -285,13 +337,18 @@ class MainActivity : ComponentActivity() {
             else if (!controller.ready) false
             else { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
         }
-        controller.onReadyChanged = { ready -> if (ready) probeShellApi() else webAppReady.value = false }
+        controller.onReadyChanged = { ready ->
+            if (ready) { probeShellApi(); safeArea?.let { sendToPage(safeAreaScript(it)) } } else webAppReady.value = false
+            // A page that reloads has no player open any more.
+            if (!ready && kind.isTouch) webPlayer.value = WebPlayerState()
+        }
 
         // The page edits a field only after OK (it never takes the caret as focus passes over it); when the
         // on-screen keyboard closes, by its Done key or Back, the page is told so editing ends there too.
         ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
             val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
             if (visible != imeVisible) { imeVisible = visible; sendToPage(miniPlayerScript(imeEventJson(visible))) }
+            if (drawsEdgeToEdge(kind)) applyTouchInsets(insets, visible)
             ViewCompat.onApplyWindowInsets(view, insets)
         }
 
@@ -306,7 +363,7 @@ class MainActivity : ComponentActivity() {
                 launch { vm.session.collect { s -> if (s != null) controller.show(s) } }
                 launch { vm.screen.collect { checkForUpdate() } }
                 launch {
-                    combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, native, over) }.collect { (screen, native, _) ->
+                    combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, nativeBrowseFor(kind, native), over) }.collect { (screen, native, _) ->
                         nativeMode = screen == ShellScreen.Web && native == true
                         receiverOn.value = nativeMode && browseVm.phoneControl.value == true
                         showScreen(screen)
@@ -317,6 +374,7 @@ class MainActivity : ComponentActivity() {
                 launch { browseVm.profileId.collect { if (it != null) refreshKey.value++ } }
                 launch { castLoop.run(receiverOn) }
                 launch { followPlayer() }
+                if (kind.isTouch) launch { webPlayer.collect(::onWebPlayer) }
             }
         }
     }
@@ -474,6 +532,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         resetExit()
         voice(VoiceCommand.Stop)
+        // A phone that leaves the app (or closes its picture-in-picture window) stops the web player's picture.
+        if (kind.isTouch && webPlayer.value.active && !isChangingConfigurations) sendToPage(PAUSE_MEDIA_SCRIPT)
         // Backgrounded: the page rests. Behind the native player it keeps running, to answer token requests.
         if (!playerOpen) { webView.onPause(); webView.pauseTimers() }
         super.onStop()
@@ -484,6 +544,70 @@ class MainActivity : ComponentActivity() {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
         super.onDestroy()
+    }
+
+    // ---- Phones and tablets (TouchShell.kt) --------------------------------------------------------
+
+    private fun applyOrientation() {
+        val wanted = shellOrientation(kind, resources.configuration.smallestScreenWidthDp, webPlayer.value.active)
+        if (requestedOrientation != wanted) requestedOrientation = wanted
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Folded or opened: the inner screen plays any way up, the cover screen in landscape.
+        if (kind.isTouch) applyOrientation()
+    }
+
+    /**
+     * The page is drawn under the system bars and told their size (`--shell-inset-*`); while the keyboard
+     * is up the WebView ends above it, so the field being typed in stays in view (adjustResize does not
+     * resize an edge-to-edge window).
+     */
+    private fun applyTouchInsets(insets: WindowInsetsCompat, imeShown: Boolean) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+        val params = webView.layoutParams as? FrameLayout.LayoutParams
+        val margin = if (imeShown) ime.bottom else 0
+        if (params != null && params.bottomMargin != margin) { params.bottomMargin = margin; webView.layoutParams = params }
+        val area = safeAreaCss(bars.top, bars.right, bars.bottom, bars.left, resources.displayMetrics.density, imeShown)
+        if (area != safeArea) { safeArea = area; sendToPage(safeAreaScript(area)) }
+    }
+
+    /** The web player went full screen or left it, started or stopped. */
+    private fun onWebPlayer(state: WebPlayerState) {
+        applyOrientation()
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (hidesSystemBars(kind, state.active)) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        } else bars.show(WindowInsetsCompat.Type.systemBars())
+        // Android 12 on: going home while it plays shrinks it into picture-in-picture by itself.
+        if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { setPictureInPictureParams(pipParams(state)) }
+    }
+
+    private val pipSupported by lazy { PlayerLink.pipSupported(this) }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    private fun pipParams(state: WebPlayerState): PictureInPictureParams = PictureInPictureParams.Builder()
+        .setAspectRatio(Rational(16, 9))
+        .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(entersPipOnLeave(kind, state, pipSupported)).setSeamlessResizeEnabled(true) }
+        .build()
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Before Android 12 picture-in-picture is entered here.
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S && entersPipOnLeave(kind, webPlayer.value, pipSupported)) {
+            runCatching { enterPictureInPictureMode(pipParams(webPlayer.value)) }
+        }
+    }
+
+    /** A link away from the server, on a phone or tablet: the browser (or the app for it) opens it. */
+    private fun openOutside(url: String) {
+        val server = vm.session.value?.serverUrl ?: return
+        if (!opensOutside(kind, server, url)) return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+            .onFailure { Toast.makeText(this, "No app can open this link.", Toast.LENGTH_SHORT).show() }
     }
 
     private val castRunner by lazy {
@@ -529,6 +653,8 @@ class MainActivity : ComponentActivity() {
         val screen by vm.screen.collectAsStateWithLifecycle()
         val session by vm.session.collectAsStateWithLifecycle()
         StreamHubTheme(tokens = themes.tokens(selected)) {
+            // A phone's native screens (pairing, settings, "Cannot reach") stay clear of its bars, cutout and keyboard.
+            TouchSafe {
             when (screen) {
                 ShellScreen.Loading -> ScreenBackground {}
                 ShellScreen.Pairing -> key(vm.pairingRun) {
@@ -539,13 +665,15 @@ class MainActivity : ComponentActivity() {
                     onRetry = { vm.retry(); session?.let(controller::reload) },
                     onChangeServer = vm::changeServer,
                     onSettings = vm::openSettings,
+                    kind = kind,
                 )
                 ShellScreen.Settings -> {
                     val native by browseVm.enabled.collectAsStateWithLifecycle()
                     TvSettingsScreen(BuildConfig.VERSION_NAME, onBack = vm::closeSettings, onChangeServer = vm::changeServer, onSignOut = vm::signOutHere,
-                        nativeBrowse = native, onNativeBrowse = browseVm::setEnabled)
+                        nativeBrowse = if (offersNativeBrowseSetting(kind)) native else null, onNativeBrowse = browseVm::setEnabled, kind = kind)
                 }
                 ShellScreen.Web -> NativeBrowsing()
+            }
             }
             ReceiverDialogs()
             PlaybackDialogs()
@@ -556,6 +684,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** On a touch device: [content] inside the safe drawing area. On a TV: [content] as it always was. */
+    @Composable
+    private fun TouchSafe(content: @Composable () -> Unit) {
+        if (drawsEdgeToEdge(kind)) Box(Modifier.fillMaxSize().safeDrawingPadding()) { content() } else content()
+    }
+
     /** Native browsing, when it is on and the web app is not shown over it. */
     @Composable
     private fun NativeBrowsing() {
@@ -563,7 +697,7 @@ class MainActivity : ComponentActivity() {
         val over by overlay.collectAsStateWithLifecycle()
         val refresh by refreshKey.collectAsStateWithLifecycle()
         val access by browseVm.access.collectAsStateWithLifecycle()
-        if (native != true || over != null) return
+        if (nativeBrowseFor(kind, native) != true || over != null) return
         val actions = remember {
             BrowseActions(
                 play = { id, start -> vm.play(ShellPlay.Title(PlaybackRequest(id), start)) },

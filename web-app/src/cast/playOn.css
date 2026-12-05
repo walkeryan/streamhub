@@ -24,7 +24,7 @@
 .play-on-error { color: var(--t-danger); }
 
 .remote-bar {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(1rem + env(safe-area-inset-bottom)); z-index: 46;
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(1rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); z-index: 46;
   display: flex; align-items: center; gap: 0.75rem; width: min(40rem, calc(100% - 2rem)); padding: 0.55rem 0.6rem 0.55rem 1rem;
   border-radius: 1.1rem; background: color-mix(in srgb, var(--t-surface) 94%, transparent); color: var(--t-text);
   box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.45); backdrop-filter: blur(14px);
@@ -37,7 +37,7 @@ html[data-mini-player] .remote-bar { bottom: calc(var(--mini-h) + 1.5rem); }
 .remote-problem { color: var(--t-danger); }
 .remote-actions { display: flex; align-items: center; gap: 0.25rem; flex: none; }
 @media (max-width: 640px) {
-  .remote-bar { bottom: calc(4.5rem + env(safe-area-inset-bottom)); flex-wrap: wrap; }
-  html[data-mini-player] .remote-bar { bottom: calc(var(--mini-h) + 5rem + env(safe-area-inset-bottom)); }
+  .remote-bar { bottom: calc(4.5rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); flex-wrap: wrap; }
+  html[data-mini-player] .remote-bar { bottom: calc(var(--mini-h) + 5rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
   .remote-actions { width: 100%; justify-content: space-between; }
 }
