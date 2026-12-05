@@ -91,7 +91,7 @@ class NativeBrowseViewModel @Inject constructor(
         }
         // limits.iptv false: the server does not let this person stream Live TV, so the guide never previews.
         val liveTv = (m as? MeState.Known)?.me?.limits?.get("iptv")?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() } != false
-        BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice, liveTv = liveTv)
+        BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice, liveTv = liveTv, owner = (m as? MeState.Known)?.me?.role?.id == "owner")
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BrowseAccess("Profile"))
 
     /** Phone control for the current person: null while unknown (not yet set on this TV). */
