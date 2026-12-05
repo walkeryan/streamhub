@@ -20,6 +20,7 @@ from app.adapters.mdblist.client import MdblistClient
 from app.adapters.plex.provider import PlexLinkFlow
 from app.adapters.seerr import SeerrConnection
 from app.adapters.tmdb.client import TmdbClient
+from app.adapters.wikipedia.client import WikipediaClient
 from app.adapters.xmltv.parser import XmltvEpgProvider
 from app.domain.ports import AdapterContext, Cache
 from app.infra.cache import SqlCache
@@ -56,6 +57,7 @@ from app.services.playback import ActiveStreams, PlaybackResolver, StreamTokens
 from app.services.plex_auth import PlexAuthService
 from app.services.public_address import PublicAddress
 from app.services.ratings import RatingsService
+from app.services.recaps import RecapService
 from app.services.recorder import RecorderService
 from app.services.registry import SourceRegistry
 from app.services.release_dates import ReleaseDates
@@ -107,6 +109,7 @@ class Container:
     language: LanguageChain
     tmdb: TmdbClient
     ratings: RatingsService
+    recaps: RecapService
     sources: SourceService
     availability: AvailabilityService
     owner_reauth: OwnerReauthService
@@ -179,6 +182,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     tmdb = TmdbClient(ctx, app_settings.tmdb_key, ClassificationStore(db).record, ReleaseDates(db).record)
     # Critic and audience scores for the title page alone (see services/ratings.py).
     ratings = RatingsService(db, MdblistClient(ctx, app_settings.mdblist_key))
+    # The full plot behind a film's or an episode's "Show full plot" (see services/recaps.py).
+    recaps = RecapService(db, tmdb, WikipediaClient(ctx))
     sources = SourceService(db, crypto, registry, disclaimer, language)
     availability = AvailabilityService(db, tmdb)
     catalog = CatalogService(db, crypto, sources, availability, tmdb)
@@ -346,6 +351,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         language=language,
         tmdb=tmdb,
         ratings=ratings,
+        recaps=recaps,
         sources=sources,
         availability=availability,
         catalog=catalog,
@@ -427,6 +433,7 @@ async def shutdown(c: Container) -> None:
     await c.matchup_art.shutdown()
     await c.public_address.shutdown()
     await c.ratings.shutdown()
+    await c.recaps.shutdown()
     await c.room_playback.shutdown()
     await c.recorder.shutdown()
     if c.capture is not None:

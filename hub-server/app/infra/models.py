@@ -310,6 +310,24 @@ class TitleRatings(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class TitleRecap(Base):
+    """The full plot behind a film's or an episode's "Show full plot" (``services/recaps.py``).
+
+    ``key`` names what it is about: ``movie:<tmdb id>``, ``tv:<tmdb id>:s<season>e<episode>``, or
+    the library id of a title no metadata provider knows. ``paragraphs`` is empty when nothing was
+    found (remembered as well, until ``expires_at``). ``source`` is wikipedia, tmdb or library.
+    """
+
+    __tablename__ = "title_recap"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    paragraphs: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    source_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class ChannelGroup(Base):
     __tablename__ = "channel_group"
     __table_args__ = (UniqueConstraint("source_id", "name", name="uq_group_source_name"),)
