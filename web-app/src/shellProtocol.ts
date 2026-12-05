@@ -8,6 +8,7 @@
  *   signedOut(reason): void      this web app has no session any more; the TV returns to its pairing screen
  *   capabilities(): string       JSON: { bridge, shell, version_code, native_playback, hdr, video_codecs, audio_passthrough, mini_player, voice_search }
  *   deliverToken(id, json): void the answer to window.streamhubShell.token(id, rejected)
+ *   prepare(json): boolean       optional: a title got focus; the TV gets ready to play it (prepareMessage)
  * and calls window.streamhubShell.{ back(), token(id, rejected), playbackEnded() } in the page.
  *
  * Messages, one JSON envelope `{"v":1,"kind":…}` each way:
@@ -29,6 +30,12 @@ export interface StreamHubTVBridge {
   deliverToken(id: string, json: string): void
   /** A page → TV message envelope (miniPlayerCommand). Absent on TV apps older than the mini player. */
   message?(json: string): boolean
+  /**
+   * A title got focus and may be played next (prepareMessage): the TV asks what Play will ask first
+   * and readies its player. Never a play: no stream is started, counted or leased until play().
+   * Absent on TV apps older than instant start.
+   */
+  prepare?(json: string): boolean
 }
 
 /** The bridge on `w` (the window), or null in every ordinary browser. */
@@ -53,6 +60,18 @@ export interface ShellTitlePlay {
   rewind_at?: string
   start_position_ms?: number
 }
+/**
+ * The prepare(json) payload for a title that got focus: the same envelope as a title play, with only
+ * its id (and the source it was opened from). Null for what the TV does not prepare: channels,
+ * recordings, rooms, anything that is not a catalogue (`tmdb:`) or library (`lib:`) title.
+ */
+export function prepareMessage(id: string, sourceId?: string | null): string | null {
+  if (!/^(tmdb|lib):[^\s]+$/.test(id) || id.length > 512) return null
+  const play: ShellTitlePlay = { v: SHELL_BRIDGE_VERSION, kind: 'title', id }
+  if (sourceId) play.source_id = sourceId
+  return JSON.stringify(play)
+}
+
 export interface ShellRoomPlay { v: 1; kind: 'room'; room_code: string; member_token: string; allow_unverified_audio: boolean }
 export type ShellPlay = ShellTitlePlay | ShellRoomPlay
 

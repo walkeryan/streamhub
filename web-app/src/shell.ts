@@ -6,7 +6,7 @@ import { useUi } from './store/ui'
 import { useDock } from './player/dock'
 import { useVoice } from './lib/voiceSearch'
 import { guardFocus, reassertFocus } from './nav/focusGuard'
-import { bridgeOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseShellMessage, shellViewport, titlePlay, type CssRect, type MiniPlayerCommandName, type ShellPlay, type StreamHubTVBridge } from './shellProtocol'
+import { bridgeOf, IME_HIDDEN_EVENT, keepClearMessage, miniPlayerCommand, parseShellMessage, prepareMessage, shellViewport, titlePlay, type CssRect, type MiniPlayerCommandName, type ShellPlay, type StreamHubTVBridge } from './shellProtocol'
 
 /*
  * Shell mode: this web app inside the Android TV app (see shellProtocol.ts for the bridge). Every
@@ -36,6 +36,24 @@ export function handOffUrl(to: string): boolean {
   if (!play) return false
   handOff(play)
   return true
+}
+
+/** How long a title must keep focus before the TV is asked to get ready for it (scrolling past a row asks nothing). */
+export const PREPARE_AFTER_MS = 350
+let prepareTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Instant start: a title (a tile, the title page) that keeps focus for PREPARE_AFTER_MS is passed to
+ * the TV's prepare(), so a press of Play has less to wait for. Only ever a hint: nothing plays, nothing
+ * is counted. No-op outside the shell and on TVs without prepare().
+ */
+export function prepareNativePlayback(id: string, sourceId?: string | null): void {
+  const bridge = shellBridge()
+  if (!bridge || typeof bridge.prepare !== 'function') return
+  const json = prepareMessage(id, sourceId)
+  clearTimeout(prepareTimer)
+  if (!json) return
+  prepareTimer = setTimeout(() => { try { bridge.prepare?.(json) } catch { /* only a hint */ } }, PREPARE_AFTER_MS)
 }
 
 /** Drives the TV's player while it is in picture-in-picture (the mini player bar). False when the TV did not take it. */
