@@ -1,6 +1,14 @@
 package com.streamhub.tv.feature.onboarding
 
 import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
+import com.streamhub.tv.core.ui.components.DeviceKind
+import com.streamhub.tv.core.ui.components.isNarrowWindow
+import com.streamhub.tv.core.ui.components.rememberDeviceKind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,12 +87,13 @@ fun OnboardingScreen(onDone: () -> Unit, startAtServer: Boolean = false, vm: Onb
 /** The server's address: the heading and the field on the left, a glass disc with the server mark on the right. */
 @Composable
 internal fun ServerStep(s: OnboardingState, onInput: (String) -> Unit, onSubmit: () -> Unit) {
+    val narrow = isNarrowWindow()
     val t = LocalThemeTokens.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Box(Modifier.fillMaxSize().padding(SafeArea)) {
+    Box(Modifier.fillMaxSize().then(if (narrow) Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp) else Modifier.padding(SafeArea))) {
         Wordmark(Modifier.align(Alignment.TopStart))
-        Row(Modifier.align(Alignment.CenterStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Row(Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(top = if (narrow) 72.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
             Column(Modifier.weight(1f)) {
                 ScreenTitle("Welcome to StreamHub")
                 ScreenLead(
@@ -99,7 +108,7 @@ internal fun ServerStep(s: OnboardingState, onInput: (String) -> Unit, onSubmit:
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go,
                     onImeAction = onSubmit,
-                    modifier = Modifier.width(540.dp).focusRequester(focus),
+                    modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth().focusRequester(focus),
                 )
                 // Fixed height: the button must not jump when an error comes and goes.
                 Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
@@ -107,7 +116,7 @@ internal fun ServerStep(s: OnboardingState, onInput: (String) -> Unit, onSubmit:
                 }
                 ShButton(if (s.checking) "Connecting…" else "Continue", onSubmit, style = ButtonStyle.Primary, enabled = !s.checking)
             }
-            GlassDisc(GlassIcons.Server)
+            if (!narrow) GlassDisc(GlassIcons.Server)
         }
     }
 }
@@ -127,45 +136,74 @@ private fun GlassDisc(icon: androidx.compose.ui.graphics.vector.ImageVector) {
     }
 }
 
-/** The device code: the code itself big in the accent with what to do around it, and the QR code to scan. */
+/** The device code: the code itself big in the accent with what to do around it, and the QR code to scan.
+ * On a phone or tablet the device can approve itself: a button opens the pair page in its own browser. */
 @Composable
-internal fun PairingStep(s: OnboardingState, onRetry: () -> Unit, onChangeServer: () -> Unit) {
+internal fun PairingStep(s: OnboardingState, onRetry: () -> Unit, onChangeServer: () -> Unit, kind: DeviceKind = rememberDeviceKind()) {
     val t = LocalThemeTokens.current
     val g = glass
+    val context = LocalContext.current
+    val narrow = isNarrowWindow()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Box(Modifier.fillMaxSize().padding(SafeArea)) {
-        Wordmark(Modifier.align(Alignment.TopStart))
-        Row(Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp)) {
-            Column(Modifier.weight(1f)) {
-                ScreenTitle("Pair this TV")
-                DialogText(
-                    "On your phone or computer, sign in with the authorized Google account and enter this code — or scan the QR code. If owner protection is enabled, approve with the existing owner PIN on your phone.",
-                    Modifier.padding(top = 8.dp, bottom = 18.dp),
-                )
-                GlassPanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), padding = PaddingValues(horizontal = 26.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    GroupLabel("Your code")
-                    val code = s.deviceCode?.userCode
-                    BigCode(code?.chunked(3)?.joinToString(" ") ?: "······", fontSize = 58.sp)
-                    s.pairUrl?.let { Text(it.substringBefore("?"), color = g.text, fontSize = 16.sp, maxLines = 1) }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(8.dp).background(t.accent, CircleShape))
-                        Text("Waiting for owner approval…", color = g.muted, fontSize = 15.sp)
-                    }
-                }
-                Box(Modifier.height(36.dp), contentAlignment = Alignment.CenterStart) {
-                    s.error?.let { DialogText(it, color = t.danger, maxLines = 1, fontSize = 16.sp) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ShButton("New code", onRetry, Modifier.focusRequester(focus), icon = GlassIcons.Retry)
-                    ShButton("Change server", onChangeServer, icon = GlassIcons.Server)
+    val openHere: () -> Unit = {
+        s.pairUrl?.let { url ->
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+    val lead = if (kind.isTouch) {
+        "Tap Sign in on this ${kind.noun} to approve it in your browser with the authorized Google account. " +
+            "Or enter this code on any device that's signed in. If owner protection is on, approve with the owner PIN."
+    } else {
+        "On your phone or computer, sign in with the authorized Google account and enter this code — or scan the QR code. " +
+            "If owner protection is enabled, approve with the existing owner PIN on your phone."
+    }
+    val form: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod) {
+            ScreenTitle("Pair this ${kind.noun}")
+            DialogText(lead, Modifier.padding(top = 8.dp, bottom = 18.dp))
+            GlassPanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), padding = PaddingValues(horizontal = 26.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                GroupLabel("Your code")
+                val code = s.deviceCode?.userCode
+                BigCode(code?.chunked(3)?.joinToString(" ") ?: "······", fontSize = if (narrow) 44.sp else 58.sp)
+                s.pairUrl?.let { Text(it.substringBefore("?"), color = g.text, fontSize = 16.sp, maxLines = 1) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(8.dp).background(t.accent, CircleShape))
+                    Text("Waiting for approval…", color = g.muted, fontSize = 15.sp)
                 }
             }
-            s.pairUrl?.let { url ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QrTile(url, size = 240.dp)
-                    Text("Scan with your phone", color = g.muted, fontSize = 15.sp)
-                }
+            Box(Modifier.height(36.dp), contentAlignment = Alignment.CenterStart) {
+                s.error?.let { DialogText(it, color = t.danger, maxLines = 1, fontSize = 16.sp) }
+            }
+            if (kind.isTouch && s.pairUrl != null) {
+                ShButton("Sign in on this ${kind.noun}", openHere, Modifier.focusRequester(focus).padding(bottom = 14.dp), style = ButtonStyle.Primary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ShButton("New code", onRetry, if (kind.isTouch && s.pairUrl != null) Modifier else Modifier.focusRequester(focus), icon = GlassIcons.Retry)
+                ShButton("Change server", onChangeServer, icon = GlassIcons.Server)
+            }
+        }
+    }
+    val qr: @Composable () -> Unit = {
+        s.pairUrl?.let { url ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                QrTile(url, size = if (narrow) 180.dp else 240.dp)
+                Text(if (kind.isTouch) "Or scan from another device" else "Scan with your phone", color = g.muted, fontSize = 15.sp)
+            }
+        }
+    }
+    if (narrow) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+            Wordmark()
+            form(Modifier.fillMaxWidth())
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { qr() }
+        }
+    } else {
+        Box(Modifier.fillMaxSize().padding(SafeArea)) {
+            Wordmark(Modifier.align(Alignment.TopStart))
+            Row(Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp)) {
+                form(Modifier.weight(1f))
+                qr()
             }
         }
     }
