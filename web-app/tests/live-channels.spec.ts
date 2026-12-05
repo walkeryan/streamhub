@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { searchLive } from './helpers'
+import { searchLive, navTo } from './helpers'
 
 // Live TV's Channels view scrolls the way the guide does: the list fills the window under the shared header,
 // scrolls inside itself, loads channels as its end comes near and draws only the rows near the view.
@@ -38,9 +38,7 @@ async function bigList(page: Page, count = 1000) {
     const base = channels[0]
     channels.splice(0, channels.length, ...Array.from({ length: count }, (_, i) => ({ ...base, id: `ch:wide:${i}`, number: i + 1, ext_id: String(i), name: `Fixture Channel ${i + 1}`, group: 'News' })))
   }, count)
-  const live = page.getByRole('link', { name: 'Live TV', exact: true })
-  if (await live.count()) await live.click()
-  else await page.getByTestId('rail').getByText('Live TV').tap()
+  await navTo(page, 'Live TV')
   await expect(rows(page).first()).toBeVisible()
 }
 const list = (page: Page) => page.getByTestId('channel-list')
@@ -214,7 +212,7 @@ test.describe('by keyboard, on a 1600 by 830 window', () => {
     expect(await rows(page).count()).toBeLessThanOrEqual(30)
     await expect(page).not.toHaveURL(/page=/)
 
-    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await navTo(page, 'Home')
     await expect(page.getByTestId('home')).toBeVisible()
     await page.goBack()
     await expect(page.getByRole('button', { name: 'Channels', exact: true })).toHaveAttribute('aria-pressed', 'true')

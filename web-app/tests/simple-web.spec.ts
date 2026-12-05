@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
-import { activeFilter, closeLiveOptions, openFilters, openLiveOptions } from './helpers'
+import { activeFilter, closeLiveOptions, openFilters, openLiveOptions, navTo } from './helpers'
 
 // Phase 2b: the app opens on content, on a phone, a tablet and a TV browser, by touch and by remote.
 const PROFILES = {
@@ -471,7 +471,7 @@ test('the Filter panel leaves out source and language when either has one value'
 
 test('My List gathers favorites, watchlist and history as tabs', async ({ page }) => {
   await enter(page)
-  await page.getByTestId('nav-my-list').click()
+  await navTo(page, 'My List')
   await expect(page).toHaveURL(/\/favorites$/)
   await expect(page.getByRole('heading', { name: 'My List', exact: true })).toBeVisible()
   const list = page.getByTestId('favorites')

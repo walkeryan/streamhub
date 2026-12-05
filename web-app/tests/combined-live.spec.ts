@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { chooseLiveGroup, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn } from './helpers'
+import { chooseLiveGroup, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn, navTo } from './helpers'
 
 test('one Live TV destination shares filters and selection without a hidden preview player', async ({ page }) => {
   await page.addInitScript(() => {
@@ -14,7 +14,7 @@ test('one Live TV destination shares filters and selection without a hidden prev
     }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(page.getByRole('link', { name: 'Guide', exact: true })).toHaveCount(0)
   const options = await openLiveOptions(page)
   await options.getByRole('button', { name: 'English', exact: true }).click()

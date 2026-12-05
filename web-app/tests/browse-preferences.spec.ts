@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { activeFilter, openFilters, signIn } from './helpers'
+import { activeFilter, openFilters, signIn, navTo } from './helpers'
 
 import { backend, type Document } from './profilePrefsFixture'
 
@@ -10,7 +10,7 @@ test('genre and filters persist across reload and another device without replaci
   const documents: Record<string, Document> = { p2: { unrelated: { theme: 'keep-me' } } }
   await backend(page, documents)
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   await page.getByRole('button', { name: 'Genre: All genres', exact: true }).click()
   await page.getByRole('button', { name: 'Drama (8)', exact: true }).click()
@@ -53,7 +53,7 @@ test('delayed previous-profile preferences never appear after switching profiles
     if (id === 'p2') { pending = true; await new Promise<void>((resolve) => { release = resolve }) }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await expect.poll(() => pending).toBe(true)
   await page.evaluate(async () => {
     await fetch('/api/v1/disclaimer/accept', { method: 'POST', headers: { authorization: 'Bearer mock-access-p1' } })
@@ -81,7 +81,7 @@ test('switching profiles cancels a queued preference write before dispatch', asy
     if (method === 'PATCH' && id === 'p2' && armed) { blocked = true; await new Promise<void>((resolve) => { releases.push(resolve) }) }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   await expect(page.getByRole('button', { name: 'Recently added', exact: true })).toHaveAttribute('aria-pressed', 'true')
   // Hold the dispatched write and queue a second edit while it is in flight.

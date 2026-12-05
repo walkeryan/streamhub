@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 import { fits, listing, stubSports, type StubEvent } from './sports-helpers'
 
 const EVENTS: StubEvent[] = [
@@ -159,7 +159,7 @@ test('the first game has focus, and search and language are one remote press awa
 test('finishing the first events request does not take focus from an opened search panel', async ({ page }) => {
   await signIn(page)
   await page.evaluate(() => { (window as unknown as { holdSports: boolean }).holdSports = true })
-  await page.getByTestId('nav-sports').click()
+  await navTo(page, 'Sports')
   await expect.poll(() => page.evaluate(() => (window as unknown as { sportsPending?: boolean }).sportsPending)).toBe(true)
   await page.getByTestId('sports-filters').click()
   const search = page.getByLabel('Search games, teams or channels')

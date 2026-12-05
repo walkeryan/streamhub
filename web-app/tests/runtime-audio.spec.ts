@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 
 for (const scenario of ['preferred', 'unknown', 'foreign'] as const) {
   test(`runtime ${scenario} audio never stops playback`, async ({ page }) => {
@@ -13,7 +13,7 @@ for (const scenario of ['preferred', 'unknown', 'foreign'] as const) {
       }
     ` }))
     await signIn(page)
-    await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+    await navTo(page, 'Live TV')
     await page.getByTestId('channel-row').first().click()
     type Fixture = { runtimeAudio?: { requested: number | null; confirm(): void; change(): void } }
     // The fixture engine is attached (not a real stream that happens to play).

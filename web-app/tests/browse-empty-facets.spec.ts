@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { activeFilter, closeFilters, openFilters, signIn } from './helpers'
+import { activeFilter, closeFilters, openFilters, signIn, navTo } from './helpers'
 
 test('active category and genre remain named when their facets come back empty', async ({ page }) => {
   await page.addInitScript(() => {
@@ -22,7 +22,7 @@ test('active category and genre remain named when their facets come back empty',
     }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   await page.getByRole('button', { name: 'Category: All categories', exact: true }).click()
   await page.getByRole('button', { name: 'EN-ACTION (1,024)', exact: true }).click()

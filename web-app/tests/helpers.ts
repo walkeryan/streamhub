@@ -22,10 +22,35 @@ export async function titleMenu(page: Page, testId: string) {
   await page.getByTestId(testId).click()
 }
 
-/** Sports, Requests, Sources and Settings live in the More menu. */
+/** Names the tests use for places whose menu entry reads differently. */
+const NAV_NAMES: Record<string, string> = { Shows: 'TV Shows' }
+
+/**
+ * Go somewhere from the navigation. A phone's bar of five shows its entries. On a wider screen the left rail
+ * opens its menu first (the menu icon); Profile, Sources, Users, Settings and Join a room are in the profile
+ * row's submenu.
+ */
+export async function navTo(page: Page, name: string) {
+  const rail = page.getByTestId('rail')
+  const label = NAV_NAMES[name] ?? name
+  const direct = rail.getByRole('link', { name: label, exact: true }).or(rail.getByRole('link', { name, exact: true })).first()
+  if (await direct.isVisible()) { await direct.click(); return }
+  if (await page.getByTestId('nav-more').isVisible()) {
+    await page.getByTestId('nav-more').click()
+    if (await direct.isVisible()) { await direct.click(); return }
+    // the phone's More sheet, or the rail's profile submenu
+    if (await page.getByTestId('more-menu').isVisible()) {
+      await page.getByTestId('more-menu').getByRole('link', { name, exact: true }).click()
+      return
+    }
+  }
+  await page.getByTestId('nav-profile').click()
+  await page.getByTestId('profile-menu').getByRole('menuitem', { name, exact: true }).click()
+}
+
+/** Sports, Requests, Sources and Settings: the rail's menu (or its profile submenu), the More sheet on a phone. */
 export async function openMore(page: Page, name: string) {
-  await page.getByTestId('nav-more').click()
-  await page.getByTestId('more-menu').getByRole('link', { name, exact: true }).click()
+  await navTo(page, name)
 }
 
 /** The search box: a field in the top bar of a wide screen, a field at the top of the search page on a phone. */
@@ -58,14 +83,14 @@ export async function closeFilters(page: Page) {
 /** A filter in force is named under the title line, also while the Filter panel is closed. */
 export const activeFilter = (page: Page, text: string) => page.getByTestId('active-filter').filter({ hasText: text })
 
-/** Keyboard only: Up from the content reaches the top bar, Left/Right walk it to an entry. */
+/** Keyboard only: Left from the content opens the left rail's menu, Up/Down walk it to an entry. */
 export async function focusBarEntry(page: Page, testId: string) {
   const bar = page.getByTestId('rail')
-  for (let i = 0; i < 8 && (await bar.locator('[data-focused="true"]').count()) === 0; i++) await page.keyboard.press('ArrowUp')
+  for (let i = 0; i < 10 && (await bar.locator('[data-focused="true"]').count()) === 0; i++) await page.keyboard.press('ArrowLeft')
   await expect(bar.locator('[data-focused="true"]')).toHaveCount(1)
   const item = page.getByTestId(testId)
-  for (let i = 0; i < 8 && (await item.getAttribute('data-focused')) !== 'true'; i++) await page.keyboard.press('ArrowLeft')
-  for (let i = 0; i < 8 && (await item.getAttribute('data-focused')) !== 'true'; i++) await page.keyboard.press('ArrowRight')
+  for (let i = 0; i < 14 && (await item.getAttribute('data-focused')) !== 'true'; i++) await page.keyboard.press('ArrowUp')
+  for (let i = 0; i < 14 && (await item.getAttribute('data-focused')) !== 'true'; i++) await page.keyboard.press('ArrowDown')
   await expect(item).toHaveAttribute('data-focused', 'true')
 }
 

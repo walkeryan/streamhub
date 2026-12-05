@@ -1,3 +1,4 @@
+import { navTo } from './helpers'
 import { expect, test, type Page } from '@playwright/test'
 
 const profile = { id: 'p1', name: 'Owner', avatar: null, is_admin: true, theme_id: 'midnight', languages: ['eng'], has_pin: false, kids: false, disclaimer_accepted_version: '1.0' }
@@ -84,7 +85,7 @@ test('phone TV controls live in Profile settings and the paired session keeps po
   await expect(page.getByRole('dialog', { name: 'Living Room TV' })).toBeVisible()
   await page.getByRole('button', { name: 'Continue browsing' }).click()
   const before = await page.evaluate(() => (window as unknown as { __castPolls: number }).__castPolls)
-  await page.getByRole('link', { name: 'My List', exact: true }).click()
+  await navTo(page, 'My List')
   await expect.poll(() => page.evaluate(() => (window as unknown as { __castPolls: number }).__castPolls), { timeout: 5000 }).toBeGreaterThan(before)
   await page.evaluate(() => { history.pushState({}, '', '/settings?tab=profiles'); dispatchEvent(new PopStateEvent('popstate')) })
   await expect(page.getByTestId('cast-settings')).toHaveText('TV controls for Living Room TV')
