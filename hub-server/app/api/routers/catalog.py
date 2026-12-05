@@ -301,6 +301,15 @@ async def title_extras(id: str, c: C, p: P, response: Response) -> dict[str, Any
     return await extras.title_videos_reviews(c.catalog, id)
 
 
+@router.get("/titles/{id}/recap", response_model=S.TitleRecap, tags=["catalog"])
+async def title_recap(id: str, c: C, p: P, response: Response) -> dict[str, Any]:
+    """The full plot of a film or an episode, spoilers included; asked for after the title, so the page never waits."""
+    await require_watch(c.db, p.permissions, id)
+    await require_adult(c.db, p, id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await c.recaps.recap(id)
+
+
 def _person_number(id: str) -> int:
     """``tmdb:person:31`` (the id a cast or crew entry carries) or a bare ``31``."""
     text = id.removeprefix("tmdb:person:")

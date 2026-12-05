@@ -181,6 +181,8 @@ class StreamHubApi @Inject constructor(
 
     suspend fun title(titleId: String): TitleDetail = get("/titles/${id(titleId)}")
     suspend fun similar(titleId: String): SimilarTitles = get("/titles/${id(titleId)}/similar")
+    /** The full plot (spoilers included) of a film or an episode; asked for after the title page has drawn. */
+    suspend fun recap(titleId: String): TitleRecap = get("/titles/${id(titleId)}/recap")
     suspend fun person(personId: String): PersonDetail = get("/people/${id(personId)}")
     /** The metadata provider's id of the person named [name], as the web app finds it (GET /search?kinds=actor). */
     suspend fun findActor(name: String): String? {

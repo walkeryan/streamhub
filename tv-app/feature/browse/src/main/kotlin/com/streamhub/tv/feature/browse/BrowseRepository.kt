@@ -7,6 +7,7 @@ import com.streamhub.tv.core.data.model.HomeResponse
 import com.streamhub.tv.core.data.model.NativeDiscoveryFilters
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
+import com.streamhub.tv.core.data.model.TitleRecap
 import com.streamhub.tv.core.data.model.BrowsePage
 import com.streamhub.tv.core.data.model.ChannelGroup
 import com.streamhub.tv.core.data.model.ChannelList
@@ -45,6 +46,8 @@ interface BrowseSource {
     suspend fun popular(): List<Pair<String, List<Tile>>>
     suspend fun title(id: String): TitleDetail
     suspend fun similar(id: String): List<Tile>
+    /** The full plot of a film or an episode (GET /titles/{id}/recap); null when there is none or the server is older. */
+    suspend fun recap(id: String): TitleRecap? = null
     /** A person of a cast: by the id the cast carries, else found by name. Null when nobody is found. */
     suspend fun person(id: String?, name: String): PersonPage?
     suspend fun library(section: String, page: Int): BrowsePage
@@ -137,6 +140,7 @@ class BrowseRepository @Inject constructor(
         return api.title(id).also { synchronized(titles) { titles[id] = it } }
     }
     override suspend fun similar(id: String): List<Tile> { scoped(); return api.similar(id).tiles }
+    override suspend fun recap(id: String): TitleRecap? { scoped(); return api.recap(id).takeIf { it.available && it.paragraphs.isNotEmpty() } }
     override suspend fun person(id: String?, name: String): PersonPage? {
         scoped()
         val personId = id ?: api.findActor(name) ?: return null

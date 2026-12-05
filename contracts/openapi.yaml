@@ -1248,6 +1248,26 @@ components:
         videos: {type: array, items: { $ref: '#/components/schemas/TitleVideo' }, description: "Trailers first, then teasers, clips, featurettes, behind the scenes, bloopers, others; official before not, then newest. At most 30."}
         reviews: {type: array, items: { $ref: '#/components/schemas/TitleReview' }, description: "Newest first, at most 10. Empty when there are none."}
 
+    TitleRecap:
+      type: object
+      description: >-
+        The full plot of a film or an episode, spoilers included, for a page to reveal only on request.
+        Plain metadata (nothing generated): the longest of the Wikipedia article's Plot section (an episode's own
+        article, else its summary row in the season's episode table), the TMDB overview and the library's own
+        overview. Wikipedia text must be shown with its attribution and link (CC BY-SA 4.0).
+      required: [id, available, paragraphs]
+      properties:
+        id: {type: string}
+        available: {type: boolean, description: "false for a series, a season, a channel, an adult title, or when no plot is known"}
+        paragraphs: {type: array, items: {type: string}, description: "Clean text, one entry per paragraph"}
+        source: {type: string, enum: [wikipedia, tmdb, library], nullable: true}
+        source_label: {type: string, nullable: true, description: "Wikipedia, TMDB or Your library"}
+        source_title: {type: string, nullable: true, description: "The Wikipedia article (or the overview's title) the text is from"}
+        source_url: {type: string, nullable: true, description: "The article section or TMDB page to link"}
+        license: {type: string, nullable: true, description: "CC BY-SA 4.0 for Wikipedia text"}
+        license_url: {type: string, nullable: true}
+        attribution: {type: string, nullable: true, description: "A credit line to show under the text"}
+
     PersonCredit:
       type: object
       required: [id, title, kind, roles, jobs, departments, in_library, sources]
@@ -3253,6 +3273,18 @@ paths:
       description: TMDB videos and reviews, cached like other metadata answers and loaded after the title so the page never waits. Empty lists without metadata or for an adult title. The same permission and adult gates as GET /titles/{id}.
       parameters: [{name: id, in: path, required: true, schema: {type: string}}]
       responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/TitleExtras' } } } } }
+  /titles/{id}/recap:
+    get:
+      tags: [catalog]
+      operationId: titleRecap
+      summary: The full plot of a film or an episode (spoilers included), for a reveal on its page
+      description: >-
+        Looked up on the first request and kept on the server (a Wikipedia plot for 30 days, an answer without one for
+        3 days, one cut short by Wikipedia being unreachable for an hour); a page asks after it has drawn, so it never
+        waits. A cold lookup is waited for at most about 12 seconds, and the library's overview is answered meanwhile.
+        The same permission and adult gates as GET /titles/{id}.
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/TitleRecap' } } } } }
   /people/{id}:
     get:
       tags: [catalog]

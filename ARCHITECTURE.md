@@ -35,6 +35,7 @@ hub-server/app/
 │   ├─ xmltv/         # iterparse EPG → programme table
 │   ├─ tmdb/          # search/multi, details, images, watch/providers (JustWatch attribution)
 │   ├─ mdblist/       # critic/audience ratings by TMDB id for the title page (cached in title_ratings)
+│   ├─ wikipedia/     # full plots (Plot section, episode table rows) via Wikidata ids for the recap (cached in title_recap)
 │   ├─ deeplink/      # service registry (android pkg, title URI template, web URL template)
 │   └─ language/      # language inference chain: tvg-language → iptv-org db → country → group-title → flag → name
 ├─ services/          # SourceRegistry, CatalogService, AvailabilityService, EpgService, PlaybackResolver, FavoritesService, SyncScheduler
@@ -54,6 +55,9 @@ hub-server/app/
 
 ### Background media analysis (scrub previews, intros)
 For files the hub opens itself whose source offers none (Jellyfin/Emby, Xtream VOD, an unanalysed Plex file), `services/media_analysis` makes scrub previews (`scrub_previews`: one ffmpeg pass over the key frames, a 320 px frame every 10 s packed as BIF in a size-capped cache, served as the usual `thumbnails`) and intro/credits `markers` (`intro_detection` + `intro_match`: chromaprint or ffmpeg band fingerprints of each episode's first 10 / last 5 minutes, the stretch a season's episodes share). The queue is the `media_analysis` table (resumable, idempotent); titles are queued when played, in Continue Watching or recently added. One job at a time under nice/ionice; on a connection-limited source it only takes a free connection and is stopped the moment anyone else needs it (`StreamProxy.background_slot`). Source-provided previews and markers always win.
+
+### Plot recap ("Show full plot")
+Films and episodes get their full plot, spoilers included, behind a reveal on the title page (web and native TV). Plain metadata, nothing generated: `services/recaps` takes the longest of the Wikipedia article's Plot section (found through the Wikidata id TMDB gives, or the IMDb id through Wikidata; for an episode its own article, else its summary row in the season's episode table, matched by season and episode number and checked against the episode's name), the TMDB overview and the library's overview. Loaded by `GET /titles/{id}/recap` after the page draws; kept in `title_recap` (30 days with a Wikipedia plot, 3 days without, an hour when Wikipedia was unreachable). Wikipedia text is shown with its article link and CC BY-SA 4.0 credit.
 
 ### IPTV feature parity (must-have in v1)
 Favorites (channels, VOD, series, shows across all sources) · groups/categories · language filter chips with per-group override · full EPG grid + now/next on tiles · catch-up/replay where source supports it · channel numbers, number-key jump, channel up/down while playing, last-channel toggle · resume positions · global search · parental PIN per group/rating · sleep timer · multiple profiles · per-source headers/UA · hide/reorder groups · recently watched · playlist auto-refresh schedule · EPG auto-refresh · stream reconnect with backoff · aspect ratio / audio track / subtitle selection · picture-in-picture on web.
