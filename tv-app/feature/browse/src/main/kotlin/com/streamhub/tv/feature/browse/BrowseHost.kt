@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.hilt.navigation.compose.hiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.streamhub.tv.core.data.model.MediaKind
 import com.streamhub.tv.core.data.model.Tile
 
@@ -34,6 +35,8 @@ sealed interface Dest {
     data class Title(val id: String, val seed: Tile? = null) : Dest { override val key = "title:$id" }
     data class Person(val id: String?, val name: String) : Dest { override val key = "person:${id ?: name}" }
     data class Library(val section: String, val label: String) : Dest { override val key = "library:$section" }
+    data object Search : Dest { override val key = "search" }
+    data object Live : Dest { override val key = "live" }
 }
 
 /** What native browsing hands back to the shell. */
@@ -47,6 +50,13 @@ class BrowseActions(
     /** The native "Phone control" settings (the cast receiver). */
     val openPhoneControl: () -> Unit,
     val toggleFavorite: (tile: Tile, add: Boolean) -> Unit = { _, _ -> },
+    /** Android's speech recognizer for Search's mic: true starts listening, false stops. Null: no mic. */
+    val voice: ((Boolean) -> Unit)? = null,
+    /**
+     * Whether a guide preview may play now: nothing else plays (the full-screen or mini player) and
+     * the app is in front. The screen adds its own checks (Live TV allowed, in front, not covered).
+     */
+    val previewAllowed: () -> Boolean = { true },
 )
 
 /** Who is browsing and what they may use (GET /auth/me permissions), for the menu. */
@@ -58,6 +68,8 @@ data class BrowseAccess(
     val admin: Boolean = false,
     /** A household TV: "Switch Profile" opens "Who's watching?". */
     val shared: Boolean = false,
+    /** The server lets this person stream Live TV (GET /auth/me limits.iptv): guide previews may play. */
+    val liveTv: Boolean = true,
 ) {
     fun can(permission: String) = permission in permissions
 }
@@ -70,6 +82,18 @@ class BrowseHostState(start: Dest = Dest.Home()) {
     val navigator = BrowseNavigator(start)
     private val memories = HashMap<String, FocusMemory>()
     val menuOpen = mutableStateOf(false)
+    /** What the speech recognizer heard, for native Search while it is in front. */
+    val voice = MutableStateFlow<VoiceInput>(VoiceInput.Idle)
+    private var heardSeq = 0
+    /** The speech recognizer's events, as the shell receives them. */
+    fun listening() { voice.value = VoiceInput.Listening }
+    fun heard(text: String, final: Boolean) { voice.value = if (final) VoiceInput.Final(text, ++heardSeq) else VoiceInput.Heard(text) }
+    fun voiceFailed(reason: String?) { voice.value = VoiceInput.Failed(reason ?: "") }
+    fun voiceIdle() { if (voice.value !is VoiceInput.Final) voice.value = VoiceInput.Idle }
+    /** Native Search is the screen in front. */
+    val searching: Boolean get() = navigator.current is Dest.Search
+    /** Opens native Search (from Home, as the menu does). */
+    fun openSearch() { menuOpen.value = false; if (navigator.current !is Dest.Search) { navigator.home(); navigator.push(Dest.Search) } }
     fun memoryOf(d: Dest): FocusMemory = memories.getOrPut(d.key) { FocusMemory() }
 }
 
@@ -99,6 +123,8 @@ fun BrowseHost(
     refreshKey: Int = 0,
     /** Tests and previews: view models over this source instead of Hilt's. */
     source: BrowseSource? = null,
+    /** Tests: the guide preview's player and resolve, with [source]. */
+    preview: LivePreviewBackend? = null,
 ) {
     val navigator = state.navigator
     fun memoryOf(d: Dest) = state.memoryOf(d)
@@ -138,6 +164,22 @@ fun BrowseHost(
                 )
                 is Dest.Person -> PersonScreen(vm(current.key, source) { PersonViewModel(it) }, current.id, current.name, memory, onOpen = { navigator.push(Dest.Title(it)) }, active = !menuOpen)
                 is Dest.Library -> LibraryScreen(vm(current.key, source) { LibraryViewModel(it) }, current.section, current.label, memory, onOpen = openTile, active = !menuOpen)
+                Dest.Search -> SearchScreen(
+                    vm(current.key, source) { SearchViewModel(it) }, memory, state.voice, actions.voice,
+                    onTitle = openTile,
+                    onPerson = { id, name -> navigator.push(Dest.Person(id, name)) },
+                    onChannel = { actions.play(it, null) },
+                    active = !menuOpen,
+                )
+                Dest.Live -> {
+                    val backend = preview ?: NoPreview
+                    LiveScreen(
+                        vm(current.key, source) { LiveViewModel(it, backend) }, memory, actions,
+                        previewAllowed = { access.liveTv && access.can("watch.live") && actions.previewAllowed() },
+                        refreshKey = refreshKey,
+                        active = !menuOpen,
+                    )
+                }
             }
         } }
         // The page washes out behind the open menu.

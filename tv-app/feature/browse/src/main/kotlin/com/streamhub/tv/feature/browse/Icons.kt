@@ -48,4 +48,9 @@ internal object Icons {
     val ChevronRight = GlassIcons.ChevronRight
     val Web = GlassIcons.OpenApp
     val Heart = icon("heart", listOf("M12 19s-7-4.4-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 2.5C19 14.6 12 19 12 19z"))
+    val Mic = icon("mic", listOf(rect(9f, 3f, 6f, 11f, 3f), "M5.5 11a6.5 6.5 0 0 0 13 0", "M12 17.5V21"))
+    val Backspace = icon("backspace", listOf("M9 6h11v12H9l-6-6z", "M12 9.5l5 5", "M17 9.5l-5 5"))
+    val Close = icon("close", listOf("M6 6l12 12", "M18 6 6 18"))
+    val History = icon("history", listOf("M4 12a8 8 0 1 0 2.4-5.7", "M4 4v4h4", "M12 8v4l3 2"))
+    val Space = icon("space", listOf("M5 10v4h14v-4"))
 }

@@ -8,6 +8,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:player"))
     implementation(libs.androidx.palette)
     implementation(libs.metrics.performance)
     testImplementation(libs.robolectric)

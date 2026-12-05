@@ -175,8 +175,8 @@ class StreamHubApi @Inject constructor(
      * One search across titles, channels and guide broadcasts. Asked twice per query: [discover] false
      * for what the hub holds, then true for the titles the metadata provider adds (see [searchParameters]).
      */
-    suspend fun search(q: String, discover: Boolean, expand: Collection<String> = emptyList()): SearchResponse = get("/search") {
-        searchParameters(q, discover, expand).forEach { (key, value) -> parameter(key, value) }
+    suspend fun search(q: String, discover: Boolean, expand: Collection<String> = emptyList(), people: Boolean = false): SearchResponse = get("/search") {
+        searchParameters(q, discover, expand, people).forEach { (key, value) -> parameter(key, value) }
     }
 
     suspend fun title(titleId: String): TitleDetail = get("/titles/${id(titleId)}")
