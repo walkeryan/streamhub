@@ -212,7 +212,6 @@ test('a film shows its picture and sound badges and fresh critic and audience sc
 
 test('rotten scores, plain HD and surround read as such; without scores the TMDB star stays', async ({ page }) => {
   await enter(page, '/title/tmdb%3Amovie%3A104')
-  const meta = page.getByTestId('title-meta')
   await expect(page.getByTestId('title-format-video')).toHaveText('1080p HDR10')
   const critics = page.getByTestId('title-ratings').locator('[data-source="rt_critics"]')
   await expect(critics).toHaveAttribute('data-fresh', 'false')
