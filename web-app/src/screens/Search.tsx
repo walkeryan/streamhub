@@ -86,7 +86,7 @@ function SearchPage() {
   // More titles may still be on their way: the page says so where they will go, and is not "empty" yet.
   const discovering = !!local.data && !!local.data.metadata_available && full.isPending
   const ready = !asked || !!shown || !!error
-  useRestoreFocus(ready, asked ? 'search:results' : phone ? SEARCH_BOX.page : 'search:idle')
+  useRestoreFocus(ready, asked ? 'search:results' : SEARCH_BOX.page)
 
   // A new query starts at the top; Back to these results returns to where they were left.
   const restored = useRef<string | null>(null)
@@ -160,7 +160,8 @@ function SearchPage() {
   return (
     <div className="page-pad search-page" data-testid="search">
       <h1 className="sr-only">Search</h1>
-      {phone && <div className="search-page-field"><SearchBox label="Search" page /></div>}
+      {/* Every screen size: the left rail has no box of its own, so the page holds the one search box. */}
+      <div className="search-page-field"><SearchBox label="Search" page /></div>
       <div data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>
         {!asked ? <SearchIdle />
           : error && !shown ? <ErrorState error={error} onRetry={() => { void local.refetch(); void full.refetch() }} />

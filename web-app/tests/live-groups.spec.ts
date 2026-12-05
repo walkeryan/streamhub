@@ -1,3 +1,4 @@
+import { navTo } from './helpers'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // Channel groups have two levels. The fixture's Sports has a channel of its own and three children;
@@ -47,7 +48,7 @@ async function longRow(page: Page) {
       c.group = i < 15 ? `Fixture Group ${i + 1}` : i === 15 ? 'Regional' : i === 16 ? 'Regional / North Coast' : 'Regional / The Longest Running Regional Network Of Them All'
     })
   })
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(rows(page).first()).toBeVisible()
 }
 
@@ -152,7 +153,7 @@ test('the group and the child survive a reload and Back, in the guide too, until
   await expect(rows(page)).toHaveText([/Court Vision/])
 
   // Away and Back.
-  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await navTo(page, 'Home')
   await expect(page.getByTestId('home')).toBeVisible()
   await page.goBack()
   await expect(sports(page)).toHaveAttribute('aria-pressed', 'true')
@@ -355,7 +356,7 @@ test('Settings lists a child by its path, and a hidden parent takes its children
   await expect(page.getByTestId('group-hidden-with-parent')).toHaveText(['Hidden with Sports · Hockey'])
   await page.getByLabel('Search channel groups').fill('')
 
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(rows(page).first()).toBeVisible()
   await expect(groups(page).getByRole('button')).toHaveText(TOP_LEVEL.filter((name) => name !== 'Sports'))
   await expect(rows(page).filter({ hasText: /Metro Sports 1|Court Vision|Sunday League/ })).toHaveCount(0)

@@ -302,7 +302,8 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.get(`${B}/home`, async ({ request }) => {
-    await delay(120)
+    // mock.home_delay (ms): hold Home back, to see its loading state
+    await delay(Number(sessionStorage.getItem('mock.home_delay') ?? 120))
     const home = homeRows(homeShelves())
     for (const row of home.rows) if (row.id === 'continue_watching') row.tiles = row.tiles.filter(t => !hiddenContinue.has(`${currentProfileId(request)}|${t.id}`))
     return HttpResponse.json(home)

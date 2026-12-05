@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openMore, signIn } from './helpers'
+import { openMore, signIn, navTo } from './helpers'
 import { stubSports } from './sports-helpers'
 
 test('Home rows retain titles and remote focus on desktop and mobile', async ({ page }) => {
@@ -29,7 +29,7 @@ test('Sports cards show supplied titles without inventing scores or live-game cl
     feeds: [{ id: String(i), name: `Fixture channel ${i}`, number: i }],
   })))
   await signIn(page)
-  await page.getByTestId('nav-sports').click()
+  await navTo(page, 'Sports')
   const airing = page.getByTestId('sports-also-on')
   await expect(airing.getByTestId('sports-listing')).toHaveCount(6)
   await expect(page.getByTestId('sports-live').getByTestId('sports-listing')).toHaveCount(0)

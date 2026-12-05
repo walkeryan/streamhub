@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseLiveGroup, chooseLiveOption, closeLiveOptions, openLiveOptions, signIn } from './helpers'
+import { chooseLiveGroup, chooseLiveOption, closeLiveOptions, openLiveOptions, signIn, navTo } from './helpers'
 
 import { backend, type Document } from './profilePrefsFixture'
 
@@ -16,7 +16,7 @@ test('US country and English are independent in channels, guide, and unknown-reg
       { id: 'unknown', name: 'Unknown English', country: null, language: 'eng' },
     ].map((c, i) => ({ ...base, ...c, number: i + 1, group: c.country ?? 'Unknown' })))
   })
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   // Region and language are in Options; the list under the sheet follows each choice as it is made.
   const options = await openLiveOptions(page)
   await expect(options.getByRole('button', { name: 'United States', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -46,7 +46,7 @@ test('live region and filters survive reload and another device without replacin
   const documents: Record<string, Document> = { p2: { unrelated: { preserve: true } } }
   await backend(page, documents)
   await signIn(page)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   // All languages keeps more than one region in the list, so the region row stays on offer.
   await chooseLiveOption(page, 'All regions', 'All languages')
   const groups = (on: Page) => on.getByRole('group', { name: 'Channel groups', exact: true })

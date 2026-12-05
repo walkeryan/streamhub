@@ -131,7 +131,7 @@ let modalSeq = 0
  *  `sheet` rises from the bottom edge on a phone; `panel` does too, and docks to the right on wide screens. */
 export function Modal(p: {
   open: boolean; onClose: () => void; title: string; children: ReactNode; firstFocusKey: string; wide?: boolean
-  variant?: 'sheet' | 'panel'; testId?: string
+  variant?: 'sheet' | 'panel'; testId?: string; className?: string
 }) {
   const [id] = useState(() => `modal-${++modalSeq}`)
   useBackHandler(() => { p.onClose() }, p.open)
@@ -144,7 +144,7 @@ export function Modal(p: {
   if (!p.open) return null
   return createPortal(
     <div className={cn('scrim', p.variant && `scrim-${p.variant}`)} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
-      <FocusGroup focusKey={id} boundary className={cn('dialog', p.variant && `dialog-${p.variant}`)} role="dialog" label={p.title} data-testid={p.testId}
+      <FocusGroup focusKey={id} boundary className={cn('dialog', p.variant && `dialog-${p.variant}`, p.className)} role="dialog" label={p.title} data-testid={p.testId}
         style={p.wide ? { width: 'min(46rem,100%)' } : undefined}>
         <h2 className="title-xl">{p.title}</h2>
         {p.children}

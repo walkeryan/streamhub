@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openFilters, signIn } from './helpers'
+import { openFilters, signIn, navTo } from './helpers'
 
 test('source changes refresh genre facets with bounded polling and stable snapshots do not refetch catalog', async ({ page }) => {
   await page.addInitScript(() => {
@@ -22,7 +22,7 @@ test('source changes refresh genre facets with bounded polling and stable snapsh
   })
   await page.clock.install()
   await signIn(page)
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   await openFilters(page)
   await expect(page.getByRole('button', { name: 'Genre: All genres', exact: true })).toBeVisible()
   const baseline = await page.evaluate(() => (window as unknown as { genreReads: number }).genreReads)
@@ -52,7 +52,7 @@ test('same-event clear and language updates preserve both changes in saved Live 
     }
   })
   await signIn(page)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await expect(page.getByText('No channels match', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'All languages', exact: true }).last().click()
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('mock.prefs.p2') ?? '{}'))).toEqual({ unrelated: 'retained', 'liveFilters.v1': { language: 'all', country: 'US', group: '', source: '', favorites: false } })

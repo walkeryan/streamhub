@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 
 test('quick stop and resume cannot refresh an old playback intent; explicit Retry can', async ({ page }) => {
   await page.addInitScript(() => {
@@ -25,7 +25,7 @@ test('quick stop and resume cannot refresh an old playback intent; explicit Retr
   })
   await signIn(page)
   await page.clock.install()
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await page.getByTestId('channel-row').first().click()
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'reconnecting')
   const snapshot = () => page.evaluate(() => (window as unknown as { recoveryFixture: { reads: number; resolves: string[] } }).recoveryFixture)

@@ -1,0 +1,41 @@
+/* ---------- Who's watching? and the sign-in profile picker, as on the TV app ----------
+   Measured from the reference at 1920×1080 (1rem = 24px there): the question 2.6rem bold at ~180px; faces
+   ~10.8rem across, the focused one ~13.4rem with a thin white ring; names 1.2rem under them (the focused one
+   larger); a grey "Manage" pill far below. Growth is a transform only. */
+.who-screen, .picker-screen {
+  background: radial-gradient(70% 60% at 8% 0%, #6d7884 0%, transparent 70%), radial-gradient(60% 50% at 100% 100%, #5a6068 0%, transparent 70%), linear-gradient(180deg, #2b2f36, #1f2228);
+  color: #fff;
+}
+.who-screen::before, .picker-screen::before { display: none; }
+.who-screen .who-col, .picker-screen .who-col { gap: 0; align-self: start; width: min(76rem, 100%); margin-top: 4.1rem; }
+.who-screen .who-title, .picker-screen .who-title { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+.who-screen .who-grid, .picker-screen .who-grid { flex-wrap: nowrap; align-items: flex-start; gap: 0; max-width: 100%; overflow-x: auto; overflow-y: visible; padding: 2.4rem 1rem 1rem; scrollbar-width: none; }
+.who-screen .who-card, .picker-screen .who-card { width: 14.2rem; gap: 0; padding: 0; }
+.who-screen .who-face, .picker-screen .who-face {
+  box-shadow: none; transform: scale(0.8); transform-origin: 50% 50%; will-change: transform;
+  transition: transform 180ms cubic-bezier(.2, .7, .2, 1);
+}
+.who-screen .who-card.fx[data-focused='true'] .who-face, .picker-screen .who-card.fx[data-focused='true'] .who-face {
+  transform: scale(1); box-shadow: 0 0 0 0.16rem #fff;
+}
+.who-screen .who-name, .picker-screen .who-name { margin-top: -1.1rem; font-size: 1.05rem; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+.who-screen .who-card.fx[data-focused='true'] .who-name, .picker-screen .who-card.fx[data-focused='true'] .who-name { margin-top: 0.15rem; font-size: 1.25rem; font-weight: 700; }
+.who-screen .who-role, .picker-screen .who-role { margin-top: 0.15rem; font-size: 0.7rem; font-weight: 500; color: rgb(255 255 255 / 0.6); }
+.who-screen .who-card[data-current='true'] .who-role { color: #fff; }
+.who-screen .who-lock, .picker-screen .who-lock { right: 1.2rem; bottom: 1.2rem; width: 2.4rem; height: 2.4rem; }
+.who-manage { display: flex; justify-content: center; gap: 0.6rem; margin-top: 5.2rem; }
+.who-manage .btn { height: 2.6rem; padding-inline: 1.2rem; font-size: 0.95rem; font-weight: 600; border-radius: 999px; background: rgb(255 255 255 / 0.24); border: 0; color: #fff; }
+.who-manage .btn.fx[data-focused='true'] { transform: none; outline-color: transparent; box-shadow: none; background: #fff; color: #15171b; }
+.who-screen [role='alert'], .picker-screen [role='alert'] { margin-top: 1rem; }
+@media (prefers-reduced-motion: reduce) { .who-screen .who-face, .picker-screen .who-face { transition: none; } }
+@media (max-width: 720px) {
+  .who-screen .who-col, .picker-screen .who-col { margin-top: 1rem; }
+  .who-screen .who-title, .picker-screen .who-title { font-size: 1.75rem; }
+  .who-screen .who-grid, .picker-screen .who-grid { flex-wrap: wrap; overflow: visible; justify-content: center; padding-top: 1rem; }
+  .who-screen .who-card, .picker-screen .who-card { width: 6.4rem; height: 8rem; }
+  .who-screen .who-face, .picker-screen .who-face { transform: scale(0.42); margin: -3.9rem; }
+  .who-screen .who-card.fx[data-focused='true'] .who-face, .picker-screen .who-card.fx[data-focused='true'] .who-face { transform: scale(0.5); }
+  .who-screen .who-name, .picker-screen .who-name { margin-top: 0; font-size: 0.95rem; }
+  .who-manage { margin-top: 2rem; }
+}
+.who-screen .who-lock svg, .picker-screen .who-lock svg { width: 1.15rem; height: 1.15rem; }

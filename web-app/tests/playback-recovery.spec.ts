@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, navTo } from './helpers'
 
 async function failResolves(page: Page) {
   await page.addInitScript(() => {
@@ -19,7 +19,7 @@ async function failResolves(page: Page) {
 const requests = (page: Page) => page.evaluate(() => (window as unknown as { resolveIds: string[] }).resolveIds)
 async function openChannel(page: Page) {
   await signIn(page)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await page.getByTestId('channel-row').first().click()
 }
 

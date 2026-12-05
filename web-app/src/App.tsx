@@ -13,6 +13,7 @@ import { WhoIsWatching } from './components/WhoIsWatching'
 import { Button, ErrorState, Skeleton, Toasts } from './components/ui'
 import { ControllerHint } from './components/PadHints'
 import { FocusGroup } from './nav/Focusable'
+import { PickerSkeleton, ShellSkeleton } from './ds/Skeleton'
 import { useGlobalBack } from './nav/back'
 import { useIdleSignOut } from './session/useIdleSignOut'
 import { useViewingAppearance } from './api/viewingPreferences'
@@ -151,7 +152,7 @@ export function App() {
   // Away from home without remote.access the server answers nothing else: say so in one place.
   else if (away) body = <AwayFromHome name={profile.name} onSignOut={signOut} />
   // Nothing is offered before the server has said what this user may do.
-  else if (current.isPending || me.isPending) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  else if (current.isPending || me.isPending) body = <ShellSkeleton />
   else if (current.error || me.error) body = (
     <div className="page-pad">
       <ErrorState error={current.error ?? me.error} onRetry={() => { void current.refetch(); void me.refetch() }}>
@@ -159,11 +160,11 @@ export function App() {
       </ErrorState>
     </div>
   )
-  else if (asks && switchable.isPending) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  else if (asks && switchable.isPending) body = <div className="who-screen"><PickerSkeleton /></div>
   else if (asks) body = <WhoIsWatching mandatory users={switchable.data ?? undefined} error={switchable.error} onRetry={() => void switchable.refetch()} />
   else if (disclaimer.data && profile.disclaimer_accepted_version !== disclaimer.data.version) {
     body = <DisclaimerGate onAccepted={() => setProfile({ ...profile, disclaimer_accepted_version: disclaimer.data!.version })} />
-  } else if (disclaimer.isLoading) body = <div className="page-pad"><Skeleton style={{ height: '20rem' }} /></div>
+  } else if (disclaimer.isLoading) body = <ShellSkeleton />
   else {
     body = (
       <Suspense fallback={null}>

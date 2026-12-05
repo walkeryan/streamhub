@@ -2,3 +2,43 @@
 .cast-now img { width: 3.5rem; aspect-ratio: 2/3; object-fit: cover; border-radius: var(--r-sm); }
 .cast-now div { min-width: 0; overflow-wrap: anywhere; }
 .cast-now p { font-variant-numeric: tabular-nums; }
+
+/* Phone controller and TV receiver: the shell's near-black menu panel, white-pill focus, Inter. Solid fill, no blur. */
+.scrim:has(> .cast-sheet) { background: rgb(0 0 0 / .55); }
+.dialog.cast-sheet {
+  background: rgb(13 14 18 / .98); background-image: none; border: 0; border-radius: 1.05rem; padding: 1.6rem;
+  box-shadow: 0 1.5rem 4rem rgb(0 0 0 / .55); gap: 1.1rem; width: min(30rem, 100%); color: #fff;
+  font-family: var(--font-sans); -webkit-backdrop-filter: none; backdrop-filter: none;
+  animation: cast-in 160ms cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes cast-in { from { opacity: 0; transform: translateY(.6rem); } }
+.dialog.cast-sheet > .title-xl:first-child { font-size: 1.35rem; font-weight: 800; letter-spacing: -.01em; }
+.cast-sheet :is(.muted, .acct-note, .acct-small) { color: rgb(255 255 255 / .62); }
+.cast-sheet .acct-note { font-size: .92rem; }
+.cast-sheet .acct-actions { gap: .6rem; }
+.cast-sheet .btn, .cast-sheet .chip {
+  min-height: 2.5rem; padding: 0 1.15rem; border-radius: 999px; border: 0; box-shadow: none; outline: 0;
+  background: rgb(255 255 255 / .1); color: #fff; font-weight: 600; font-size: .92rem; transform: none;
+  transition: background-color 80ms linear, color 80ms linear;
+}
+.cast-sheet .btn-primary { background: rgb(255 255 255 / .18); }
+.cast-sheet .chip[aria-pressed='true'] { background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 .1rem rgb(255 255 255 / .55); color: #fff; }
+.cast-sheet :is(.btn, .chip)[data-focused='true'],
+.cast-sheet :is(.btn, .chip)[data-focused='true'][aria-pressed='true'] { background: #fff; color: #101216; box-shadow: none; outline: 0; transform: none; }
+@media (hover: hover) { .cast-sheet :is(.btn, .chip):not([data-focused='true']):hover { background: rgb(255 255 255 / .16); } }
+.cast-sheet .btn[disabled], .cast-sheet .btn[aria-disabled='true'] { opacity: .45; }
+.cast-sheet .cast-targets { gap: .25rem; }
+.cast-sheet .cast-targets .secret-choice { min-height: 2.9rem; border-radius: .7rem; background: transparent; font-size: 1.05rem; }
+.cast-sheet .cast-targets .secret-choice[data-focused='true'] { background: #fff; color: #101216; }
+.cast-sheet .cast-targets .secret-choice svg { width: 1.3rem; height: 1.3rem; opacity: .8; }
+.cast-sheet .cast-now { gap: 1rem; }
+.cast-sheet .cast-now img { width: 4.2rem; border-radius: .4rem; }
+.cast-sheet .cast-now strong { font-size: 1.1rem; font-weight: 800; }
+.cast-progress { height: .2rem; border-radius: 999px; background: rgb(255 255 255 / .2); overflow: hidden; }
+.cast-progress i { display: block; height: 100%; background: #fff; transform-origin: left; }
+.cast-ask { align-items: center; text-align: center; }
+.cast-ask .acct-actions { justify-content: center; }
+.cast-ask-icon { width: 4rem; height: 4rem; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .1); }
+.cast-ask-icon svg { width: 1.9rem; height: 1.9rem; fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { .dialog.cast-sheet { animation: none; } }
+@media (max-width: 720px) { .dialog.cast-sheet { width: 100%; border-radius: 1.05rem 1.05rem 0 0; padding: 1.6rem 1rem calc(1.25rem + env(safe-area-inset-bottom)); } }

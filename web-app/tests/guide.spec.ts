@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseLiveOption, liveChoice, searchLive } from './helpers'
+import { chooseLiveOption, liveChoice, searchLive, navTo } from './helpers'
 
 // The guide under Live TV's compact header: a grid that fills the window, scrolls inside itself and loads
 // channels and hours as it goes, with the focused programme described beside the header.
@@ -38,7 +38,7 @@ async function bigGuide(page: Page, count = 1000) {
     const base = channels[0]
     channels.splice(0, channels.length, ...Array.from({ length: count }, (_, i) => ({ ...base, id: `ch:wide:${i}`, number: i + 1, ext_id: String(i), name: `Fixture Channel ${i + 1}`, group: 'News' })))
   }, count)
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   await page.getByRole('button', { name: 'Guide', exact: true }).click()
   await expect(nowCells(page).first()).toBeVisible()
 }
@@ -138,7 +138,7 @@ test.describe('on a 1600 by 830 window', () => {
     expect(where[1]).toBeGreaterThan(0)
 
     // Away and Back: the view, the hour, the row and the programme are as they were.
-    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await navTo(page, 'Home')
     await expect(page.getByTestId('home')).toBeVisible()
     await page.goBack()
     await expect(page.getByRole('button', { name: 'Guide', exact: true })).toHaveAttribute('aria-pressed', 'true')

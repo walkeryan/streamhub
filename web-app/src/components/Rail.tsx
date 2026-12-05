@@ -17,6 +17,7 @@ import { useSlashToSearch } from '../lib/searchQuery'
 import { useSession } from '../store/session'
 import { JoinRoomDialog } from '../room/JoinRoomDialog'
 import { useRecordings } from '../api/hooks'
+import { NavRail } from '../ds/NavRail'
 
 interface Destination { to: string; label: string; icon: string; /** path prefixes that also count as being here */ at?: string[]; needs?: Capability }
 
@@ -54,8 +55,13 @@ function SlashOpensSearch() {
   return null
 }
 
-/** The one navigation: a bar across the top of a wide screen, a bar of five along the bottom of a phone. */
+/** The one navigation: the left rail on a TV or a wide screen (ds/NavRail), a bar of five along the bottom of a phone. */
 export function Rail() {
+  return usePhone() ? <BarRail /> : <NavRail />
+}
+
+/** The phone's bar (and, before the left rail, the wide screen's top bar). */
+function BarRail() {
   const loc = useLocation()
   const go = useGo()
   const phone = usePhone()

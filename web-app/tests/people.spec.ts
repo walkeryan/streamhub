@@ -1,3 +1,4 @@
+import { navTo } from './helpers'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
 // Phase 4: one person, one user. What a user may do comes from /auth/me, people sign in with Google
@@ -64,7 +65,7 @@ test.describe('permissions', () => {
     await expect(page.getByTestId('home')).toBeVisible()
     expect(await asOwner(page, 'POST', '/users/u2/suspend')).toBe(200)
     // Their next request, whatever it is, is refused.
-    await page.getByTestId('nav-live-tv').click()
+    await navTo(page, 'Live TV')
     await expect(page.getByTestId('signed-out-notice')).toContainText('This account has been suspended')
     expect(await page.evaluate(() => localStorage.getItem('sh.session.v1'))).toBeNull()
   })
@@ -114,7 +115,7 @@ test.describe('refusals read the same everywhere', () => {
     await expect(page.getByTestId('home')).toBeVisible()
     // Away again, and out.
     await page.evaluate(() => { (window as unknown as { away?: boolean }).away = true })
-    await page.getByTestId('nav-live-tv').click()
+    await navTo(page, 'Live TV')
     await expect(gate).toBeVisible()
     await gate.getByRole('button', { name: 'Sign out', exact: true }).click()
     await expect(page.getByTestId('profile-picker')).toBeVisible()
@@ -128,7 +129,7 @@ test.describe('refusals read the same everywhere', () => {
       db.revoked = ['p2']
       localStorage.setItem('mock.people.v1', JSON.stringify(db))
     })
-    await page.getByTestId('nav-live-tv').click()
+    await navTo(page, 'Live TV')
     await expect(page.getByTestId('signed-out-notice')).toHaveText('This device was signed out. Sign in again to keep watching.')
     expect(await page.evaluate(() => localStorage.getItem('sh.session.v1'))).toBeNull()
 
@@ -138,7 +139,7 @@ test.describe('refusals read the same everywhere', () => {
     await refuse(other, '/api/v1/auth/refresh', 401, { code: 'session_revoked', message: 'session revoked' })
     await enter(other, '/', { who: 'kids' })
     await expect(other.getByTestId('home')).toBeVisible()
-    await other.getByTestId('nav-live-tv').click()
+    await navTo(other, 'Live TV')
     await expect(other.getByTestId('signed-out-notice')).toHaveText('This device was signed out. Sign in again to keep watching.')
   })
 
@@ -406,7 +407,7 @@ test.describe('the Users screen', () => {
     await expect(detail.getByTestId('user-role').getByRole('button', { name: 'Manager', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
     // Guest's token is now out of date: their next call is refused once, refreshed, and /auth/me is read again.
-    await page.getByTestId('nav-live-tv').click()
+    await navTo(page, 'Live TV')
     await expect(await more(page)).toHaveText(['For You', 'Requests', 'Recordings', 'Users', 'Settings'])
     await page.getByTestId('more-menu').getByRole('link', { name: 'Users', exact: true }).click()
     await expect(page.getByTestId('users')).toBeVisible()

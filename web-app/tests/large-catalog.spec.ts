@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { chooseLiveOption, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn } from './helpers'
+import { chooseLiveOption, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn, navTo } from './helpers'
 
 // Match the order of magnitude of the user's imported catalog without touching real providers.
 test('52k channels stay bounded, searchable and explicitly language-selectable', async ({ page }) => {
@@ -15,7 +15,7 @@ test('52k channels stay bounded, searchable and explicitly language-selectable',
       now: null, next: null,
     })))
   })
-  await page.getByRole('link', { name: 'Live TV', exact: true }).click()
+  await navTo(page, 'Live TV')
   // The list has no pages: it draws the rows near the view and loads the next forty as its end comes near.
   const list = page.getByTestId('channel-list'), channel = (n: number) => page.getByRole('option', { name: new RegExp(`^${n} \\w+ Channel ${n}(,|$)`) })
   await expect(channel(1)).toBeVisible()
@@ -112,7 +112,7 @@ test('211k library titles render only one server page and remain searchable', as
       return new URL(request.url).pathname === '/api/v1/browse/movies/shelves' ? Response.json({ shelves: [] }) : original(request)
     }
   })
-  await page.getByRole('link', { name: 'Movies', exact: true }).click()
+  await navTo(page, 'Movies')
   const browse = page.getByTestId('browse')
   await expect(browse.getByTestId('tile')).toHaveCount(60)
   // No page buttons: the next sixty arrive as the end of the grid comes near.

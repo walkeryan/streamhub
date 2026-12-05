@@ -1,3 +1,4 @@
+import '../styles/picker.css'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -11,6 +12,9 @@ import { Avatar } from './Avatar'
 import { Icon } from './Icon'
 import { AskSecretDialog, NOUN, kindOf } from './SignInSecret'
 import { Button, ErrorState } from './ui'
+import { Clock } from '../ds/Clock'
+import { PickerSkeleton } from '../ds/Skeleton'
+import { useCan } from '../api/me'
 
 /**
  * The picker a shared household device opens on, and shows again from the profile entry. Choosing
@@ -31,6 +35,7 @@ export function WhoIsWatching({ users, mandatory, error, onRetry }: { users: Swi
   const [asking, setAsking] = useState<Switchable | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const managesUsers = useCan('users')
   const first = `who:${(users?.find((u) => u.current) ?? users?.[0])?.id ?? 'retry'}`
   // At the start there is nothing behind the picker to go back to; later, Back closes it.
   useBackHandler(() => { if (!mandatory && !asking) hide() }, !asking)
@@ -78,15 +83,16 @@ export function WhoIsWatching({ users, mandatory, error, onRetry }: { users: Swi
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Who's watching?" className="who-screen" data-testid="who-is-watching" data-mandatory={!!mandatory}>
+      <Clock />
       <FocusGroup focusKey="who" boundary className="who-col">
         <h1 className="who-title">Who's watching?</h1>
-        {error ? <ErrorState error={error} onRetry={onRetry} /> : !users ? <p className="acct-note">Loading…</p> : (
+        {error ? <ErrorState error={error} onRetry={onRetry} /> : !users ? <PickerSkeleton /> : (
           <div className="who-grid">
             {users.map((u) => (
               <Focusable key={u.id} focusKey={`who:${u.id}`} className="who-card" label={`${u.display_name}${kindOf(u) ? `, ${NOUN[kindOf(u)!]} needed` : ''}${u.current ? ', watching now' : ''}`}
                 data-testid="who-card" data={{ current: u.current, locked: u.has_pin }} onEnter={() => void choose(u)}>
                 <span className="who-face">
-                  <Avatar name={u.display_name} avatar={u.avatar} picture={u.picture} size={7} />
+                  <Avatar name={u.display_name} avatar={u.avatar} picture={u.picture} size={13.4} />
                   {u.has_pin && <span className="who-lock" aria-hidden="true" data-testid="who-lock"><Icon name="lock" size={16} /></span>}
                 </span>
                 <span className="who-name">{u.display_name}</span>
@@ -96,7 +102,12 @@ export function WhoIsWatching({ users, mandatory, error, onRetry }: { users: Swi
           </div>
         )}
         {problem && <p role="alert" data-testid="who-problem" className="acct-error" style={{ textAlign: 'center', maxWidth: '34rem' }}>{problem}</p>}
-        {!mandatory && <Button focusKey="who:close" ghost onEnter={hide} testId="who-close">Cancel</Button>}
+        {/* Manage: the household's people (who may manage them), else this profile's own settings. Not at the start,
+            where nobody has been chosen to manage anything yet. */}
+        {!mandatory && <div className="who-manage">
+          <Button focusKey="who:manage" onEnter={() => { hide(); navigate(managesUsers ? '/users' : '/settings?tab=profiles') }} testId="who-manage">Manage</Button>
+          <Button focusKey="who:close" ghost onEnter={hide} testId="who-close">Cancel</Button>
+        </div>}
       </FocusGroup>
       {asking && <AskSecretDialog open kind={kindOf(asking) ?? 'pin'} arrows={asking.pin_arrows} onClose={() => setAsking(null)} submitLabel="Switch"
         title={{ pin: `PIN for ${asking.display_name}`, arrows: `Arrow pattern for ${asking.display_name}`, password: `Password for ${asking.display_name}` }}
