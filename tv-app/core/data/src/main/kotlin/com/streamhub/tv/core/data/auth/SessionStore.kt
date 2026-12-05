@@ -37,18 +37,62 @@ data class Session(
     val apiBase: String? get() = serverUrl?.let { normalizeServerUrl(it) + "/api/v1" }
 }
 
-/** Accepts "192.168.1.10", "192.168.1.10:8787", "http://host:8787/", "https://hub.example/api/v1". */
+/**
+ * Accepts "192.168.1.10", "192.168.1.10:8787", "tower", "http://host:8787/", "https://hub.example/api/v1" and a
+ * bare domain such as "streamhub.example.com". Without a scheme: an address on the home network (an IP, a name
+ * with no dot, or .local/.lan/.home/.internal) is the hub itself on http and its port 8787; a public domain is
+ * behind a reverse proxy on https with no port; an explicit port keeps http.
+ */
 fun normalizeServerUrl(input: String): String {
-    var s = input.trim().trimEnd('/')
-    if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
-        s = "http://$s"
+    var s = input.trim().trimEnd('/').removeSuffix("/api/v1").trimEnd('/')
+    val schemed = s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)
+    if (!schemed) {
+        val authority = s.substringBefore('/')
+        val host = hostOf(authority)
+        val hasPort = authority.length > host.length
+        s = when {
+            hasPort -> "http://$s"
+            isHomeNetworkHost(host) -> "http://$s".replaceFirst(authority, "$authority:$DEFAULT_PORT")
+            else -> "https://$s"
+        }
+        return s
     }
-    s = s.removeSuffix("/api/v1")
-    val hostPart = s.substringAfter("://")
-    if (!hostPart.substringBefore('/').contains(':') && s.startsWith("http://")) {
-        s = s.replaceFirst(hostPart.substringBefore('/'), hostPart.substringBefore('/') + ":8787")
+    val authority = s.substringAfter("://").substringBefore('/')
+    if (s.startsWith("http://", ignoreCase = true) && authority.length == hostOf(authority).length && isHomeNetworkHost(hostOf(authority))) {
+        s = s.replaceFirst(authority, "$authority:$DEFAULT_PORT")
     }
     return s
+}
+
+/**
+ * The addresses worth trying for what was typed, best first: [normalizeServerUrl]'s guess, then, for a bare
+ * name typed without a scheme or port, the other way of reaching a hub (https without a port, or http on 8787).
+ */
+fun serverUrlCandidates(input: String): List<String> {
+    val first = normalizeServerUrl(input)
+    val raw = input.trim().trimEnd('/').removeSuffix("/api/v1").trimEnd('/')
+    val schemed = raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)
+    if (schemed || raw.isEmpty()) return listOf(first)
+    val authority = raw.substringBefore('/')
+    if (authority.length > hostOf(authority).length) return listOf(first)
+    val rest = raw.removePrefix(authority)
+    val other = if (first.startsWith("https://")) "http://$authority:$DEFAULT_PORT$rest" else "https://$raw"
+    return listOf(first, other).distinct()
+}
+
+private const val DEFAULT_PORT = 8787
+
+/** The host of "host", "host:port", "[v6]" or "[v6]:port". */
+private fun hostOf(authority: String): String =
+    if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBefore(':')
+
+private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+private val HOME_SUFFIXES = listOf(".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".test", ".localhost")
+
+/** An IP literal, a single-label name ("tower", "localhost") or a home-network suffix. */
+internal fun isHomeNetworkHost(host: String): Boolean {
+    val h = host.lowercase()
+    return h.startsWith("[") || IPV4.matches(h) || !h.contains('.') || HOME_SUFFIXES.any { h.endsWith(it) }
 }
 
 /**

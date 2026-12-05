@@ -88,7 +88,7 @@ internal fun ServerStep(s: OnboardingState, onInput: (String) -> Unit, onSubmit:
             Column(Modifier.weight(1f)) {
                 ScreenTitle("Welcome to StreamHub")
                 ScreenLead(
-                    "Enter the address of your StreamHub server (shown on its web page, e.g. 192.168.1.10:8787).",
+                    "Enter the address of your StreamHub server, as shown on its web page: e.g. 192.168.1.10:8787 at home, or a web address like streamhub.example.com.",
                     Modifier.padding(top = 10.dp, bottom = 26.dp),
                 )
                 ShTextField(

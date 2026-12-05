@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.streamhub.tv.core.data.api.PollResult
 import com.streamhub.tv.core.data.api.StreamHubApi
 import com.streamhub.tv.core.data.auth.SessionStore
-import com.streamhub.tv.core.data.auth.normalizeServerUrl
+import com.streamhub.tv.core.data.auth.serverUrlCandidates
 import com.streamhub.tv.core.data.model.DeviceCode
 import com.streamhub.tv.core.data.repo.LocalPrefs
 import com.streamhub.tv.core.data.repo.MeRepository
@@ -79,13 +79,14 @@ class OnboardingViewModel @Inject constructor(
 
     fun submitServer() {
         val raw = _state.value.serverInput.trim()
-        if (raw.isEmpty()) { _state.update { it.copy(error = "Enter your StreamHub address, e.g. 192.168.1.10:8787") }; return }
-        val base = normalizeServerUrl(raw)
+        if (raw.isEmpty()) { _state.update { it.copy(error = "Enter your StreamHub address, e.g. 192.168.1.10:8787 or streamhub.example.com") }; return }
+        val candidates = serverUrlCandidates(raw)
         _state.update { it.copy(checking = true, error = null) }
         viewModelScope.launch {
-            val ok = api.health(base)
-            if (!ok) {
-                _state.update { it.copy(checking = false, error = "Couldn't reach $base. Check the address and that the server is running.") }
+            // A bare name may be the hub on the home network (http, port 8787) or behind a proxy (https): try both.
+            val base = candidates.firstOrNull { api.health(it) }
+            if (base == null) {
+                _state.update { it.copy(checking = false, error = "Couldn't reach ${candidates.first()}. Check the address and that the server is running.") }
                 return@launch
             }
             session.setServerUrl(base)
