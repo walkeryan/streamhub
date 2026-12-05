@@ -267,7 +267,7 @@ function BrowseCategories({ genres, categories, onGenre, onCategory }: {
   const tile = (kind: 'g' | 'c', name: string, n: number, onEnter: () => void) => {
     const h = hueOf(name)
     return <Focusable key={`${kind}:${name}`} focusKey={`browse:cat:${kind}:${name}`} className="px-cat fx-none" role="button" label={`${capital(name)}, ${n} titles`} data-testid="browse-category"
-      style={{ '--px-cat-a': `hsl(${h} 62% 44%)`, '--px-cat-b': `hsl(${(h + 38) % 360} 66% 26%)` } as CSSProperties} onEnter={onEnter}>
+      style={{ '--px-cat-a': `hsl(${h} 82% 58%)`, '--px-cat-b': `hsl(${(h + 14) % 360} 78% 50%)` } as CSSProperties} onEnter={onEnter}>
       <span className="px-cat-name">{capital(name)}</span><span className="px-cat-count">{n.toLocaleString()}</span>
     </Focusable>
   }
