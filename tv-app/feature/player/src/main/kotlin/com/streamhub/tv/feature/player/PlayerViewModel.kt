@@ -89,6 +89,7 @@ import com.streamhub.tv.core.player.CaptionAppearance
 import com.streamhub.tv.core.player.AspectMode
 import com.streamhub.tv.core.player.PlayerFactory
 import com.streamhub.tv.core.player.StreamHubPlayer
+import com.streamhub.tv.core.player.startPositionOf
 import com.streamhub.tv.core.ui.input.ChannelNumberEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -177,6 +178,8 @@ data class PlayerScreenState(
     val upNextCard: UpNextCardModel? = null,
     /** Still watching? is up (the picture is paused behind it). */
     val stillWatching: Boolean = false,
+    /** The post-play screen (PostPlayFlow), while it is up: the picture in its corner, recommendations beside it. */
+    val postPlay: PostPlayModel? = null,
     /** The next (or previous) episode is being resolved. */
     val advancing: Boolean = false,
     /** Where focus lands when the control row comes up. */
@@ -280,7 +283,7 @@ class PlayerViewModel @Inject constructor(
     private val me: MeRepository,
     private val prefs: ProfileFilterStore,
     private val local: LocalPrefs,
-    playerFactory: PlayerFactory,
+    private val playerFactory: PlayerFactory,
 ) : ViewModel() {
     private val key: String = checkNotNull(savedState["key"])
     /** The paired server, for a scrub thumbnail address given relative to it. */
@@ -346,6 +349,13 @@ class PlayerViewModel @Inject constructor(
     private var finishing = false
     /** Episodes started by autoplay since the last key press (or mini-player command): Still watching? at three. */
     private var unattendedAutoplays = 0
+    /** Where this film's post-play screen is (see PostPlayFlow); reset with every title. */
+    private var postFlow = PostPlayFlow.State()
+    /** Its cards (GET /titles/{id}/similar, playable here only); null until fetched for the title playing. */
+    private var postCards: List<com.streamhub.tv.core.data.model.Tile>? = null
+    private var postCardsJob: Job? = null
+    /** The card whose options were prepared (so a press of Play now / the countdown starts at once). */
+    private var preparedNext: String? = null
 
     // ---- Quality ----
     /** The title the fields below are about (its variant, else its id): another title starts them afresh. */
@@ -405,8 +415,9 @@ class PlayerViewModel @Inject constructor(
             seat?.let(::startRoom)
             attachJob = viewModelScope.launch {
                 // Read before the first start, so a remembered cap is asked for instead of opening the file first.
-                // A slow read never holds playback up: the choice is then applied when it arrives.
-                withTimeoutOrNull(QUALITY_READ_WAIT_MS) { loadQualityChoice() }
+                // A slow read never holds playback up: the choice is then applied when it arrives. Only a
+                // title the server can convert has a capped form, so nothing else waits for it at all.
+                if (seat == null && !d.live && d.tvCompatibleAvailable) withTimeoutOrNull(QUALITY_READ_WAIT_MS) { loadQualityChoice() }
                 start(rememberedForm(d)); if(d.live) loadChannelList(d)
             }
         }
@@ -597,8 +608,11 @@ class PlayerViewModel @Inject constructor(
         val reportOwner=sessions.current()
         val owner=reportOwner.catalogScope()
         flow = UpNextFlow.State()
+        postFlow = PostPlayFlow.State()
+        postCardsJob?.cancel(); postCardsJob = null; postCards = null; preparedNext = null
+        finishing = false
         val plan = UpNextFlow.plan(d, currentRequest, inRoom)
-        _state.update { it.copy(descriptor=d, live=d.live, message=null, bufferError=null, bufferBusy=d.bufferAvailable, upNext=plan, skipIntroTo=null, skipCredits=false, upNextCard=null, stillWatching=false) }
+        _state.update { it.copy(descriptor=d, live=d.live, message=null, bufferError=null, bufferBusy=d.bufferAvailable, upNext=plan, skipIntroTo=null, skipCredits=false, upNextCard=null, stillWatching=false, postPlay=null) }
         loadSources(d)
         // A new stream's first wait for data is its start, not a stall.
         playedSinceSeek = false
@@ -642,8 +656,8 @@ class PlayerViewModel @Inject constructor(
             } else {
                 val origin = d.startPositionMs?.takeIf { d.mode == PlaybackMode.HLS && !d.live }
                 _state.update { it.copy(streamStartMs = origin ?: 0, titleDurationMs = d.durationMs?.takeIf { origin != null }) }
-                val position = ((startPositionMs ?: d.resumePositionMs) - (origin ?: 0)).coerceAtLeast(0)
-                player.play(d, reportOwner, position)
+                // Straight at the resume position (the same number a preload used, so it is taken over as loaded).
+                player.play(d, reportOwner, startPositionOf(d, startPositionMs))
             }
             _state.update { it.copy(bufferWindow=buffer.window,bufferBusy=false) }
             if(lease != null) bufferHeartbeat=viewModelScope.launch {
@@ -769,6 +783,8 @@ class PlayerViewModel @Inject constructor(
 
     fun showOsd(focus: ControlsFocus = ControlsFocus.PlayPause) {
         if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind, Overlay.Buffer)) return
+        // The post-play screen holds focus; the control row stays away while it is up.
+        if (PostPlayFlow.showing(postFlow)) return
         if (usesControls()) { showControls(focus); return }
         _state.update { it.copy(overlay = Overlay.Osd) }
         osdJob?.cancel()
@@ -913,14 +929,18 @@ class PlayerViewModel @Inject constructor(
         val ps = player.state.value
         val position = s.scrubTargetMs ?: s.titlePositionMs(ps.positionMs)
         val duration = s.titleDurationMs(ps.durationMs).takeIf { it > 0 } ?: s.descriptor?.durationMs ?: 0L
-        if (UpNextFlow.closesAtEnd(plan, position, duration, ps.ended)) {
-            viewModelScope.launch { finishTitle() }
+        if (PostPlayFlow.applies(plan)) {
+            // Only the real end counts: a stream cut short of the title's length is not "watched to the end".
+            val ended = UpNextFlow.closesAtEnd(plan, position, duration, ps.ended)
+            postPlayTick(UpNextFlow.Look(SystemClock.elapsedRealtime(), position, duration, ps.isPlaying, ended))
             return
         }
         val look = UpNextFlow.Look(SystemClock.elapsedRealtime(), position, duration, ps.isPlaying, ps.ended)
         val (next, effect) = UpNextFlow.observe(flow, plan, look, s.autoplayNext)
         flow = next
         publishFlow(position)
+        // The card is up: the next episode's options are asked now, so Play next (or the countdown) starts at once.
+        plan.next?.takeIf { UpNextFlow.cardShowing(flow) }?.let { prepareNext(it.id) }
         if (effect == UpNextFlow.Effect.CountdownDone) {
             val target = plan.next ?: return
             if (UpNextFlow.asksStillWatching(unattendedAutoplays)) {
@@ -942,7 +962,7 @@ class PlayerViewModel @Inject constructor(
             )
         }
         val intro = UpNextFlow.skipIntroTarget(plan, positionMs)
-        val credits = UpNextFlow.skipCreditsVisible(plan, flow, positionMs)
+        val credits = UpNextFlow.skipCreditsVisible(plan, flow, positionMs) && !PostPlayFlow.showing(postFlow)
         _state.update { it.copy(skipIntroTo = intro, skipCredits = credits, upNextCard = card) }
     }
 
@@ -966,10 +986,124 @@ class PlayerViewModel @Inject constructor(
         val plan = _state.value.upNext
         when (plan.kind) {
             UpNextFlow.Kind.Episode -> plan.next?.let { playEpisode(it, auto = false, forward = true) }
-            UpNextFlow.Kind.EndsPlayback -> viewModelScope.launch { finishTitle() }
+            // The post-play screen at once (the credits carry on in its corner).
+            UpNextFlow.Kind.EndsPlayback -> openPostPlay()
             UpNextFlow.Kind.None -> Unit
         }
     }
+
+    // ---- The post-play screen (PostPlayFlow) ----------------------------------------------------
+
+    private fun postPlayTick(look: UpNextFlow.Look) {
+        val s = _state.value
+        val plan = s.upNext
+        val cards = postCards.orEmpty()
+        val (next, effect) = PostPlayFlow.observe(postFlow, plan, look, hasUpNext = cards.isNotEmpty(), autoplay = s.autoplayNext)
+        postFlow = next
+        // Fetched once per title, a couple of minutes before the screen can open (or as it opens).
+        val start = PostPlayFlow.startMs(plan, look.durationMs)
+        if (postCards == null && postCardsJob == null && (PostPlayFlow.showing(postFlow) || look.ended || (start != null && look.positionMs >= start - POST_PLAY_FETCH_LEAD_MS))) loadPostCards()
+        publishFlow(look.positionMs)
+        publishPostPlay(look.ended)
+        when (effect) {
+            PostPlayFlow.Effect.None -> Unit
+            PostPlayFlow.Effect.PlayUpNext -> {
+                val first = cards.firstOrNull()
+                if (first == null || UpNextFlow.asksStillWatching(unattendedAutoplays)) viewModelScope.launch { finishTitle() }
+                else playEpisode(PostPlayFlow.asUpNext(first), auto = true, forward = true, carryLanguage = false)
+            }
+            PostPlayFlow.Effect.Close -> viewModelScope.launch { finishTitle() }
+        }
+    }
+
+    private fun publishPostPlay(ended: Boolean = player.state.value.ended) {
+        val s = _state.value
+        val d = s.descriptor
+        if (d == null || !PostPlayFlow.showing(postFlow)) {
+            if (s.postPlay != null) _state.update { it.copy(postPlay = null) }
+            return
+        }
+        val cards = postCards.orEmpty()
+        val upNext = cards.firstOrNull()?.takeIf { s.autoplayNext }
+        val show = d.show?.title?.takeIf { it.isNotBlank() }
+        val model = PostPlayModel(
+            title = show ?: d.title,
+            subtitle = if (show != null) listOfNotNull(episodeCode(d), d.title.takeIf { it.isNotBlank() && it != show }).joinToString(" · ").ifBlank { null } else d.subtitle?.takeIf { it.isNotBlank() },
+            poster = d.poster,
+            upNext = upNext,
+            more = if (upNext != null) cards.drop(1) else cards,
+            secondsLeft = if (PostPlayFlow.counting(postFlow)) PostPlayFlow.secondsLeft(postFlow) else null,
+            progress = (postFlow.countedMs.toFloat() / PostPlayFlow.COUNTDOWN_MS).coerceIn(0f, 1f),
+            countdownPlays = upNext != null,
+            loading = postCards == null,
+            ended = ended,
+        )
+        upNext?.let { prepareNext(it.id) }
+        if (s.postPlay != model) _state.update { it.copy(postPlay = model, overlay = if (it.overlay == Overlay.Controls || it.overlay == Overlay.Osd || it.overlay == Overlay.About) Overlay.None else it.overlay, picker = null) }
+    }
+
+    private fun loadPostCards() {
+        val d = _state.value.descriptor ?: return
+        postCardsJob = viewModelScope.launch {
+            val tiles = quietly { api.similar(d.id) }?.tiles.orEmpty()
+            if (_state.value.descriptor?.id != d.id) return@launch
+            postCards = PostPlayFlow.cards(tiles, d.id, d.show?.id)
+            publishPostPlay()
+        }
+    }
+
+    /** Skip credits on a film: the screen opens now. */
+    private fun openPostPlay() {
+        postFlow = PostPlayFlow.open(postFlow)
+        if (postCards == null && postCardsJob == null) loadPostCards()
+        val s = _state.value
+        publishFlow(s.scrubTargetMs ?: s.titlePositionMs(player.state.value.positionMs))
+        publishPostPlay()
+    }
+
+    /** Asks the options of [id] ahead (PlaybackPrewarm) and readies an engine, once per title shown. */
+    private fun prepareNext(id: String) {
+        if (preparedNext == id) return
+        preparedNext = id
+        coordinator.prepare(PlaybackRequest(id))
+    }
+
+    /** A key moved focus on the post-play screen: its countdown stops. */
+    fun postPlayInteracted() {
+        if (!PostPlayFlow.counting(postFlow)) return
+        postFlow = PostPlayFlow.interact(postFlow)
+        publishPostPlay()
+    }
+
+    /** Back on the post-play screen: the full picture again during the credits; after the end, the player closes. */
+    fun postPlayBack() {
+        when (postFlow.phase) {
+            PostPlayFlow.Phase.Showing -> { postFlow = PostPlayFlow.dismiss(postFlow); publishPostPlay(); val s = _state.value; publishFlow(s.titlePositionMs(player.state.value.positionMs)) }
+            PostPlayFlow.Phase.AtEnd -> viewModelScope.launch { finishTitle() }
+            else -> Unit
+        }
+    }
+
+    /** Replay: the title again from the start, full screen. */
+    fun postPlayReplay() {
+        postFlow = PostPlayFlow.replay()
+        publishPostPlay()
+        jumpTo(0)
+        resumePlayback()
+        showOsd()
+    }
+
+    /** "Back to title": the title is done (reported watched) and the player closes onto its page. */
+    fun postPlayBackToTitle() { viewModelScope.launch { finishTitle() } }
+
+    /** A card (or Play now): that title plays here; this one is reported watched. */
+    fun postPlayChoose(tile: com.streamhub.tv.core.data.model.Tile) {
+        userInteracted()
+        playEpisode(PostPlayFlow.asUpNext(tile), auto = false, forward = true, carryLanguage = false)
+    }
+
+    /** For the cast receiver: the post-play screen is up. */
+    val postPlayShowing: Boolean get() = PostPlayFlow.showing(postFlow)
 
     /**
      * OK while the controls are hidden: the visible skip button (Skip intro, else Skip credits), or the
@@ -1015,22 +1149,25 @@ class PlayerViewModel @Inject constructor(
      * with the audio language chosen now carried over. Moving on from the credits or the end reports
      * this episode watched. A failure leaves the current episode playing and says so.
      */
-    private fun playEpisode(target: UpNext, auto: Boolean, forward: Boolean) {
+    private fun playEpisode(target: UpNext, auto: Boolean, forward: Boolean, carryLanguage: Boolean = true) {
         if (seat != null || _state.value.advancing) return
         val s = _state.value
         val ps = player.state.value
         val duration = s.titleDurationMs(ps.durationMs).takeIf { it > 0 } ?: s.descriptor?.durationMs ?: 0L
         val completes = forward && UpNextFlow.finishesCurrent(s.upNext, s.titlePositionMs(ps.positionMs), duration, ps.ended)
-        val language = ps.audioTracks.firstOrNull { it.selected && it.supported }?.language?.takeIf { it.isNotBlank() && !it.equals("und", true) }
+        val language = ps.audioTracks.firstOrNull { it.selected && it.supported }?.language?.takeIf { carryLanguage && it.isNotBlank() && !it.equals("und", true) }
         flow = UpNextFlow.State(phase = UpNextFlow.Phase.Done)
         scrubJob?.cancel()
-        _state.update { it.copy(advancing = true, upNextCard = null, skipCredits = false, skipIntroTo = null, stillWatching = false, scrubTargetMs = null, message = "Loading ${target.title.ifBlank { "the next episode" }}…") }
+        postFlow = PostPlayFlow.State(phase = PostPlayFlow.Phase.Done)
+        LaunchTimeline.begin("${if (auto) "autoplay" else "next"} ${target.id}")
+        _state.update { it.copy(advancing = true, upNextCard = null, skipCredits = false, skipIntroTo = null, stillWatching = false, scrubTargetMs = null, postPlay = null, message = "Loading ${target.title.ifBlank { "the next episode" }}…") }
         rewindJob?.cancel()
         attachJob?.cancel()
         attachJob = viewModelScope.launch {
             val owner = sessions.current().catalogScope()
             try {
-                val result = audioPlaybackAttempt(PlaybackRequest(target.id), true, api::playbackOptions, api::resolve)
+                // The options were asked ahead when the card (or the post-play screen) came up (PlaybackPrewarm).
+                val result = audioPlaybackAttempt(PlaybackRequest(target.id), true, coordinator.prewarm::options, api::resolve)
                 currentCoroutineContext().ensureActive()
                 if (sessions.current().catalogScope() != owner) return@launch
                 val ready = result as? AudioPlaybackAttempt.Ready ?: throw IllegalStateException("No stream")
@@ -1050,6 +1187,8 @@ class PlayerViewModel @Inject constructor(
             } catch (e: Exception) {
                 // The card does not come straight back: the episode plays on to its end, where it does.
                 flow = UpNextFlow.State(phase = UpNextFlow.Phase.Dismissed)
+                postFlow = PostPlayFlow.State(phase = PostPlayFlow.Phase.Dismissed)
+                LaunchTimeline.cancel()
                 _state.update { it.copy(advancing = false, message = null) }
                 flash("Couldn't start ${target.title.ifBlank { "the next episode" }}. ${ApiErrors.describe(e).title}.")
             }
@@ -2172,6 +2311,8 @@ class PlayerViewModel @Inject constructor(
         player.stop()
         player.release()
         coordinator.release(key)
+        // The next title starts on an engine built now, while nobody waits for it.
+        playerFactory.warm()
     }
 
     companion object {
@@ -2210,6 +2351,8 @@ class PlayerViewModel @Inject constructor(
         const val CARRY_SETTLE_MS = 3_000L
         /** How often the skip / Up next state is looked at. */
         const val FLOW_TICK_MS = 250L
+        /** The post-play cards are fetched this long before the screen can open. */
+        const val POST_PLAY_FETCH_LEAD_MS = 120_000L
         /** How often feed failover looks at the picture. */
         const val FEED_SAMPLE_MS = 1_000L
         /** A step of the position larger than this in one look is a jump (a new stream), not play. */

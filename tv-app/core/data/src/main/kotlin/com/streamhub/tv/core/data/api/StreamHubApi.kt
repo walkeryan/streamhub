@@ -181,6 +181,9 @@ class StreamHubApi @Inject constructor(
 
     suspend fun title(titleId: String): TitleDetail = get("/titles/${id(titleId)}")
 
+    /** More like this: the metadata provider's recommendations (a series' for an episode), with what plays here ticked. */
+    suspend fun similar(titleId: String): SimilarTitles = get("/titles/${id(titleId)}/similar")
+
     suspend fun browse(
         section: String,
         sourceId: String? = null,
