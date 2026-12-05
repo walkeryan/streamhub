@@ -60,12 +60,12 @@ async function on(page: Page, fraction: number) {
   return { x: box.x + box.width * fraction, y: box.y + box.height / 2 }
 }
 
-test('the control bar is one row of named controls; the time readout counts down or shows the length', async ({ page }) => {
+test('the control bar is one row of named controls under the timeline; the time readout counts down or shows the length', async ({ page }) => {
   await enter(page)
   await play(page, CONVERTED)
   await page.mouse.move(600, 300)
   const bar = page.getByTestId('player-bar')
-  for (const name of ['Pause', 'Back 10 seconds', 'Forward 30 seconds', 'Mute', 'Subtitles', 'Audio', 'Settings', 'Full screen']) {
+  for (const name of ['Pause', 'Back 10 seconds', 'Forward 30 seconds', 'Mute', 'Audio and subtitles', 'Settings', 'Full screen']) {
     await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
   }
   for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
@@ -317,11 +317,12 @@ test('a remote: OK pauses onto the scrubber, the arrows reach every control, and
     if (seen.at(-1) === label) break
     seen.push(label)
   }
-  // Transport in the middle, then the volume, Watch together (where it may start rooms), full screen and settings.
-  expect(seen.slice(0, 2)).toEqual(['Forward 30 seconds', 'Mute'])
-  expect(seen.slice(-2)).toEqual(['Full screen', 'Settings'])
-  for (let i = 0; i < 12 && (await focusLabel(page)) !== 'Audio'; i++) await page.keyboard.press('ArrowLeft')
-  await expect.poll(() => focusLabel(page)).toBe('Audio')
+  // Transport in the middle, then audio and subtitles, settings, Watch together (where it may start rooms), Play on… and full screen.
+  expect(seen.slice(0, 3)).toEqual(['Forward 30 seconds', 'Audio and subtitles', 'Settings'])
+  expect(seen.at(-1)).toBe('Full screen')
+  // The one volume control is at the row's left end.
+  for (let i = 0; i < 12 && (await focusLabel(page)) !== 'Mute'; i++) await page.keyboard.press('ArrowLeft')
+  await expect.poll(() => focusLabel(page)).toBe('Mute')
   for (let i = 0; i < 12 && (await focusLabel(page)) !== 'Settings'; i++) await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('player-menu')).toHaveAttribute('data-section', 'settings')

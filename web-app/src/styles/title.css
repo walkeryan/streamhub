@@ -30,7 +30,13 @@
 .tp-art .hero-layer { background-position: center 22%; }
 .tp-veil { display: none; }
 
-.tp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+.tp-page { padding: var(--tp-top) var(--tp-right, 3.75rem) calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+/* Rows run out to both window edges: they bleed by this page's own side padding, not the generic --page-x. */
+:is(.tp-page, .pp-page) .ds-row {
+  margin-inline: calc(-1 * var(--tp-left)) calc(-1 * var(--tp-right, 3.75rem));
+  padding-inline: var(--tp-left) var(--tp-right, 3.75rem);
+  scroll-padding-inline: var(--tp-left) var(--tp-right, 3.75rem);
+}
 .tp-hero { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 
 /* The clear logo (at most 31 × 6.9 rem, sitting on its baseline), else the name in heavy type; on an episode
@@ -124,6 +130,27 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 .tp-like.fx[data-focused='true'] .tile-poster { outline: 0.2rem solid #fff; outline-offset: 0.15rem; }
 .tp-attribution { margin-top: -0.5rem; }
 
+/* Full plot: a glass pill that reveals the whole story (spoilers) on request, then readable paragraphs at a
+   comfortable measure. Each paragraph is a stop for the remote: a thin white bar marks the one being read. */
+.tp-recap-group { display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; }
+.tp-recap-toggle {
+  display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: var(--r-pill);
+  background: rgb(0 0 0 / 0.32); border: 1px solid rgb(255 255 255 / 0.22); color: #fff; font-size: 0.9rem; font-weight: 650; line-height: 1.2;
+  cursor: pointer; min-height: 2.5rem;
+}
+.tp-recap-toggle svg { width: 1.1em; height: 1.1em; }
+.tp-recap-toggle.fx[data-focused='true'] { transform: none; outline: none; background: #f2f2f3; color: #16161a; box-shadow: none; border-color: transparent; }
+@media (hover: hover) { .tp-recap-toggle:hover { background: rgb(255 255 255 / 0.16); } }
+.tp-recap-body { display: flex; flex-direction: column; gap: 0.75rem; max-width: 46rem; }
+.tp-recap-p {
+  font-size: 0.95rem; font-weight: 500; line-height: 1.6; color: rgb(255 255 255 / 0.92); cursor: text; user-select: text;
+  padding-left: 0.85rem; border-left: 0.18rem solid transparent; border-radius: 0; transition: border-color 120ms ease-out;
+}
+.tp-recap-p.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; border-left-color: #fff; color: #fff; }
+.tp-recap-credit { padding-left: 1.03rem; font-size: 0.78rem; color: var(--t-text-muted); line-height: 1.4; }
+.tp-recap-credit a { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
+.tp-recap-credit a:hover { color: #fff; }
+
 /* Ratings & Reviews: dark cards, the reviewer and their score on top, the start of the review under. */
 .tp-review-row { gap: 1.1rem; padding-block: 0.3rem; }
 .tp-review { flex: none; width: 22rem; height: 11rem; display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1rem; border-radius: var(--r-lg); background: rgb(0 0 0 / 0.26); }
@@ -194,7 +221,7 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 
 /* ---------- person page: a neutral dark page, lighter behind the portrait ---------- */
 .pp::before { background: radial-gradient(90% 85% at 30% 30%, #26252b 0%, #17161a 55%, #0c0b0e 100%); }
-.pp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
+.pp-page { padding: var(--tp-top) var(--tp-right, 3.75rem) calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
 .pp-head { display: flex; gap: 1.25rem; align-items: flex-start; }
 .pp-photo { position: relative; flex: none; width: 16.6rem; aspect-ratio: 2 / 3; border-radius: var(--r-sm); overflow: hidden; background: rgb(255 255 255 / 0.1); }
 .pp-photo .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -222,7 +249,7 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 @media (max-width: 720px) {
   .tp-bg { top: 0; width: 100%; }
   .tp-art { -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
-  .tp-page, .pp-page { padding: 1rem 1rem 6rem; gap: 1.75rem; }
+  .tp-page, .pp-page { --tp-left: 1rem; --tp-right: 1rem; padding: 1rem 1rem 6rem; gap: 1.75rem; }
   .tp-hero { padding-top: 38vw; min-height: 0; max-width: 100%; }
   .tp-overview, .tp-credit { max-width: 100%; }
   .tp-credit { white-space: normal; }

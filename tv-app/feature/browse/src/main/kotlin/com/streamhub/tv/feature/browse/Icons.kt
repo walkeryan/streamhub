@@ -53,4 +53,6 @@ internal object Icons {
     val Close = icon("close", listOf("M6 6l12 12", "M18 6 6 18"))
     val History = icon("history", listOf("M4 12a8 8 0 1 0 2.4-5.7", "M4 4v4h4", "M12 8v4l3 2"))
     val Space = icon("space", listOf("M5 10v4h14v-4"))
+    val Eye = icon("eye", listOf("M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z", circle(12f, 12f, 3f)))
+    val ChevronUp = icon("chevron-up", listOf("M6 15l6-6 6 6"))
 }

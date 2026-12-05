@@ -41,13 +41,13 @@ html[data-mini-player] .main { padding-bottom: calc(var(--mini-h) + 1rem); }
 html[data-mini-player] .toasts { bottom: calc(var(--mini-h) + 1rem); }
 @media (max-width: 720px) {
   /* Above the bottom navigation bar. */
-  .mini-dock, .player[data-mini='true'] { bottom: calc(3.75rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
+  .mini-dock, .player[data-mini='true'] { bottom: calc(3.75rem + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
   .mini-bar { gap: 0.75rem; padding-right: 0.5rem; }
   .player[data-mini='true'] .mini-bar { padding-left: 0.75rem; }
   .mini-titles { flex: 1 1 auto; }
   .mini-controls { gap: 0.25rem; }
   .mini-controls .ds-glass { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; }
   .mini-controls .ds-glass-lg { background: #fff; }
-  html[data-mini-player] .main { padding-bottom: calc(4rem + var(--mini-h) + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
-  html[data-mini-player] .toasts { bottom: calc(4.5rem + var(--mini-h) + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
+  html[data-mini-player] .main { padding-bottom: calc(4rem + var(--mini-h) + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
+  html[data-mini-player] .toasts { bottom: calc(4.5rem + var(--mini-h) + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
 }

@@ -503,7 +503,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 /* Sheets: on a phone a menu or filter rises from the bottom edge (with a grab handle); on wide screens a panel docks right. */
 @media (max-width: 720px) {
   .scrim-sheet, .scrim-panel { place-items: end stretch; padding: 0; }
-  .dialog-sheet, .dialog-panel { width: 100%; max-height: 86dvh; border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding: 1.5rem 1rem calc(1.25rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
+  .dialog-sheet, .dialog-panel { width: 100%; max-height: 86dvh; border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding: 1.5rem 1rem calc(1.25rem + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
   .dialog-sheet::before, .dialog-panel::before { content: ''; position: absolute; left: 50%; top: 0.5rem; width: 2.5rem; height: 0.25rem; margin-left: -1.25rem; border-radius: 999px; background: color-mix(in srgb, var(--t-text) 28%, transparent); }
   .dialog-sheet, .dialog-panel { position: relative; }
 }
@@ -534,5 +534,5 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .continue-tile .tile-badges, .continue-tile .ds-tick { left: .4rem; right: auto; }
 .continue-tile .tile-badges, .continue-tile .ds-still-badge { max-width: calc(100% - 3.5rem); }
 .continue-undo { display: flex; align-items: center; gap: .75rem; margin-inline: var(--safe-x); }
-.player-touch-lock { position: absolute; inset: 0; z-index: 20; display: flex; justify-content: flex-end; align-items: flex-start; padding: max(1rem, var(--shell-inset-top, env(safe-area-inset-top))) var(--safe-x); touch-action: manipulation; }
+.player-touch-lock { position: absolute; inset: 0; z-index: 20; display: flex; justify-content: flex-end; align-items: flex-start; padding: max(1rem, var(--shell-inset-top, var(--shell-inset-top, env(safe-area-inset-top)))) var(--safe-x); touch-action: manipulation; }
 .player-touch-lock [role="button"] { cursor: pointer; }

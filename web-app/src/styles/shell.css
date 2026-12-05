@@ -4,7 +4,7 @@
    frosts once the page scrolls under it. --bar-h is what that bar takes from the top of every screen:
    nothing on a phone, whose bar is at the bottom. No left side rail (the owner's decision).
    (tokens.rail.* in the shared design tokens describe the TV app's left rail; nothing here reads them.) */
-:root { --bar-h: calc(var(--safe-y) + 2.5625rem); --bottom-bar-h: calc(3.75rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
+:root { --bar-h: calc(var(--safe-y) + 2.5625rem); --bottom-bar-h: calc(3.75rem + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
 @media (max-width: 720px) { :root { --bar-h: 0rem; } }
 
 /* The page: the theme's background with a faint accent glow from the top right, fixed while the page scrolls. */
@@ -17,7 +17,7 @@
 }
 .main { min-height: calc(100dvh - var(--bar-h)); }
 @media (max-width: 720px) {
-  .main { padding-bottom: calc(4rem + var(--shell-inset-bottom, env(safe-area-inset-bottom))); }
+  .main { padding-bottom: calc(4rem + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom)))); }
 }
 .page-pad { padding: var(--safe-y) var(--safe-x); }
 @media (max-width: 720px) { .page-pad { padding: 1rem; } }
@@ -108,7 +108,7 @@
 @media (max-width: 720px) {
   .rail {
     inset: auto 0 0 0; width: 100%; height: var(--bottom-bar-h); flex-direction: row; gap: 0;
-    padding: 0.25rem 0.25rem calc(0.25rem + var(--shell-inset-bottom, env(safe-area-inset-bottom)));
+    padding: 0.25rem 0.25rem calc(0.25rem + var(--shell-inset-bottom, var(--shell-inset-bottom, env(safe-area-inset-bottom))));
     background: color-mix(in srgb, var(--t-surface) 94%, transparent);
     border-top: 1px solid var(--glass-line); overflow: hidden;
   }
@@ -136,7 +136,7 @@
 @media (max-width: 720px) {
   .phone-top {
     position: relative; z-index: 5; display: flex; align-items: center; gap: 0.125rem;
-    height: calc(3rem + var(--shell-inset-top, env(safe-area-inset-top))); padding: var(--shell-inset-top, env(safe-area-inset-top)) 0.5rem 0 1rem;
+    height: calc(3rem + var(--shell-inset-top, var(--shell-inset-top, env(safe-area-inset-top)))); padding: var(--shell-inset-top, var(--shell-inset-top, env(safe-area-inset-top))) 0.5rem 0 1rem;
   }
   .phone-top-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.015em; color: var(--t-text); }
   .phone-top-title b { color: var(--t-accent); font-weight: inherit; }
