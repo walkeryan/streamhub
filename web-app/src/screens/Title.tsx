@@ -20,6 +20,8 @@ import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial
 import { useBackHandler, useGo, useRestoreFocus } from '../nav/back'
 import { useHistoryState } from '../nav/historyState'
 import { usePlayAction } from '../components/playAction'
+import { PlayOnHold } from '../cast/PlayOnSheet'
+import { playOnItem } from '../cast/usePlayOn'
 import { useAdaptiveAccent } from '../lib/theme'
 import { useSession } from '../store/session'
 import { audioDescription } from '../player/channelAudio'
@@ -315,10 +317,14 @@ function TitleDetails({ id }: { id: string }) {
     else go(titlePath(e.id))
   }
 
+  // A long press on Play (or the ⋯ menu's Play on…) sends what Play would play to another of the account's devices.
+  const playOnRequest = canPlay || handoff.length > 0 ? { title: t.title, start: primary } : null
   // The ⋯ menu: what is seldom used. The pickers it opens are the ones the page always had.
   const menu: OverflowItem[] = [
     ...(canPlay && mayStartRoom ? [{ key: 'together', icon: 'people', label: startingRoom ? 'Starting a room…' : 'Watch together', onEnter: () => void watchTogether(), testId: 'title-together', disabled: startingRoom, group: 1 } as OverflowItem] : []),
     ...(next ? [{ key: 'next', icon: 'next', label: 'Play next episode', onEnter: () => void play(next), testId: 'title-next', group: 1 } as OverflowItem] : []),
+    // "Play on…": the same choice a long press on Play offers, for a keyboard or a screen reader.
+    ...(playOnRequest ? [playOnItem(playOnRequest, { group: 1 })].filter((i): i is OverflowItem => !!i) : []),
     // The favourite toggles in place, so the list then says what it has become.
     ...(t.kind !== 'channel' ? [{ key: 'fav', icon: 'heart', label: t.is_favorite ? 'Remove from favorites' : 'Add to favorites', onEnter: toggleFavorite, testId: 'title-fav', pressed: !!t.is_favorite, fillWhenPressed: true, keepOpen: true, group: 1 } as OverflowItem] : []),
     ...(choosable && tracks.length ? [{ key: 'audio', icon: 'audio', label: `Audio · ${playing ? trackLabel(playing) : 'Choose'}`, onEnter: () => setPicker('play'), testId: 'title-audio', group: 2 } as OverflowItem] : []),
@@ -414,10 +420,12 @@ function TitleDetails({ id }: { id: string }) {
           <div className="tp-actrow">
             <FocusGroup focusKey="title:actions" className="tp-actions ds-circle-row" preferred="title:play">
               {(canPlay || handoff.length > 0) && (
-                <CircleAction pill focusKey="title:play" testId="title-play" className="tp-play" onEnter={primary}
-                  label={resume && leftText ? `Resume, ${leftText}` : playLabel}
-                  lead={resume ? <ProgressRing pct={pct} /> : <Icon name="play" filled />}
-                  text={resume ? (leftText && !phone ? `Resume · ${leftText}` : 'Resume') : playLabel} />
+                <PlayOnHold request={playOnRequest}>
+                  <CircleAction pill focusKey="title:play" testId="title-play" className="tp-play" onEnter={primary}
+                    label={resume && leftText ? `Resume, ${leftText}` : playLabel}
+                    lead={resume ? <ProgressRing pct={pct} /> : <Icon name="play" filled />}
+                    text={resume ? (leftText && !phone ? `Resume · ${leftText}` : 'Resume') : playLabel} />
+                </PlayOnHold>
               )}
               {canRequest && !canPlay && !handoff.length && (
                 <CircleAction pill focusKey="title:request" testId="title-request" className="tp-play" icon="plus" label={requestLabel} onEnter={startRequest} />

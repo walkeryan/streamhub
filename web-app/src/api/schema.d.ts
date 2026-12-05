@@ -8297,7 +8297,6 @@ export interface components {
              */
             request_id: string;
             id: string;
-            title?: string;
             variant_id?: string | null;
             source_id?: string | null;
             position_ms?: number | null;

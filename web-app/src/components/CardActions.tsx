@@ -4,6 +4,7 @@ import { useMediaActions } from '../api/mediaActions'
 import { OverflowMenu, type OverflowItem, type OverflowMenuHandle } from '../ds/OverflowMenu'
 import { HOLD_MS, swallowEnterUntilRelease } from '../nav/hold'
 import { Button, Modal } from './ui'
+import { cardPlayOnItem } from '../cast/usePlayOn'
 
 /** A finger that moves this far is scrolling, not holding. */
 const SLOP_PX = 10
@@ -114,13 +115,15 @@ export function MediaCardActions({ tile, className, cardKey, menuKey, items = []
     await actions.remove()
     setConfirmRemove(false)
   }
+  // Play on… for a card that plays (a channel, an episode, Continue Watching): its hold already opens this menu.
+  const playOn = cardPlayOnItem(tile)
   const status = actions.busy || (open && !actions.ready && !actions.error) ? 'busy' : open && actions.error ? 'error' : undefined
   return <>
     <CardActions className={`media-card ${className ?? ''}`} cardKey={cardKey} onMenu={() => menu.current?.open()}>
       {children}
       <div className="media-card-menu">
         <OverflowMenu focusKey={`${menuKey}:button`} menuKey={menuKey} title={tile.title} label={`More actions for ${tile.title}`} tip={false} status={status} size="xs"
-          layout="fan" pointerOnly testId="media-card-actions" items={[...mediaItems, ...items, ...removal]} onOpenChange={setOpen} controls={menu} />
+          layout="fan" pointerOnly testId="media-card-actions" items={[...(playOn ? [playOn] : []), ...mediaItems, ...items, ...removal]} onOpenChange={setOpen} controls={menu} />
       </div>
     </CardActions>
     <Modal open={confirmRemove} onClose={() => setConfirmRemove(false)} title={tile.title}

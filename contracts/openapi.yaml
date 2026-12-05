@@ -552,7 +552,6 @@ components:
         target_id: {type: string, format: uuid}
         request_id: {type: string, format: uuid, description: Idempotency key; the same request again answers the same seq.}
         id: {type: string, minLength: 1, maxLength: 256}
-        title: {type: string, maxLength: 512}
         variant_id: {type: string, nullable: true}
         source_id: {type: string, nullable: true}
         position_ms: {type: integer, nullable: true, minimum: 0}

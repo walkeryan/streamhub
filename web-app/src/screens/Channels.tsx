@@ -3,6 +3,7 @@ import { useRecordings, useToggleFavorite, type ChannelFilters } from '../api/ho
 import type { Channel } from '../api/types'
 import { Button, ErrorState, GlassIconButton, GlassPanel, ProgressBar, Skeleton } from '../ds'
 import { ChannelRow } from '../components/ChannelRow'
+import { PlayOnHold } from '../cast/PlayOnSheet'
 import { FocusGroup } from '../nav/Focusable'
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial'
 import { useHistoryState } from '../nav/historyState'
@@ -127,9 +128,9 @@ export function Channels({ filters, selectedChannelId, onSelectChannel, upKey, e
           <FocusGroup focusKey="live:list" className="chan-list-canvas" role="listbox" label="Channels" remember preferred={home} style={{ height: `${count * ROW_REM + 2}rem` }}>
             {drawn.map((i) => {
               const c = channels[i]!
-              return <Fragment key={c.id}><ChannelRow focusKey={rowKey(c.id)} channel={c} dense style={{ top: `${i * ROW_REM}rem` }} scroll={false}
+              return <Fragment key={c.id}><PlayOnHold request={{ title: c.name, start: () => play(c) }}><ChannelRow focusKey={rowKey(c.id)} channel={c} dense style={{ top: `${i * ROW_REM}rem` }} scroll={false}
                 data={{ row: String(i), 'tab-group': 'channels', 'tab-current': i === homeRow }}
-                onEnter={() => play(c)} onArrow={(d) => move(i, d)} onFocus={(layout) => { if (!pointer.current) revealRow(layout.node, CLEAR_REM); onSelectChannel(c.id) }} />
+                onEnter={() => play(c)} onArrow={(d) => move(i, d)} onFocus={(layout) => { if (!pointer.current) revealRow(layout.node, CLEAR_REM); onSelectChannel(c.id) }} /></PlayOnHold>
                 {phone && <div className="chan-phone-favorite" style={{ top: `${i * ROW_REM}rem` }}>
                   <GlassIconButton focusKey={`live:favorite:${c.id}`} icon="heart" pressed={!!c.is_favorite} fillWhenPressed
                     label={`${c.is_favorite ? 'Remove' : 'Add'} ${c.name} ${c.is_favorite ? 'from' : 'to'} favorites`} onEnter={() => favorite(c)} />
