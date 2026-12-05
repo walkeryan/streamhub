@@ -8,17 +8,15 @@
 import './plex.css'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { FocusGroup, Focusable } from '../nav/Focusable'
-import { Skeleton } from '../components/ui'
+import { Clock } from './Clock'
+import { useArtTint } from './pageTint'
 import { SafeImg } from '../components/SafeImg'
-import { cn, fmtTime, hueOf, useNow } from '../lib/util'
+import { cn, hueOf } from '../lib/util'
 
 /* ------------------------------------------------------------------ clock */
 
-/** The time, top right of every screen, as a TV shows it. */
-export function Clock({ className }: { className?: string }) {
-  const now = useNow(10_000)
-  return <time className={cn('px-clock', className)} dateTime={new Date(now).toISOString()} aria-label={`The time is ${fmtTime(now)}`} data-testid="screen-clock">{fmtTime(now)}</time>
-}
+/** The app's one clock (./Clock.tsx): fixed top right, at the height of this top line. */
+export { Clock }
 
 /* --------------------------------------------------------------- top line */
 
@@ -26,27 +24,31 @@ export function Clock({ className }: { className?: string }) {
 export function ScreenTop({ children, tools, className, clock = true }: { children?: ReactNode; tools?: ReactNode; className?: string; clock?: boolean }) {
   return <div className={cn('px-top', className)}>
     <div className="px-top-start">{children}</div>
-    <div className="px-top-end">{tools}{clock && <Clock />}</div>
+    {/* The clock is fixed in the same place on every screen; the tools keep clear of it. */}
+    <div className="px-top-end" data-clock={clock || undefined}>{tools}{clock && <Clock />}</div>
   </div>
 }
 
-export interface PillTab { id: string; label: ReactNode; testId?: string; ariaLabel?: string }
+export interface PillTab { id: string; label: ReactNode; testId?: string; ariaLabel?: string; href?: string }
 
 /**
  * Tabs as pills in one frosted capsule: the chosen one is outlined, the focused one is white. OK chooses.
- * `tabs` role by default; `role="group"` makes them toggle buttons (aria-pressed) where they are filters.
+ * `tabs` role by default; `role="group"` makes them toggle buttons (aria-pressed) where they are filters;
+ * `role="nav"` makes them links between pages (each tab's `href`, aria-current on the chosen one), as on Home.
  */
 export function PillTabs({ focusKey, label, tabs, value, onChange, role = 'tablist', className, testId, panels }: {
   focusKey: string; label: string; tabs: PillTab[]; value: string; onChange: (id: string) => void
-  role?: 'tablist' | 'group'; className?: string; testId?: string
+  role?: 'tablist' | 'group' | 'nav'; className?: string; testId?: string
   /** Each tab names (aria-controls) a TabPanels panel `${focusKey}:${id}:panel`; the tab's id is its focus key. */
   panels?: boolean
 }) {
-  const asTabs = role === 'tablist'
-  return <FocusGroup focusKey={focusKey} className={cn('px-pills', className)} role={role} label={label} preferred={`${focusKey}:${value}`} data-testid={testId}>
-    {tabs.map((t) => <Focusable key={t.id} focusKey={`${focusKey}:${t.id}`} id={panels ? `${focusKey}:${t.id}` : undefined} role={asTabs ? 'tab' : 'button'} className="px-pill fx-none"
-      aria={asTabs ? { selected: value === t.id, ...(panels ? { controls: `${focusKey}:${t.id}:panel` } : {}) } : undefined} aria-pressed={asTabs ? undefined : value === t.id}
-      data={{ chosen: value === t.id }} label={t.ariaLabel} data-testid={t.testId} scroll={false} onEnter={() => onChange(t.id)}>
+  const asTabs = role === 'tablist', asNav = role === 'nav'
+  return <FocusGroup focusKey={focusKey} as={asNav ? 'nav' : undefined} className={cn('px-pills', className)} role={asNav ? undefined : role} label={label}
+    remember={asNav ? false : undefined} preferred={`${focusKey}:${value}`} data-testid={testId}>
+    {tabs.map((t) => <Focusable key={t.id} focusKey={`${focusKey}:${t.id}`} id={panels ? `${focusKey}:${t.id}` : undefined} role={asTabs ? 'tab' : asNav ? 'link' : 'button'} className="px-pill fx-none"
+      href={asNav ? t.href : undefined} aria-current={asNav && value === t.id ? 'page' : undefined}
+      aria={asTabs ? { selected: value === t.id, ...(panels ? { controls: `${focusKey}:${t.id}:panel` } : {}) } : undefined} aria-pressed={asTabs || asNav ? undefined : value === t.id}
+      data={{ chosen: value === t.id }} label={t.ariaLabel ?? (asNav && typeof t.label === 'string' ? t.label : undefined)} data-testid={t.testId} scroll={false} onEnter={() => { if (!asNav || value !== t.id) onChange(t.id) }}>
       {t.label}
     </Focusable>)}
   </FocusGroup>
@@ -76,49 +78,6 @@ export function tmdbSized(src: string | null | undefined, size: 'w185' | 'w342' 
 
 /* ----------------------------------------------------------------- colour */
 
-const tints = new Map<string, string | null>()
-/**
- * The colour of a picture, for the screen's tint: its average, brightened, read from a tiny canvas. A
- * picture from another site without CORS cannot be read: then null, and the caller falls back to a hue
- * made from the title. Answers are kept for the visit.
- */
-export function useArtColor(src: string | null | undefined): string | null {
-  const [color, setColor] = useState<string | null>(() => (src ? tints.get(src) ?? null : null))
-  useEffect(() => {
-    if (!src) { setColor(null); return }
-    if (tints.has(src)) { setColor(tints.get(src)!); return }
-    let live = true
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.decoding = 'async'
-    img.onload = () => {
-      let out: string | null = null
-      try {
-        const c = document.createElement('canvas')
-        c.width = 12; c.height = 12
-        const g = c.getContext('2d', { willReadFrequently: true })
-        if (g) {
-          g.drawImage(img, 0, 0, 12, 12)
-          const d = g.getImageData(0, 0, 12, 12).data
-          let r = 0, gr = 0, b = 0, n = 0
-          for (let i = 0; i < d.length; i += 4) { if (d[i + 3]! < 128) continue; r += d[i]!; gr += d[i + 1]!; b += d[i + 2]!; n++ }
-          if (n) {
-            // Lift dark art so the tint still reads as a colour behind white text.
-            const lift = (v: number) => Math.round(Math.min(255, (v / n) * 1.35 + 18))
-            out = `rgb(${lift(r)} ${lift(gr)} ${lift(b)})`
-          }
-        }
-      } catch { out = null }
-      tints.set(src, out)
-      if (live) setColor(out)
-    }
-    img.onerror = () => { tints.set(src, null); if (live) setColor(null) }
-    img.src = src
-    return () => { live = false }
-  }, [src])
-  return color
-}
-
 /**
  * Behind the whole screen: the focused art on the right, fading into the page, over a wash of its colour.
  * Changes of art crossfade. Decoration only (aria-hidden); it never takes a pointer.
@@ -129,7 +88,8 @@ export function AmbientBackdrop({ art, seed, className, steady }: {
    * What's On) a new colour would repaint the whole screen on every move; the art alone crossfades. */
   steady?: boolean
 }) {
-  const color = useArtColor(steady ? null : art)
+  // The app's one art tint (./pageTint.ts: read in a worker, cached across visits), as the title page uses.
+  const color = useArtTint(steady ? null : art)
   const hue = hueOf(seed || 'StreamHub')
   const style = { '--px-tint': color ?? `hsl(${hue} 70% 42%)`, '--px-tint-2': `hsl(${(hue + 150) % 360} 70% 38%)` } as CSSProperties
   return <div className={cn('px-ambient', className)} style={style} aria-hidden="true">
@@ -195,26 +155,5 @@ export function leftOf(stop: string | number, now: number): string {
 
 /* -------------------------------------------------------------- skeletons */
 
-/** Posters (with their caption lines) where a grid will be. */
-export function PosterGridSkeleton({ count = 12, testId }: { count?: number; testId?: string }) {
-  return <div className="px-grid px-skel-grid" aria-hidden="true" data-testid={testId}>
-    {Array.from({ length: count }, (_, i) => <div key={i} className="px-skel-poster"><Skeleton className="px-skel-art" /><Skeleton className="px-skel-line" /><Skeleton className="px-skel-line px-skel-short" /></div>)}
-  </div>
-}
-/** Rows of wide cards. */
-export function CardRowsSkeleton({ rows = 2, count = 4, testId }: { rows?: number; count?: number; testId?: string }) {
-  return <div className="px-skel-rows" aria-hidden="true" data-testid={testId}>
-    {Array.from({ length: rows }, (_, r) => <div key={r} className="px-skel-cardrow"><Skeleton className="px-skel-heading" />
-      <div className="px-skel-cards">{Array.from({ length: count }, (_, i) => <Skeleton key={i} className="px-skel-card" />)}</div></div>)}
-  </div>
-}
-/** A list of rows (settings, channels, search results). */
-export function ListSkeleton({ count = 6, className }: { count?: number; className?: string }) {
-  return <div className={cn('px-skel-list', className)} aria-hidden="true">{Array.from({ length: count }, (_, i) => <Skeleton key={i} className="px-skel-listrow" />)}</div>
-}
-/** The hero's lines while what it describes loads. */
-export function HeroSkeleton() {
-  return <div className="px-hero px-skel-hero" aria-hidden="true"><div className="px-hero-copy">
-    <Skeleton className="px-skel-title" /><Skeleton className="px-skel-line" /><Skeleton className="px-skel-line" /><Skeleton className="px-skel-line px-skel-short" />
-  </div></div>
-}
+/** The app's one skeleton set lives in ./Skeleton.tsx; the screens import these from the kit. */
+export { CardRowsSkeleton, HeroSkeleton, ListSkeleton, PosterGridSkeleton } from './Skeleton'

@@ -32,12 +32,9 @@
 .home-hero-dots i { width: 0.45rem; height: 0.45rem; border-radius: 999px; background: rgb(255 255 255 / 0.4); transition: width var(--dur-base) var(--ease), background-color var(--dur-base) var(--ease); }
 .home-hero-dots i[data-on='true'] { width: 1.3rem; background: #fff; }
 
-/* the section tabs: one dark pill holding the three; the current ringed, the focused filled white */
-.home-tabs { display: inline-flex; gap: 0.2rem; padding: 0.22rem; border-radius: 999px; background: rgb(0 0 0 / 0.32); }
-.home-tab { display: flex; align-items: center; height: 1.95rem; padding: 0 0.85rem; border-radius: 999px; font-size: 0.92rem; font-weight: 600; color: #fff; white-space: nowrap; }
-.home-tab[aria-current='page'] { box-shadow: inset 0 0 0 0.1rem #fff; }
-.home-tab.fx[data-focused='true'] { transform: none; outline-color: transparent; box-shadow: none; background: #fff; color: #101216; }
-@media (hover: hover) { .home-tab:hover { background: rgb(255 255 255 / 0.16); } }
+/* Home's tabs are the screen kit's pill tabs (ds/Plex.tsx PillTabs); over the art they stay white whatever the theme. */
+.home-tabs { --t-text: #fff; --px-fill: #fff; --px-on-fill: #101216; --px-dim: rgb(255 255 255 / 0.85); --px-glass: rgb(255 255 255 / 0.14); background: rgb(0 0 0 / 0.32); border-color: transparent; }
+.home-tabs .px-pill { color: #fff; }
 /* For You and Popular wear the same tabs above their own page */
 .page-tabs { padding: 0 0 1rem; }
 

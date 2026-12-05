@@ -30,13 +30,6 @@
 .tp-art .hero-layer { background-position: center 22%; }
 .tp-veil { display: none; }
 
-/* The time, top right, in a small dark pill (the shell's clock, ds/Clock.tsx there, uses the same class). */
-.sh-clock.tp-clock {
-  position: fixed; z-index: 30; top: calc(var(--safe-y) * 0.8); right: var(--safe-x); padding: 0.2rem 0.65rem; border-radius: 999px;
-  font-size: 0.72rem; font-weight: 650; font-variant-numeric: tabular-nums; color: #fff;
-  background: rgb(0 0 0 / 0.28); text-shadow: 0 1px 2px rgba(0, 0, 0, .4);
-}
-
 .tp-page { padding: var(--tp-top) 3.75rem calc(var(--safe-y) + 2rem) var(--tp-left); display: flex; flex-direction: column; gap: 2.2rem; }
 .tp-hero { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 
@@ -229,7 +222,6 @@ h1.tp-logo .tp-show:not(.fx) { cursor: default; }
 @media (max-width: 720px) {
   .tp-bg { top: 0; width: 100%; }
   .tp-art { -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
-  .sh-clock.tp-clock { display: none; }
   .tp-page, .pp-page { padding: 1rem 1rem 6rem; gap: 1.75rem; }
   .tp-hero { padding-top: 38vw; min-height: 0; max-width: 100%; }
   .tp-overview, .tp-credit { max-width: 100%; }

@@ -7,10 +7,12 @@ import type { Tile } from '../api/types'
 import { Button, Empty, ErrorState } from '../components/ui'
 import { GlassIconButton, Icon } from '../ds'
 import { ArtBackdrop } from '../ds/ArtBackdrop'
-import { artTint } from '../ds/artTint'
+import { artTint } from '../ds/pageTint'
 import { Clock } from '../ds/Clock'
 import { HomeSkeleton } from '../ds/Skeleton'
 import { HomeTabs } from '../ds/HomeTabs'
+import { useSettled } from '../ds/Plex'
+import { seedTitle } from './title/seed'
 import { SafeImg } from '../components/SafeImg'
 import { TileBadge, TileRow, namesSource } from '../components/Tile'
 import { FocusGroup } from '../nav/Focusable'
@@ -21,16 +23,6 @@ import { useAdaptiveAccent } from '../lib/theme'
 import { usePhone } from '../lib/layout'
 
 export const isPlayable = (t: Tile) => t.kind === 'channel' || t.sources.some((s) => s.playable_in_app)
-
-/** A value once it has rested for `ms`: the hero follows focus without redrawing for every tile a fast run of presses passes. */
-function useSettled<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const t = window.setTimeout(() => setSettled(value), ms)
-    return () => window.clearTimeout(t)
-  }, [value, ms])
-  return settled
-}
 
 /** Fetch the art (and read the colours) of the titles beside the focused one, so the hero is ready when focus gets there. */
 function warmNeighbours(rows: { tiles: Tile[] }[], t: Tile) {
@@ -64,6 +56,8 @@ export function Home() {
   const setDriver = useCallback((t: Tile | null) => {
     window.clearTimeout(settle.current)
     if (!t) { setDriverNow(null); return }
+    // The title page may open next: leave it what the tile knows and start fetching its backdrop and logo.
+    if (t.kind !== 'channel') seedTitle(t)
     settle.current = window.setTimeout(() => { setDriverNow(t); warmNeighbours(rowsNow.current, t) }, 120)
   }, [])
   useEffect(() => () => window.clearTimeout(settle.current), [])
@@ -136,6 +130,7 @@ export function Home() {
   )
 
   const playable = isPlayable(active)
+  const openTitle = () => { seedTitle(active); go(`/title/${encodeURIComponent(active.id)}`) }
   const shown = idx % Math.max(1, hero.length)
   const channel = active.kind === 'channel'
   const genres = channel ? null : facts?.genres?.length ? facts.genres.slice(0, 2).map(titleCase).join(', ') : active.subtitle
@@ -167,10 +162,10 @@ export function Home() {
           <p className="home-hero-cast">{cast ?? ''}</p>
           <FocusGroup focusKey="hero" className="home-hero-actions" onFocusChange={setHeroFocused} remember={false} preferred="hero:play">
             <Button focusKey="hero:play" primary testId="hero-play"
-              onEnter={() => go(playable ? `/play/${encodeURIComponent(active.id)}` : `/title/${encodeURIComponent(active.id)}`)}>
+              onEnter={() => (playable ? go(`/play/${encodeURIComponent(active.id)}`) : openTitle())}>
               <Icon name="play" />{playable ? 'Play' : 'Open in app'}
             </Button>
-            <GlassIconButton focusKey="hero:details" size="sm" icon="info" label="Details" testId="hero-details" onEnter={() => go(`/title/${encodeURIComponent(active.id)}`)} />
+            <GlassIconButton focusKey="hero:details" size="sm" icon="info" label="Details" testId="hero-details" onEnter={openTitle} />
             {hero.length > 1 && <GlassIconButton focusKey="hero:rotate" size="sm" icon={rotating ? 'pause' : 'refresh'} label={rotating ? 'Pause featured rotation' : 'Resume featured rotation'} disabled={!rotation.ready} onEnter={toggleRotation} />}
             {hero.length > 1 && !driver && (
               <div className="home-hero-dots" aria-hidden="true">

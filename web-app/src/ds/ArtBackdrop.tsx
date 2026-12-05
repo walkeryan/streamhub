@@ -1,9 +1,12 @@
 import '../styles/artbackdrop.css'
 import { useEffect, useRef, useState } from 'react'
 import { Crossfade } from '../components/ui'
-import { artTint, type ArtTint } from './artTint'
+import { artTint } from './pageTint'
 
+/** The page's two colours: the art's tint (ds/pageTint.ts, the title page's) at the top, deepened towards the foot. */
+interface ArtTint { top: string; bottom: string }
 const DEFAULT: ArtTint = { top: '#1b2230', bottom: '#0f141d' }
+const pair = (colour: string): ArtTint => ({ top: colour, bottom: `color-mix(in srgb, ${colour} 62%, #000)` })
 const gradient = (t: ArtTint) =>
   `linear-gradient(180deg, ${t.top} 0%, color-mix(in srgb, ${t.top} 55%, ${t.bottom}) 42%, ${t.bottom} 78%, color-mix(in srgb, ${t.bottom} 70%, #000) 100%)`
 
@@ -22,8 +25,9 @@ export function ArtBackdrop({ art, tintFrom }: { art: string | null | undefined;
   useEffect(() => {
     if (!from) return
     let live = true
-    void artTint(from).then((t) => {
-      if (!live || !t || (t.top === shown.current.top && t.bottom === shown.current.bottom)) return
+    void artTint(from).then((colour) => {
+      if (!live || !colour || colour === shown.current.top) return
+      const t = pair(colour)
       shown.current = t
       setLayers((l) => ({ prev: l.cur, cur: t, n: l.n + 1 }))
     })

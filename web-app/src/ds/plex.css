@@ -20,11 +20,8 @@
 .px-top { position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.6rem; }
 .px-top-start { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
 .px-top-end { display: flex; align-items: center; gap: 0.6rem; flex: none; }
-.px-clock {
-  display: inline-flex; align-items: center; height: 1.9rem; padding: 0 0.7rem; border-radius: 999px;
-  font-size: 0.95rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap;
-  color: var(--t-text); background: color-mix(in srgb, var(--t-bg) 30%, transparent);
-}
+/* room for the fixed clock (ds/clock.css) at the end of the line; a phone shows no clock */
+@media (min-width: 721px) { .px-top-end[data-clock] { padding-right: 6.6rem; } }
 .px-title { margin: 0; font-size: 1.35rem; font-weight: 750; letter-spacing: -0.01em; white-space: nowrap; }
 .px-dim { color: var(--px-dim); font-weight: 650; }
 
@@ -152,27 +149,7 @@
 .px-row-item.fx[data-focused='true'] > .px-value { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
 @media (hover: hover) { .px-row-item:not([data-focused='true']):hover { background: var(--px-glass-hi); } }
 
-/* ---------- skeletons ---------- */
-.px-skel-grid { pointer-events: none; }
-.px-skel-poster { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; }
-.px-skel-art { width: 100%; aspect-ratio: 2 / 3; border-radius: var(--px-radius); }
-.px-skel-line { width: 80%; height: 0.75rem; border-radius: 999px; }
-.px-skel-short { width: 45%; }
-.px-skel-rows { display: flex; flex-direction: column; gap: 1.6rem; }
-.px-skel-cardrow { display: flex; flex-direction: column; gap: 0.7rem; }
-.px-skel-heading { width: 14rem; height: 1.1rem; border-radius: 999px; }
-.px-skel-cards { display: flex; gap: 1rem; overflow: hidden; }
-.px-skel-card { flex: none; width: var(--px-card-w, 15.5rem); aspect-ratio: 16 / 9; border-radius: var(--px-radius-lg); }
-.px-skel-list { display: flex; flex-direction: column; gap: 0.5rem; }
-.px-skel-listrow { height: 2.35rem; border-radius: 999px; }
-.px-skel-hero { min-height: 8rem; }
-.px-skel-title { width: 22rem; max-width: 70%; height: 2.1rem; border-radius: 0.5rem; margin-bottom: 0.4rem; }
-.px-skel-hero .px-skel-line { width: 36rem; max-width: 90%; }
-/* The skeleton's shimmer is the shared .skel; on the tinted pages it is drawn from the text colour so it reads over the wash. */
-.px-skel-grid .skel, .px-skel-rows .skel, .px-skel-list .skel, .px-skel-hero .skel {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--t-text) 7%, transparent) 25%, color-mix(in srgb, var(--t-text) 14%, transparent) 50%, color-mix(in srgb, var(--t-text) 7%, transparent) 75%);
-  background-size: 200% 100%;
-}
+/* ---------- skeletons: ds/Skeleton.tsx, styles/skeleton.css ---------- */
 
 @media (max-width: 720px) {
   .px-hero-title { font-size: 1.5rem; }
@@ -181,7 +158,6 @@
   .px-top { flex-wrap: wrap; min-width: 0; }
   .px-top-start { flex-wrap: wrap; max-width: 100%; }
   .px-top-end:empty { display: none; }
-  .px-clock { display: none; }
   .px-chips { max-width: 100%; }
   .px-grid { --px-poster-w: 6.5rem; gap: 1rem 0.75rem; }
 }

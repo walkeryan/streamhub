@@ -2,7 +2,8 @@
    second panel beside it. Rows read as label on the left, value or switch on the right; the row in focus is a
    white pill with dark text. The phone keeps its chip tabs. */
 .px-settings { position: relative; gap: 0; padding-top: 0.6rem; }
-.px-settings-top { position: absolute; top: 0.4rem; right: var(--safe-x); z-index: 2; }
+/* the panes start under the fixed clock (ds/clock.css), which would otherwise sit on the right pane's corner */
+@media (min-width: 721px) { .main .px-settings { padding-top: 2.6rem; } }
 .px-set-cols { display: grid; grid-template-columns: 19rem minmax(0, 46rem); gap: 1.2rem; align-items: start; }
 
 .px-set-nav, .px-set-pane {

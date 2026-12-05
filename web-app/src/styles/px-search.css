@@ -1,8 +1,6 @@
 /* Search on a TV (Search.tsx, SearchKeyboard.tsx): the query, a grid keyboard and recent searches in a column
    on the left; "Popular Searches" (or the results) on the right. The phone keeps its field and list. */
 .px-search { position: relative; padding-top: 0.6rem; }
-/* only the clock: top right, taking no line of its own (the results start right under the bar) */
-.px-search-top { position: absolute; top: 0.4rem; right: var(--safe-x); z-index: 2; }
 /* clear of the rows above (spatial navigation only goes Down to what starts below the group's bottom edge) */
 .px-search-right .search-more { display: flex; width: 100%; margin-top: 0.4rem; }
 .px-search-right .search-more .btn { flex: 1; justify-content: center; }
@@ -43,3 +41,5 @@
 .px-popular .px-row-title { margin: 0 0 0.7rem; }
 .px-popular .px-grid { --px-poster-w: 6.2rem; }
 .px-popular-more { margin-top: 1.4rem; }
+/* the page's search box at the top of the keyboard column, as wide as the keyboard */
+.px-search-field { max-width: none; }

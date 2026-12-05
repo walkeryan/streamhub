@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api, unwrap } from '../api/client'
@@ -25,7 +25,7 @@ if (typeof window !== 'undefined') window.addEventListener('keydown', (e) => { i
  * clear and the microphone. Every key types into the address (the query is the URL), so Back, the top bar's
  * field and voice all agree with it.
  */
-export function SearchKeyboard({ q, results }: { q: string; results?: boolean }) {
+export function SearchKeyboard({ q, results, field }: { q: string; results?: boolean; field?: ReactNode }) {
   const onFocusKey = () => { const from = fromKey; fromKey = null; if (results && from?.startsWith('rail:') && doesFocusableExist('search:results')) void setFocus('search:results') }
   const navigate = useNavigate()
   // What is typed, trailing space and all (the address keeps only the trimmed words).
@@ -45,10 +45,11 @@ export function SearchKeyboard({ q, results }: { q: string; results?: boolean })
   }, [voice.final])
   const listening = voice.status === 'listening'
   return <div className="px-kb" data-testid="search-keyboard">
-    <p className="px-kb-query" aria-live="polite" data-testid="search-keyboard-query">
+    {/* The page's search box (typing on a keyboard, the TV's own text entry) stands where the query line would. */}
+    {field ?? <p className="px-kb-query" aria-live="polite" data-testid="search-keyboard-query">
       <Icon name="search" size={18} />
       {text ? <span className="px-kb-text">{text}<i className="px-kb-caret" aria-hidden="true" /></span> : <span className="px-kb-placeholder">{listening ? 'Listening…' : 'Search'}</span>}
-    </p>
+    </p>}
     <FocusGroup focusKey="search:keys" className="px-kb-grid" role="group" label="Keyboard" preferred="search:key:a">
       {KEYS.map((k) => <Focusable key={k} focusKey={`search:key:${k}`} className="px-kb-key fx-none" role="button" label={k.toUpperCase()} data={{ 'text-entry': true }} scroll={false} onFocus={onFocusKey} onEnter={() => type(text + k)}>{k}</Focusable>)}
     </FocusGroup>

@@ -42,7 +42,7 @@ import { nativeCastAvailable } from '../player/castNative'
 import { CastSettingsButton } from '../cast/CastPanel'
 import { usePhone } from '../lib/layout'
 import { Icon } from '../components/Icon'
-import { ScreenTop } from '../ds/Plex'
+import { Clock } from '../ds/Clock'
 import { StreamingServicesPicker } from './SettingsServices'
 import '../styles/px-settings.css'
 
@@ -91,7 +91,7 @@ export function Settings() {
   // A TV: the sections, grouped, in a panel on the left; the open one beside it (OK opens, Right goes in).
   if (!phone) return (
     <div className="page-pad acct-page px-settings" data-testid="settings">
-      <ScreenTop className="px-settings-top" />
+      <Clock />
       <div className="px-set-cols">
         <nav className="px-set-nav" aria-label="Settings sections">
           <h1 className="px-set-head">Settings</h1>

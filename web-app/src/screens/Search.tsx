@@ -16,7 +16,7 @@ import { fmtTime, useNow } from '../lib/util'
 import { RecordDialog } from '../recordings/RecordDialog'
 import { SearchBox } from '../components/SearchBox'
 import { PopularSearches, RecentSearches, SearchKeyboard } from './SearchKeyboard'
-import { ScreenTop } from '../ds/Plex'
+import { Clock } from '../ds/Clock'
 import '../styles/px-search.css'
 import { RecordingBadge } from '../recordings/RecordingBadge'
 import { useSession } from '../store/session'
@@ -205,10 +205,10 @@ function SearchPage() {
   if (!phone) return (
     <div className="page-pad search-page px-search" data-testid="search">
       <h1 className="sr-only">Search</h1>
-      <ScreenTop className="px-search-top" />
+      <Clock />
       {!painted ? <div className="px-search-cols"><div /><SearchSkeleton /></div> : <div className="px-search-cols" data-testid={asked ? undefined : 'search-idle'}>
         <FocusGroup focusKey="search:panel" className="px-search-left" preferred="search:keys">
-          <SearchKeyboard q={q} results={asked && !!shown && found > 0} />
+          <SearchKeyboard q={q} results={asked && !!shown && found > 0} field={<div className="search-page-field px-search-field"><SearchBox label="Search" page /></div>} />
           <RecentSearches />
         </FocusGroup>
         <div className="px-search-right" data-testid="search-results" aria-busy={stale || (asked && !shown && !error) || undefined} data-stale={stale || undefined}>

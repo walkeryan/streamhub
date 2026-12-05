@@ -47,6 +47,31 @@ export function ShellSkeleton() {
   )
 }
 
+/* The screen kit's shapes (Live TV, library, My List, search, settings, sports: ds/Plex.tsx re-exports them). */
+/** Posters (with their caption lines) where a grid will be. */
+export function PosterGridSkeleton({ count = 12, testId }: { count?: number; testId?: string }) {
+  return <div className="px-grid px-skel-grid" aria-hidden="true" data-testid={testId}>
+    {Array.from({ length: count }, (_, i) => <div key={i} className="px-skel-poster"><SkelBlock className="px-skel-art" /><SkelBlock className="px-skel-line" /><SkelBlock className="px-skel-line px-skel-short" /></div>)}
+  </div>
+}
+/** Rows of wide cards. */
+export function CardRowsSkeleton({ rows = 2, count = 4, testId }: { rows?: number; count?: number; testId?: string }) {
+  return <div className="px-skel-rows" aria-hidden="true" data-testid={testId}>
+    {Array.from({ length: rows }, (_, r) => <div key={r} className="px-skel-cardrow"><SkelBlock className="px-skel-heading" />
+      <div className="px-skel-cards">{Array.from({ length: count }, (_, i) => <SkelBlock key={i} className="px-skel-card" />)}</div></div>)}
+  </div>
+}
+/** A list of rows (settings, channels, search results). */
+export function ListSkeleton({ count = 6, className }: { count?: number; className?: string }) {
+  return <div className={cn('px-skel-list', className)} aria-hidden="true">{Array.from({ length: count }, (_, i) => <SkelBlock key={i} className="px-skel-listrow" />)}</div>
+}
+/** The hero's lines while what it describes loads. */
+export function HeroSkeleton() {
+  return <div className="px-hero px-skel-hero" aria-hidden="true"><div className="px-hero-copy">
+    <SkelBlock className="px-skel-title" /><SkelBlock className="px-skel-line" /><SkelBlock className="px-skel-line" /><SkelBlock className="px-skel-line px-skel-short" />
+  </div></div>
+}
+
 /** "Who's watching?" while the household loads: the title and a row of faces. */
 export function PickerSkeleton({ count = 4 }: { count?: number }) {
   return (
