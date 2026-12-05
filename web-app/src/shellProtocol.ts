@@ -29,6 +29,12 @@ export interface StreamHubTVBridge {
   deliverToken(id: string, json: string): void
   /** A page → TV message envelope (miniPlayerCommand). Absent on TV apps older than the mini player. */
   message?(json: string): boolean
+  /** True while the TV runs the phone-control receiver itself (native browsing). Absent on older TV apps. */
+  castReceiverNative?(): boolean
+  /** The page must be in front of the TV's native screens (`gate`: who's watching, a notice to accept), or no longer. */
+  attention?(kind: string, on: boolean): void
+  /** Opens one of the TV's own screens: `tv_settings` or `phone_control`. */
+  openNative?(kind: string): boolean
 }
 
 /** The bridge on `w` (the window), or null in every ordinary browser. */

@@ -5,7 +5,7 @@ import { useGo } from '../nav/back'
 import { castRequest, sendCastCommand, setCastSession, useCastController, type CastSession } from './controller'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
-import { inShell } from '../shell'
+import { inShell, nativeReceiverActive, openNativeScreen } from '../shell'
 import { nativeCastAvailable } from '../player/castNative'
 import { ReceiverPanel } from './ReceiverPanel'
 import { useCastPanelUi } from './panelUi'
@@ -28,7 +28,9 @@ export function CastSettingsButton() {
   const show = useCastPanelUi((state) => state.show)
   const receiver = inShell() && nativeCastAvailable()
   const label = receiver ? 'TV controls' : session ? `TV controls for ${session.target_name}` : 'Choose where to watch'
-  return <Button focusKey="prof:cast" ghost icon="tv" onEnter={show} testId="cast-settings">{label}</Button>
+  // With native browsing the TV runs phone control itself: its own dialog opens.
+  const open = () => { if (!(receiver && nativeReceiverActive() && openNativeScreen('phone_control'))) show() }
+  return <Button focusKey="prof:cast" ghost icon="tv" onEnter={open} testId="cast-settings">{label}</Button>
 }
 
 function SenderPanel() {

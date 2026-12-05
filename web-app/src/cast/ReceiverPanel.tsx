@@ -5,6 +5,7 @@ import { useSession } from '../store/session'
 import { castRequest, type ReceiverSync } from './controller'
 import { applyReceiverCommand, receiverPlayback } from '../player/castNative'
 import { useCastPanelUi } from './panelUi'
+import { nativeReceiverActive } from '../shell'
 
 type Receipt = { session: string; seq: number; error?: string }
 export function ReceiverPanel({ profile }: { profile: string }) {
@@ -30,6 +31,13 @@ export function ReceiverPanel({ profile }: { profile: string }) {
     const abort = new AbortController()
     async function sync() {
       let delay = 2000
+      // The TV app runs the receiver itself while its native screens show: one TV is one receiver.
+      if (nativeReceiverActive()) {
+        active.current = ''
+        setInfo(null)
+        timer = window.setTimeout(() => void sync(), delay)
+        return
+      }
       try {
         const receipt = ack.current
         const next = await castRequest<ReceiverSync>('receiver/sync', 'POST', {

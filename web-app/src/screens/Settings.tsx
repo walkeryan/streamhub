@@ -12,7 +12,7 @@ import { ContentPolicySettings } from '../components/ContentPolicySettings'
 import { AndroidDownload } from '../components/AndroidDownload'
 import { SecretControls } from '../components/SignInSecret'
 import { CanvasPlaybackOptions } from '../player/CanvasPlaybackOptions'
-import { inShell } from '../shell'
+import { inShell, openNativeScreen, tvAppScreens } from '../shell'
 import { StreamRecovery } from '../components/StreamRecovery'
 import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
@@ -97,6 +97,8 @@ function ProfilesTab() {
   const me = useCurrent()
   // A restricted profile never manages others, whatever its permissions say.
   const manages = useCan('users') && !me.content_restricted
+  /** The TV app's own settings (server, updates, native browsing), from TV apps that can open them. */
+  const tvApp = tvAppScreens()
   const owner = useCan('system.manage')
   const setProfile = useSession((s) => s.setProfile)
   const qc = useQueryClient()
@@ -130,7 +132,7 @@ function ProfilesTab() {
             ? 'Allow a phone using this profile to request control of this TV. You approve each new connection.'
             : 'Choose a TV using this profile, control its playback, or connect a new TV.'}</p>
           {/* A group as wide as the card: Down from the profile's button, at the far end of the card above, lands here. */}
-          <FocusGroup className="acct-actions"><CastSettingsButton /></FocusGroup>
+          <FocusGroup className="acct-actions"><CastSettingsButton />{tvApp && <Button focusKey="prof:tv-settings" ghost icon="settings" onEnter={() => openNativeScreen('tv_settings')} testId="tv-settings">TV settings</Button>}</FocusGroup>
         </GlassPanel>
       )}
       {manages && (
