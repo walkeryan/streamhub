@@ -1,0 +1,80 @@
+/* Settings on a TV (Settings.tsx): the sections, grouped, in a dark panel on the left; the open section in a
+   second panel beside it. Rows read as label on the left, value or switch on the right; the row in focus is a
+   white pill with dark text. The phone keeps its chip tabs. */
+.px-settings { position: relative; gap: 0; padding-top: 0.6rem; }
+.px-settings-top { position: absolute; top: 0.4rem; right: var(--safe-x); z-index: 2; }
+.px-set-cols { display: grid; grid-template-columns: 19rem minmax(0, 46rem); gap: 1.2rem; align-items: start; }
+
+.px-set-nav, .px-set-pane {
+  border-radius: 1.1rem; background: color-mix(in srgb, var(--t-bg) 82%, black);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t-text) 10%, transparent);
+}
+.px-set-nav { position: sticky; top: calc(var(--bar-h, 0px) + 0.6rem); display: flex; flex-direction: column; gap: 0.4rem; padding: 1.4rem 1rem 1rem; }
+.px-set-head { margin: 0 0 0.4rem 0.9rem; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; }
+.px-set-list { display: flex; flex-direction: column; gap: 0.9rem; }
+.px-set-group { display: flex; flex-direction: column; gap: 0.1rem; }
+.px-set-group-head { margin: 0 0 0.25rem 0.9rem; font-size: 1.05rem; font-weight: 800; }
+.px-set-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; min-height: 2.35rem; padding: 0 0.9rem 0 1.5rem;
+  border-radius: 999px; font-size: 0.95rem; font-weight: 650; color: var(--t-text); cursor: pointer;
+}
+.px-set-item svg { opacity: 0; }
+.px-set-item[aria-selected='true'] { background: var(--px-glass); }
+.px-set-item[aria-selected='true'] svg { opacity: 0.7; }
+.px-set-item.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); outline: none; box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); }
+.px-set-item.fx[data-focused='true'] svg { opacity: 1; }
+@media (hover: hover) { .px-set-item:not([data-focused='true']):hover { background: var(--px-glass-hi); } }
+.px-set-extra { padding-top: 0.6rem; border-top: 1px solid var(--px-line); }
+.px-set-extra .btn.px-set-item { width: 100%; justify-content: flex-start; padding-left: 0.9rem; background: none; border: 0; box-shadow: none; }
+.px-set-extra .btn.px-set-item.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); transform: none; outline: none; }
+
+/* the open section */
+.px-set-pane { min-width: 0; padding: 1.4rem 1.6rem 1.8rem; }
+.px-set-pane .acct-body { max-width: none; gap: 1.6rem; }
+.px-set-title { margin: 0; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; }
+/* the cards inside become flat groups divided by a hairline, as Plex lists its rows */
+.px-set-pane .ds-glass:not(.fx), .px-set-pane .acct-group {
+  background: none; border: 0; box-shadow: none; padding: 0; border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.px-set-pane .acct-body > * + * { padding-top: 1.4rem; border-top: 1px solid color-mix(in srgb, var(--t-text) 9%, transparent); }
+.px-set-pane .acct-body > .px-set-title + * { padding-top: 0; border-top: 0; }
+.px-set-pane .ds-section-head h2, .px-set-pane .ds-section-head h3 { font-size: 1.02rem; font-weight: 750; }
+.px-set-pane .acct-note { font-size: 0.86rem; color: var(--px-dim); }
+.px-set-pane .acct-row { border-radius: 999px; background: none; border-color: transparent; padding-inline: 1rem; }
+.px-set-pane .acct-row.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); outline: none; transform: none; box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); }
+.px-set-pane .acct-row.fx[data-focused='true'] .acct-row-meta { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
+.px-set-pane .acct-list { gap: 0.15rem; }
+.px-set-pane .acct-list > .acct-row:not(.fx) { border-bottom: 1px solid color-mix(in srgb, var(--t-text) 7%, transparent); border-radius: 0; }
+/* on/off chips read as the white focus pill too */
+.px-set-pane .chip.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); border-color: transparent; outline: none; }
+
+/* streaming services: a list of services with a tick box on the right */
+.px-svc-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem 0.8rem; margin-top: 0.9rem; }
+.px-svc, .px-svc-skel { min-height: 3.4rem; border-radius: 0.7rem; }
+.px-svc {
+  display: flex; align-items: center; gap: 0.85rem; padding: 0.5rem 0.9rem 0.5rem 0.55rem; cursor: pointer;
+  background: color-mix(in srgb, var(--t-text) 12%, transparent); font-weight: 700; font-size: 0.98rem;
+}
+.px-svc-logo {
+  flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 0.45rem;
+  background: hsl(var(--h) 62% 42%); color: #fff; font-size: 0.8rem; font-weight: 800; letter-spacing: -0.02em;
+}
+.px-svc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-svc-box {
+  flex: none; display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 0.25rem;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--t-text) 70%, transparent);
+}
+.px-svc[aria-checked='true'] .px-svc-box { background: var(--t-accent); color: var(--t-accent-text); box-shadow: none; }
+.px-svc.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); outline: none; box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); }
+.px-svc.fx[data-focused='true'] .px-svc-box { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--px-on-fill) 60%, transparent); }
+.px-svc.fx[data-focused='true'][aria-checked='true'] .px-svc-box { box-shadow: none; }
+@media (hover: hover) { .px-svc:not([data-focused='true']):hover { background: color-mix(in srgb, var(--t-text) 18%, transparent); } }
+
+/* a setting with choices reads as one row: its name on the left, the choices on the right, the note under it */
+.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 1.2rem; row-gap: 0.2rem; }
+.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips) > :not(.acct-kicker):not(.acct-chips) { grid-column: 1 / -1; }
+.px-set-pane .acct-kicker { font-size: 0.98rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--t-text); }
+.px-set-pane .acct-small { color: var(--px-dim); }
+.px-set-pane .theme-card.fx[data-focused='true'] { outline-color: var(--px-fill); box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); transform: none; }
+/* three themes to a row in the pane, as on a wide page */
+.px-set-pane .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }

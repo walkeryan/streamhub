@@ -644,7 +644,8 @@ test.describe('review of the first pass', () => {
     await expect(page.getByRole('button', { name: 'Add profile', exact: true })).toHaveCount(0)
     await expect(page.getByLabel('Profile name', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
-    // By remote: from the tab down to Open Users.
+    // By remote: from the tab across into its section, then down to Open Users.
+    await page.keyboard.press('ArrowRight')
     await walk(page, 'ArrowDown', page.getByTestId('open-users'))
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('users')).toBeVisible()
