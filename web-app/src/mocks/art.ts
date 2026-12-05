@@ -53,7 +53,7 @@ export function matchupArt(seed: string): string {
 
 /** A film's clear logo for mock mode: its name in heavy display type on a transparent ground. */
 export function titleLogo(title: string): string {
-  const t = title.replace(/&/g, '&amp;').toUpperCase()
+  const t = title.toUpperCase().replace(/&/g, '&amp;')
   const size = t.length > 12 ? 70 : 96
   return enc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200"><text x="0" y="150" font-family="Impact,'Arial Black',Inter,sans-serif" font-weight="900" font-size="${size}" letter-spacing="2" fill="#f4f6f8" stroke="#0004" stroke-width="2">${t}</text></svg>`)
 }
