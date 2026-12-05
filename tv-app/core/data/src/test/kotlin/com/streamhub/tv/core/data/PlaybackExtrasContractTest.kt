@@ -34,6 +34,17 @@ class PlaybackExtrasContractTest {
         assertEquals(10_000L, d.thumbnails?.intervalMs)
     }
 
+    @Test fun chaptersAreReadInOrderAndABrokenOneIsLeftOut() {
+        val d = decode(
+            ""","chapters":[{"title":"Chapter 2","start_ms":340000,"end_ms":635000,"thumb":"/api/v1/chapters/x/2.jpg"},
+               {"title":"Chapter 1","start_ms":0,"end_ms":340000,"thumb":null},{"title":"Bad","start_ms":"later"},{"title":"No start"}]""",
+        )
+        assertEquals(listOf("Chapter 1", "Chapter 2"), d.chapters.map { it.title })
+        assertEquals("/api/v1/chapters/x/2.jpg", d.chapters[1].thumb)
+        assertTrue(decode(""","chapters":null""").chapters.isEmpty())
+        assertTrue(decode(""","chapters":{"a":1}""").chapters.isEmpty())
+    }
+
     @Test fun anOlderServerSendsNoneOfThemAndPlaysAsBefore() {
         val d = decode("")
         assertTrue(d.markers.isEmpty())

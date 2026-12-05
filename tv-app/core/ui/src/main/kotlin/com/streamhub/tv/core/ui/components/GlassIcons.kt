@@ -72,6 +72,7 @@ object GlassIcons {
     val Download = icon("download", strokes = listOf("M12 4v11", "M7.5 10.5 12 15l4.5-4.5", "M5 20h14"))
     /** A row that opens a page of its own; the page's heading leads back with [ChevronLeft]. */
     val ChevronRight = icon("chev-r", strokes = listOf("M9.5 6l6 6-6 6"))
+    val ChevronDown = icon("chev-d", strokes = listOf("M6 9.5l6 6 6-6"))
     val ChevronLeft = icon("chev-l", strokes = listOf("M14.5 6l-6 6 6 6"))
     /** Where a title comes from (a library copy, another app): stacked copies of one thing. */
     val Source = icon("source", strokes = listOf("M12 3.5 21 8l-9 4.5L3 8z", "M3 12l9 4.5 9-4.5", "M3 16l9 4.5 9-4.5"))

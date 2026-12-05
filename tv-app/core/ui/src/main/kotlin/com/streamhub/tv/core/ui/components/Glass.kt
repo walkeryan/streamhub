@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -238,6 +239,12 @@ fun QrTile(text: String, modifier: Modifier = Modifier, size: Dp = 220.dp) {
 }
 
 /**
+ * Rows drawn as the player's side panel draws them: no icons, and focus is a white pill with dark
+ * text instead of the accent ring. Provided by a panel around its rows; off everywhere else.
+ */
+val LocalPillRows = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
  * A row of a menu or a picker (the mockup's ⋯ menu): an optional icon, the label, an optional
  * detail at the end. Focus is the accent ring with a warm tint; [checked] puts a tick in front,
  * so the choice in force is never told by colour alone ([checkable] keeps the tick's column when
@@ -258,40 +265,61 @@ fun GlassRow(
 ) {
     val t = LocalThemeTokens.current
     val g = glass
+    val pill = LocalPillRows.current
     FocusSurface(
         onClick = onClick,
         modifier = modifier.height(height),
-        shape = RoundedCornerShape(11.dp),
-        containerColor = if (checked) g.fillBottom else Color.Transparent,
-        focusedContainerColor = g.rowFocus,
+        shape = if (pill) RoundedCornerShape(height / 2) else RoundedCornerShape(11.dp),
+        containerColor = if (checked && !pill) g.fillBottom else Color.Transparent,
+        focusedContainerColor = if (pill) Color.White else g.rowFocus,
         scaleOnFocus = false,
         glow = false,
         enabled = enabled,
-        ringColor = t.accent,
+        ringColor = if (pill) Color.Transparent else t.accent,
     ) { focused ->
         val alpha = if (enabled) 1f else 0.45f
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (checkable || checked) {
-                Box(Modifier.width(30.dp)) {
-                    if (checked) Image(GlassIcons.Check, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(t.accent.copy(alpha = alpha)))
+        val ink = if (pill && focused) GlassInk else g.text
+        val soft = if (pill && focused) GlassInk.copy(alpha = 0.7f) else if (focused) g.text else g.muted
+        CompositionLocalProvider(LocalRowFocused provides focused) {
+            Row(Modifier.fillMaxSize().padding(horizontal = if (pill) 18.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (checkable || checked) {
+                    Box(Modifier.width(30.dp)) {
+                        if (checked) Image(GlassIcons.Check, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint((if (pill && focused) GlassInk else t.accent).copy(alpha = alpha)))
+                    }
                 }
+                if (icon != null && !pill) Image(icon, null, Modifier.padding(end = 14.dp).size(22.dp), colorFilter = ColorFilter.tint((if (focused) g.text else g.muted).copy(alpha = alpha)))
+                Text(
+                    label, Modifier.weight(1f), color = ink.copy(alpha = alpha), fontSize = 17.sp,
+                    fontWeight = if (focused || checked) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (detail != null) Text(detail, color = soft.copy(alpha = alpha), fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
+                trailing?.invoke()
             }
-            if (icon != null) Image(icon, null, Modifier.padding(end = 14.dp).size(22.dp), colorFilter = ColorFilter.tint((if (focused) g.text else g.muted).copy(alpha = alpha)))
-            Text(
-                label, Modifier.weight(1f), color = g.text.copy(alpha = alpha), fontSize = 17.sp,
-                fontWeight = if (focused || checked) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (detail != null) Text(detail, color = (if (focused) g.text else g.muted).copy(alpha = alpha), fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
-            trailing?.invoke()
         }
     }
 }
+
+/** Whether the [GlassRow] around it has focus, for trailing content that draws differently then. */
+val LocalRowFocused = androidx.compose.runtime.compositionLocalOf { false }
 
 /** An On/Off pill at the end of a [GlassRow] (Autoplay): the word says it, the fill only repeats it. */
 @Composable
 fun OnOffPill(on: Boolean, modifier: Modifier = Modifier) {
     val t = LocalThemeTokens.current
     val g = glass
+    if (LocalPillRows.current) {
+        // A small switch, as the side panel's toggles: the knob's side and the fill both say it.
+        val focused = LocalRowFocused.current
+        val track = when { on -> t.accent; focused -> GlassInk.copy(alpha = 0.25f); else -> g.fillBottom }
+        Box(
+            modifier.padding(start = 12.dp).width(40.dp).height(22.dp).clip(RoundedCornerShape(11.dp)).background(track)
+                .semantics { contentDescription = if (on) "On" else "Off" },
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(Modifier.padding(horizontal = 3.dp).size(16.dp).clip(RoundedCornerShape(8.dp)).background(Color.White))
+        }
+        return
+    }
     Box(
         modifier.padding(start = 12.dp).height(28.dp).clip(RoundedCornerShape(14.dp))
             .background(if (on) Brush.verticalGradient(listOf(g.accentTop, g.accentBottom)) else Brush.verticalGradient(listOf(g.fillTop, g.fillBottom)))

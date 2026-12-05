@@ -8,7 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import com.streamhub.tv.core.ui.R
 import androidx.tv.material3.ColorScheme
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Shapes
@@ -49,8 +52,19 @@ fun ThemeTokens.toColorScheme(): ColorScheme {
     )
 }
 
+/** Inter, bundled (OFL): the geometric sans the whole TV app and the web app set their type in. */
+val InterFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold),
+    // Black is drawn with ExtraBold rather than a synthesized weight.
+    Font(R.font.inter_extrabold, FontWeight.Black),
+)
+
 private fun style(t: TypeToken) = TextStyle(
-    fontFamily = FontFamily.SansSerif, // Inter isn't bundled; tokens list Roboto/system as fallback.
+    fontFamily = InterFamily,
     fontSize = t.size,
     fontWeight = t.weight,
     lineHeight = t.lineHeight,

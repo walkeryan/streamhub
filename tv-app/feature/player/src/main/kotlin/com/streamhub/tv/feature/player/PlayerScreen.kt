@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -172,6 +173,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     var shortcutsOpen by remember { mutableStateOf(false) }
     /** The settings drawer's answer to Back (a page returns to its menu); see [DrawerBack]. */
     val drawerBack = remember { DrawerBack() }
+    /** The control overlay's Chapters row: Back closes it before it closes the controls. */
+    val chapters = remember { ChaptersState() }
     val ok = remember { OkPress() }
     val room = s.room
     val inRoom = s.roomCode != null
@@ -243,7 +246,11 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                         BackAction.CloseAbout -> vm.closeAbout()
                         BackAction.DismissUpNext -> { vm.dismissUpNext(); if (controls) vm.hideOverlay() }
                         // On one of the drawer's pages Back returns to its menu; on the menu it closes the drawer.
-                        BackAction.HideOverlay -> if (!(s.overlay == Overlay.Menu && drawerBack.handler?.invoke() == true)) vm.hideOverlay()
+                        BackAction.HideOverlay -> when {
+                            controls && chapters.open -> chapters.open = false
+                            s.overlay == Overlay.Menu && drawerBack.handler?.invoke() == true -> Unit
+                            else -> vm.hideOverlay()
+                        }
                         BackAction.AskLeaveRoom -> vm.askLeaveRoom()
                         BackAction.CommitNumber -> vm.commitNumber()
                         BackAction.LastChannelWindow -> {
@@ -361,9 +368,17 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             Osd(s, ps)
         }
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
-        AnimatedVisibility(controlsUp, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(controlsUp, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown)
+            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+        }
+        // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
+        val origin = s.scrubOriginMs
+        val target = s.scrubTargetMs
+        AnimatedVisibility(origin != null && target != null && !s.live, enter = fadeIn(tween(90)), exit = fadeOut(tween(250)), modifier = Modifier.align(Alignment.Center)) {
+            var last by remember { mutableStateOf(0L to 0) }
+            if (origin != null && target != null) last = (target - origin) to s.scrubPresses
+            SkipIndicator(last.first, last.second)
         }
         // "About this title": bottom-left over the picture, clear of the skip buttons and the Up next card on the right.
         AnimatedVisibility(s.overlay == Overlay.About, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomStart)) {
@@ -387,11 +402,11 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         }
         AnimatedVisibility(
             s.overlay == Overlay.Menu,
-            enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut(),
+            enter = slideInHorizontally(tween(200)) { it / 3 } + fadeIn(tween(160)),
+            exit = slideOutHorizontally(tween(180)) { it / 3 } + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            PlayerMenu(vm, s, ps, canMinimise = onMinimise != null, back = drawerBack)
+            PlayerMenu(vm, s, ps, canMinimise = onMinimise != null, back = drawerBack, onMinimise = onMinimise)
         }
         if (shortcutsOpen) RemoteShortcutDialog(s.live && !s.bufferTimeshift, inRoom) { shortcutsOpen = false }
     }
@@ -508,6 +523,13 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
         audioLabel = audio,
         subtitleLabel = subtitles,
         notes = notes,
+        meta = d?.let { titleMeta(it, duration) },
+        badges = d?.let(::pictureBadges).orEmpty(),
+        clock = timeOfDay(System.currentTimeMillis()),
+        endsAt = if (duration > 0 && !s.live) "Ends at " + timeOfDay(System.currentTimeMillis() + (duration - position).coerceAtLeast(0)) else null,
+        chapters = d?.chapters.orEmpty().map { c ->
+            ChapterItem(c.title, c.startMs, chapterImage(c.thumb, vm.serverUrl) ?: thumbnailUrl(d?.thumbnails, c.startMs, vm.serverUrl))
+        },
     )
 }
 
@@ -527,7 +549,9 @@ private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: (
     // A room is other people: it is left on purpose, never shrunk away.
     onMinimise = onMinimise?.takeIf { s.roomCode == null },
     onSettings = vm::openMenu,
-    onAbout = { vm.openAbout(AboutOpener.Controls) },
+    // "About this title" is a row of the settings panel; the overlay keeps to subtitles and settings.
+    onAbout = null,
+    onSeekTo = vm::jumpTo,
 )
 
 /**
@@ -695,7 +719,7 @@ internal fun StreamInfoCard(lines: List<StreamInfoLine>, noDetails: Boolean, onD
 
 /** Menu: audio track · subtitles · quality · aspect ratio · sleep timer · about this title · stream info. Every track is listed; undecodable ones are disabled. */
 @Composable
-private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean, back: DrawerBack) {
+private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean, back: DrawerBack, onMinimise: (() -> Unit)? = null) {
     val t = LocalThemeTokens.current
     val first = remember { FocusRequester() }
     val menuScope=rememberCoroutineScope()
@@ -763,6 +787,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             autoplay = s.autoplayNext.takeIf { s.upNext.kind != UpNextFlow.Kind.None },
             // Only where Back could minimise at all: a title outside a room, on a TV with picture-in-picture.
             backMinimises = s.backMinimises.takeIf { canMinimise && !inRoom && !s.live },
+            miniPlayer = canMinimise && !inRoom,
             aspectLabel = s.aspect.label,
             sleepOptions = PlayerViewModel.SLEEP_OPTIONS,
             sleepMinutes = s.sleepMinutes,
@@ -791,6 +816,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             onAspect = vm::cycleAspect,
             onSleep = vm::setSleep,
             onWatchTogether = vm::startWatchTogether,
+            onMiniPlayer = { vm.hideOverlay(); onMinimise?.invoke() },
             onAbout = { vm.openAbout(AboutOpener.Menu) },
             onStreamInfo = { streamInfo = true },
             onSaveScene = { sceneAt = s.titlePositionMs(ps.positionMs) },

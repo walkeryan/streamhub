@@ -1,5 +1,13 @@
 package com.streamhub.tv.feature.player
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -99,16 +107,17 @@ internal object PlayerPalette {
 }
 
 private val MarginX = Tokens.Canvas.SafeMarginX
-private val MarginTop = 33.dp
-private val MarginBottom = 33.dp
-private val Button = 44.dp
-private val BigButton = 58.dp
+private val MarginTop = 40.dp
+private val MarginBottom = 34.dp
 
 /**
- * Where focus lands when the controls come up: the play button, the timeline after a seek from the
- * remote, or the "About this title" button when its card has just been closed.
+ * Where focus lands when the controls come up: the timeline (PlayPause and Timeline both, since OK on
+ * the timeline plays and pauses), or the "About this title" button when its card has just been closed.
  */
 enum class ControlsFocus { PlayPause, Timeline, About }
+
+/** One entry of the Chapters row: its name, where it starts, and the picture for its card (null: a plain card). */
+data class ChapterItem(val title: String, val startMs: Long, val imageUrl: String?)
 
 /** Everything the control overlay shows. */
 data class ControlsModel(
@@ -129,8 +138,17 @@ data class ControlsModel(
     val hasNext: Boolean,
     val audioLabel: String,
     val subtitleLabel: String,
-    /** A line under the timeline for the cases that need saying (a room, buffered history, sleep timer). */
+    /** A line under the title for the cases that need saying (a room, buffered history, sleep timer). */
     val notes: List<String> = emptyList(),
+    /** Under the title: "1 hour 26 minutes", or the year and length when they are known. */
+    val meta: String? = null,
+    /** Small outlined tags after [meta]: "HDR", "4K". */
+    val badges: List<String> = emptyList(),
+    /** Top right: the time now ("5:31 PM") and when the title ends at this pace ("Ends at 6:56 PM"). */
+    val clock: String? = null,
+    val endsAt: String? = null,
+    /** The Chapters row Down opens; empty: Down does nothing and there is no chevron. */
+    val chapters: List<ChapterItem> = emptyList(),
 )
 
 class ControlsActions(
@@ -155,110 +173,249 @@ class ControlsActions(
     val onChannelRewind: (() -> Unit)? = null,
     /** "About this title": the small card over the picture; null hides the button. */
     val onAbout: (() -> Unit)? = null,
+    /** A chapter card chosen: play from there. */
+    val onSeekTo: (Long) -> Unit = {},
 )
 
-/** Focus targets outside the overlay that D-pad Up from the timeline reaches (the skip button, the Up next card). */
+/** Focus targets outside the overlay that D-pad Up from the button row reaches (the skip button, the Up next card). */
 class ControlsLinks(val above: FocusRequester? = null)
 
+/** Whether the Chapters row is open in place of the timeline. Held by the screen, so Back can close it first. */
+class ChaptersState { var open by mutableStateOf(false) }
+
 /**
+ * The player's controls, laid out as a quiet overlay that leaves the picture alone: title and facts
+ * top left, the clock and end time top right, and at the bottom one thin timeline between elapsed
+ * and remaining with a few round buttons above its right end. Focus starts on the timeline: Left and
+ * Right seek, OK plays or pauses, Up reaches the buttons, Down opens the Chapters row (when the title
+ * has chapters), whose cards jump there. A round button shows its name only while focused.
+ *
  * [shown] changes each time the controls come up: focus is placed again then, also when they come
  * back while still fading out (the "About this title" card closed straight after it opened).
  */
 @Composable
-fun VodControls(model: ControlsModel, actions: ControlsActions, initialFocus: ControlsFocus, links: ControlsLinks, timelineFocus: FocusRequester, modifier: Modifier = Modifier, shown: Int = 0) {
-    val playFocus = remember { FocusRequester() }
-    val closeFocus = remember { FocusRequester() }
+fun VodControls(
+    model: ControlsModel,
+    actions: ControlsActions,
+    initialFocus: ControlsFocus,
+    links: ControlsLinks,
+    timelineFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+    shown: Int = 0,
+    chapters: ChaptersState = remember { ChaptersState() },
+) {
+    val buttonsFocus = remember { FocusRequester() }
     val aboutFocus = remember { FocusRequester() }
+    val chapterFocus = remember { FocusRequester() }
     LaunchedEffect(shown) {
+        chapters.open = false
         withFrameNanos { }
         val target = when {
-            initialFocus == ControlsFocus.Timeline && model.seekable -> timelineFocus
             initialFocus == ControlsFocus.About && actions.onAbout != null -> aboutFocus
-            else -> playFocus
+            else -> timelineFocus
         }
         runCatching { target.requestFocus() }
     }
+    // Only an opening or closing of the row moves focus; the first showing is the effect above's.
+    var chaptersWere by remember { mutableStateOf(chapters.open) }
+    LaunchedEffect(chapters.open) {
+        if (chapters.open == chaptersWere) return@LaunchedEffect
+        chaptersWere = chapters.open
+        withFrameNanos { }
+        runCatching { if (chapters.open) chapterFocus.requestFocus() else timelineFocus.requestFocus() }
+    }
+    val hasChapters = model.chapters.isNotEmpty()
     Box(modifier.fillMaxSize().focusGroup()) {
-        // The two scrims of the mockup: the picture stays visible between them.
-        Box(Modifier.fillMaxWidth().height(135.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))))
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(260.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
+        // Two soft scrims, top and bottom; the picture stays clear between them.
+        Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (chapters.open) 300.dp else 220.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
 
-        Column(Modifier.padding(start = MarginX, top = MarginTop, end = MarginX + Button + 24.dp)) {
-            model.kicker?.let { Text(it, color = PlayerPalette.Kicker, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(model.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-        GlassButton(
-            GlassIcons.Close, "Close", actions.onClose,
-            Modifier.align(Alignment.TopEnd).padding(top = MarginTop, end = MarginX).focusRequester(closeFocus).focusProperties { down = timelineFocus },
-        )
-
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = MarginX, end = MarginX, bottom = MarginBottom)) {
-            Timeline(
-                model, onScrub = actions.onScrub,
-                modifier = Modifier.focusRequester(timelineFocus).focusProperties {
-                    up = links.above ?: closeFocus
-                    down = playFocus
-                },
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                Text(clock(model.positionMs), color = PlayerPalette.Times, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
-                model.notes.firstOrNull()?.let { Text(it, color = PlayerPalette.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) }
-                Spacer(Modifier.weight(1f))
-                if (model.durationMs > 0) Text("−" + clock(model.durationMs - model.positionMs), color = PlayerPalette.Times, fontSize = 14.sp)
+        Column(Modifier.padding(start = MarginX, top = MarginTop, end = 260.dp)) {
+            model.kicker?.let { Text(it, color = PlayerPalette.Kicker, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(model.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (model.meta != null || model.badges.isNotEmpty()) {
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    model.meta?.let { Text(it, color = PlayerPalette.Times, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+                    model.badges.forEach { Badge(it) }
+                }
             }
-            ControlRow(model, actions, playFocus, timelineFocus, aboutFocus, Modifier.padding(top = 10.dp))
+            model.notes.firstOrNull()?.let { Text(it, color = PlayerPalette.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+        }
+        Column(Modifier.align(Alignment.TopEnd).padding(top = MarginTop, end = MarginX), horizontalAlignment = Alignment.End) {
+            model.clock?.let { Text(it, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            model.endsAt?.let { Text(it, color = PlayerPalette.Times, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 2.dp)) }
+        }
+
+        if (chapters.open && hasChapters) {
+            ChaptersRow(
+                model, chapterFocus,
+                onChoose = { ms -> chapters.open = false; actions.onSeekTo(ms) },
+                onUp = { chapters.open = false },
+                modifier = Modifier.align(Alignment.BottomStart).padding(bottom = MarginBottom),
+            )
+        } else {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = MarginX, end = MarginX, bottom = MarginBottom + if (hasChapters) 14.dp else 0.dp)) {
+                ButtonRow(
+                    model, actions, buttonsFocus, aboutFocus, timelineFocus, links,
+                    Modifier.align(Alignment.BottomEnd).padding(bottom = 30.dp),
+                )
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Image(
+                        if (model.playing) GlassIcons.Pause else GlassIcons.Play, null,
+                        Modifier.padding(bottom = 3.dp).size(17.dp), colorFilter = ColorFilter.tint(Color.White),
+                    )
+                    Text(clock(model.positionMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 40.dp, end = 12.dp, bottom = 3.dp))
+                    Timeline(
+                        model, onScrub = actions.onScrub, onToggle = actions.onTogglePlay,
+                        modifier = Modifier.weight(1f).focusRequester(timelineFocus).focusProperties {
+                            up = buttonsFocus
+                            down = if (hasChapters) FocusRequester.Cancel else FocusRequester.Default
+                        }.onPreviewKeyEvent { e ->
+                            if (hasChapters && e.key == Key.DirectionDown) { if (e.type == KeyEventType.KeyDown) chapters.open = true; true } else false
+                        },
+                    )
+                    Text(
+                        if (model.durationMs > 0) "−" + clock(model.durationMs - model.positionMs) else "",
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
+                        modifier = Modifier.padding(start = 24.dp, bottom = 3.dp),
+                    )
+                }
+            }
+            if (hasChapters) {
+                Image(
+                    GlassIcons.ChevronDown, "Down for chapters",
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = MarginBottom - 24.dp).size(16.dp),
+                    colorFilter = ColorFilter.tint(PlayerPalette.Muted),
+                )
+            }
         }
     }
 }
 
+/** An outlined tag after the title's facts ("HDR", "4K"). */
 @Composable
-private fun ControlRow(model: ControlsModel, actions: ControlsActions, playFocus: FocusRequester, timelineFocus: FocusRequester, aboutFocus: FocusRequester, modifier: Modifier) {
-    val upToTimeline = Modifier.focusProperties { up = timelineFocus }
-    Box(modifier.fillMaxWidth().height(BigButton)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-            GlassButton(GlassIcons.Audio, "Audio: ${model.audioLabel}", actions.onAudio, upToTimeline)
-            Text(model.audioLabel, color = PlayerPalette.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp).widthIn(max = 150.dp))
-            GlassButton(GlassIcons.Subtitles, "Subtitles: ${model.subtitleLabel}", actions.onSubtitles, upToTimeline.padding(start = 18.dp))
-            Text(model.subtitleLabel, color = PlayerPalette.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp).widthIn(max = 120.dp))
+private fun Badge(text: String) {
+    Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+}
+
+/**
+ * The round buttons above the timeline's right end. Up from the timeline lands on subtitles (the one
+ * most reached for); Up from here reaches a skip button or the Up next card when one is showing.
+ */
+@Composable
+private fun ButtonRow(model: ControlsModel, actions: ControlsActions, buttonsFocus: FocusRequester, aboutFocus: FocusRequester, timelineFocus: FocusRequester, links: ControlsLinks, modifier: Modifier) {
+    val nav = Modifier.focusProperties {
+        down = timelineFocus
+        links.above?.let { up = it }
+    }
+    // Two round buttons, as on the reference: subtitles and settings (episodes add previous / next).
+    // Everything else (watch together, about, mini player, channel rewind) is a row of the settings panel.
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (model.episodeButtons) {
+            RoundAction(GlassIcons.Previous, "Previous episode", actions.onPrevious, nav, enabled = model.hasPrevious)
+            RoundAction(GlassIcons.Next, "Next episode", actions.onNext, nav, enabled = model.hasNext)
         }
-        Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (model.episodeButtons) GlassButton(GlassIcons.Previous, "Previous episode", actions.onPrevious, upToTimeline, enabled = model.hasPrevious)
-            GlassButton(GlassIcons.Back, "Back 10 seconds", actions.onBack10, upToTimeline, enabled = model.seekable, badge = "10")
-            GlassButton(
-                if (model.playing) GlassIcons.Pause else GlassIcons.Play, if (model.playing) "Pause" else "Play", actions.onTogglePlay,
-                upToTimeline.focusRequester(playFocus), size = BigButton, primary = true,
-            )
-            GlassButton(GlassIcons.Forward, "Forward 30 seconds", actions.onForward30, upToTimeline, enabled = model.seekable, badge = "30")
-            if (model.episodeButtons) GlassButton(GlassIcons.Next, "Next episode", actions.onNext, upToTimeline, enabled = model.hasNext)
-        }
-        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-            actions.onChannelRewind?.let { GlassButton(GlassIcons.History, "Rewind this channel", it, upToTimeline) }
-            actions.onWatchTogether?.let { GlassButton(GlassIcons.People, "Watch together", it, upToTimeline) }
-            actions.onAbout?.let { GlassButton(GlassIcons.Info, "About this title", it, upToTimeline.focusRequester(aboutFocus)) }
-            actions.onMinimise?.let { GlassButton(GlassIcons.Minimise, "Mini player", it, upToTimeline) }
-            GlassButton(GlassIcons.Settings, "Settings", actions.onSettings, upToTimeline)
-        }
+        actions.onAbout?.let { RoundAction(GlassIcons.Info, "About this title", it, nav.focusRequester(aboutFocus)) }
+        RoundAction(GlassIcons.Subtitles, "Subtitles · ${model.subtitleLabel}", actions.onSubtitles, nav.focusRequester(buttonsFocus))
+        RoundAction(GlassIcons.Settings, "Settings", actions.onSettings, nav)
     }
 }
 
 /**
- * The wide timeline: watched in the accent, buffered lighter, intro and credits marked, the knob
- * at the position. Focusable: Left/Right seek (faster while held); while a seek is under way the
- * time, and the scrub thumbnail when the title has them, ride above the knob.
+ * A round icon button that widens into a pill with its name while focused, white with dark ink.
+ * Disabled ones are dimmed and skipped by the D-pad.
  */
 @Composable
-private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, modifier: Modifier) {
+internal fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Row(
+        modifier
+            .animateContentSize(tween(Tokens.Focus.DURATION_MS))
+            .height(RoundSize)
+            .widthIn(min = RoundSize)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color(0x66505257))
+            .border(1.dp, if (focused) Color.Transparent else Color.White.copy(alpha = 0.12f), CircleShape)
+            .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = if (focused) 13.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Image(icon, null, Modifier.size(17.dp), colorFilter = ColorFilter.tint(if (focused) PlayerPalette.Ink else Color.White.copy(alpha = if (enabled) 1f else 0.38f)))
+        if (focused) Text(label, color = PlayerPalette.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+private val RoundSize = 34.dp
+
+/**
+ * Chapters, in place of the timeline: a row of cards with the chapter's picture, name and start.
+ * Focus starts on the chapter playing now; OK plays from the one focused, Up goes back to the timeline.
+ */
+@Composable
+private fun ChaptersRow(model: ControlsModel, first: FocusRequester, onChoose: (Long) -> Unit, onUp: () -> Unit, modifier: Modifier) {
+    val current = model.chapters.indexOfLast { it.startMs <= model.positionMs }.coerceAtLeast(0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
+    Column(modifier.fillMaxWidth()) {
+        Text("Chapters", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = MarginX, bottom = 10.dp))
+        LazyRow(
+            state = list,
+            contentPadding = PaddingValues(horizontal = MarginX),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth().focusGroup().onPreviewKeyEvent { e ->
+                if (e.key == Key.DirectionUp) { if (e.type == KeyEventType.KeyDown) onUp(); true } else false
+            },
+        ) {
+            itemsIndexed(model.chapters) { i, ch ->
+                ChapterCard(ch, i == current, onClick = { onChoose(ch.startMs) }, modifier = if (i == current) Modifier.focusRequester(first) else Modifier)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterCard(chapter: ChapterItem, playing: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, tween(Tokens.Focus.DURATION_MS), label = "chapter")
+    Column(modifier.width(196.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .scale(scale)
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF1C2230))
+                .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(8.dp))
+                .clickable(interactionSource = source, indication = null, onClick = onClick)
+                .semantics { contentDescription = "${chapter.title}, ${clock(chapter.startMs)}" },
+        ) {
+            chapter.imageUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            if (playing && !focused) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(LocalThemeTokens.current.accent))
+        }
+        Text(chapter.title, color = if (focused) Color.White else PlayerPalette.Times, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        Text(clock(chapter.startMs), color = PlayerPalette.Muted, fontSize = 12.sp)
+    }
+}
+
+/**
+ * The thin timeline: watched in white, buffered lighter, intro and credits marked, the knob at the
+ * position (larger while focused). Left/Right seek (faster while held), OK plays or pauses; while a
+ * seek is under way the time, and the scrub thumbnail when the title has them, ride above the knob.
+ */
+@Composable
+private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, onToggle: () -> Unit, modifier: Modifier) {
     val t = LocalThemeTokens.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val duration = model.durationMs.coerceAtLeast(0)
     val fraction = if (duration > 0) (model.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val buffered = if (duration > 0) (model.bufferedMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val knob by animateDpAsState(if (focused) 20.dp else 15.dp, tween(Tokens.Focus.DURATION_MS), label = "knob")
+    val knob by animateDpAsState(if (focused) 13.dp else 10.dp, tween(Tokens.Focus.DURATION_MS), label = "knob")
     BoxWithConstraints(
         modifier
-            .fillMaxWidth()
             .height(150.dp)
             .onPreviewKeyEvent { e ->
                 val direction = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
@@ -269,28 +426,28 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, modifier: Mo
                 }
             }
             .semantics { contentDescription = "Timeline, ${clock(model.positionMs)} of ${clock(duration)}" }
-            .focusable(interactionSource = source),
+            .clickable(interactionSource = source, indication = null, onClick = onToggle),
     ) {
         val width = maxWidth
-        val trackHeight = if (focused) 7.dp else 5.dp
-        // The track and its marks, drawn at the bottom of the box.
+        val trackHeight = 3.dp
         Canvas(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(24.dp)) {
             val h = trackHeight.toPx()
             val y = size.height / 2 - h / 2
             val r = CornerRadius(h / 2, h / 2)
-            drawRoundRect(Color.White.copy(alpha = 0.25f), Offset(0f, y), Size(size.width, h), r)
-            if (buffered > 0f) drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(0f, y), Size(size.width * buffered, h), r)
+            drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(0f, y), Size(size.width, h), r)
+            if (buffered > 0f) drawRoundRect(Color.White.copy(alpha = 0.7f), Offset(0f, y), Size(size.width * buffered, h), r)
             if (duration > 0) model.markers.forEach { m ->
                 val from = (m.startMs.toFloat() / duration).coerceIn(0f, 1f) * size.width
                 val to = (m.endMs.toFloat() / duration).coerceIn(0f, 1f) * size.width
-                val mh = h + 8.dp.toPx()
-                if (to > from) drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(from, size.height / 2 - mh / 2), Size(to - from, mh), CornerRadius(3.dp.toPx()))
+                if (to > from) drawRoundRect(t.accent.copy(alpha = 0.7f), Offset(from, y), Size(to - from, h), r)
+            }
+            if (duration > 0 && model.chapters.size > 1) model.chapters.drop(1).forEach { c ->
+                val x = (c.startMs.toFloat() / duration).coerceIn(0f, 1f) * size.width
+                drawRect(Color.Black.copy(alpha = 0.55f), Offset(x - 1.dp.toPx(), y), Size(2.dp.toPx(), h))
             }
             drawRoundRect(t.accent, Offset(0f, y), Size(size.width * fraction, h), r)
-            val cx = size.width * fraction
             val k = knob.toPx()
-            drawCircle(t.accent.copy(alpha = 0.45f), radius = k / 2 + 4.5.dp.toPx(), center = Offset(cx, size.height / 2))
-            drawCircle(Color.White, radius = k / 2, center = Offset(cx, size.height / 2))
+            if (k > 0f) drawCircle(Color.White, radius = k / 2, center = Offset(size.width * fraction, size.height / 2))
         }
         if (model.seeking && duration > 0) {
             val bubble = if (model.thumbnailUrl != null) 176.dp else 72.dp
@@ -309,6 +466,50 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, modifier: Mo
     }
 }
 
+/**
+ * The skip indicator: a circular arrow in the middle of the picture that turns once per press
+ * (forward clockwise, back the other way) with the run's total under it, "+30s" or "−1:30".
+ * It stays while a run of presses lasts and fades shortly after the seek lands.
+ */
+@Composable
+fun SkipIndicator(totalMs: Long, presses: Int, modifier: Modifier = Modifier) {
+    val forward = totalMs >= 0
+    val turn by animateFloatAsState(presses * 360f * (if (forward) 1 else -1), tween(380), label = "skipTurn")
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(92.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(54.dp).graphicsLayer { rotationZ = turn; scaleX = if (forward) 1f else -1f }) {
+                val w = 4.5.dp.toPx()
+                val inset = w / 2 + 6.dp.toPx()
+                val r = size.minDimension / 2 - inset
+                val c = Offset(size.width / 2, size.height / 2)
+                // A clockwise arc from the top round to just short of it, then its arrowhead.
+                drawArc(Color.White, -60f, 300f, false, topLeft = Offset(c.x - r, c.y - r), size = Size(2 * r, 2 * r), style = Stroke(w, cap = StrokeCap.Round))
+                val end = Math.toRadians(-60.0)
+                val tip = Offset(c.x + r * kotlin.math.cos(end).toFloat(), c.y + r * kotlin.math.sin(end).toFloat())
+                val head = 9.dp.toPx()
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(tip.x + head * 0.9f, tip.y - head * 0.2f)
+                    lineTo(tip.x - head * 0.5f, tip.y - head * 0.75f)
+                    lineTo(tip.x - head * 0.1f, tip.y + head * 0.85f)
+                    close()
+                }
+                drawPath(path, Color.White)
+            }
+        }
+        Text(
+            skipAmount(totalMs), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp).shadow(0.dp),
+        )
+    }
+}
+
+/** "+10s", "−45s", "+1:30", "+1:02:00": seconds under a minute, else a clock. */
+internal fun skipAmount(totalMs: Long): String {
+    val sign = if (totalMs < 0) "−" else "+"
+    val s = kotlin.math.abs(totalMs) / 1000
+    return sign + if (s < 60) "${s}s" else clock(s * 1000)
+}
+
 /** "Skip intro" / "Skip credits": white, accent-ringed, bottom-right. OK activates it while the controls are hidden. */
 @Composable
 fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -316,21 +517,22 @@ fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(Tokens.Focus.DURATION_MS), label = "skipScale")
+    // A pill: translucent dark at rest, white with dark ink once focused (as the round buttons).
     Row(
         modifier
             .scale(scale)
-            .height(44.dp)
-            .shadow(10.dp, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.95f))
-            .border(if (focused) 3.5.dp else 2.5.dp, t.accent, RoundedCornerShape(10.dp))
+            .height(40.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color(0xCC1E1F23))
+            .border(1.dp, if (focused) Color.Transparent else Color.White.copy(alpha = 0.18f), CircleShape)
             .clickable(interactionSource = source, indication = null, onClick = onClick)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(label, color = PlayerPalette.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Image(GlassIcons.SkipForward, null, Modifier.size(17.dp), colorFilter = ColorFilter.tint(PlayerPalette.Ink))
+        val ink = if (focused) PlayerPalette.Ink else Color.White
+        Text(label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Image(GlassIcons.SkipForward, null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(ink))
     }
 }
 

@@ -139,6 +139,9 @@ data class PlayerScreenState(
     val retrying: Boolean = false,
     /** Where the scrubber is heading while Left/Right is still being pressed; null once the seek has landed. */
     val scrubTargetMs: Long? = null,
+    /** Where the current run of skips started, and how many presses it has had (the skip indicator's total and spin). */
+    val scrubOriginMs: Long? = null,
+    val scrubPresses: Int = 0,
     /** Set while playing as a member of a watch room: its code, and what the room last said. */
     val roomCode: String? = null,
     val room: RoomUiState? = null,
@@ -821,8 +824,11 @@ class PlayerViewModel @Inject constructor(
         // Any seek dismisses the Up next card; it comes back at the very end.
         dismissUpNext()
         // In a room the bar starts from where the room is, not from where this player happens to be.
-        val target = ((shown.scrubTargetMs ?: roomPosition() ?: shown.titlePositionMs(ps.positionMs)) + deltaMs).coerceIn(0, duration)
-        _state.update { it.copy(scrubTargetMs = target) }
+        val from = shown.scrubTargetMs ?: roomPosition() ?: shown.titlePositionMs(ps.positionMs)
+        val target = (from + deltaMs).coerceIn(0, duration)
+        // A new run of skips starts from where the picture is; presses inside it add up on the indicator.
+        val fresh = shown.scrubTargetMs == null
+        _state.update { it.copy(scrubTargetMs = target, scrubOriginMs = if (fresh) from else it.scrubOriginMs ?: from, scrubPresses = if (fresh) 1 else it.scrubPresses + 1) }
         scrubJob?.cancel()
         scrubJob = viewModelScope.launch {
             delay(SCRUB_SETTLE_MS)
@@ -839,11 +845,15 @@ class PlayerViewModel @Inject constructor(
         else player.seekTo(positionMs)
     }
 
-    fun startOver() {
+    fun startOver() = jumpTo(0)
+
+    /** Plays from [positionMs] of the title at once (a chapter card); in a room, moves the room. */
+    fun jumpTo(positionMs: Long) {
         dismissUpNext()
         scrubJob?.cancel()
         _state.update { it.copy(scrubTargetMs = null) }
-        if (seat != null) roomControl { it.seek(0) } else seekTitle(0)
+        val target = positionMs.coerceAtLeast(0)
+        if (seat != null) roomControl { it.seek(target) } else seekTitle(target)
     }
 
     // ---- Skip intro / credits, Up next, Still watching (UpNextFlow) -----------------------------

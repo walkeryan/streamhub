@@ -51,6 +51,18 @@ data class UpNext(
     @SerialName("duration_ms") val durationMs: Long? = null,
 )
 
+/**
+ * A chapter of the title, for the player's Chapters row. [title] is the source's name, or "Chapter N".
+ * [thumb] is an image URL (absolute, or a path on the hub); null means use the scrub preview at [startMs].
+ */
+@Serializable
+data class PlaybackChapter(
+    val title: String = "",
+    @SerialName("start_ms") val startMs: Long = -1,
+    @SerialName("end_ms") val endMs: Long? = null,
+    val thumb: String? = null,
+)
+
 /** Scrub previews: `GET <url>?ms=<position>` answers the nearest frame as an image. */
 @Serializable
 data class PlaybackThumbnails(
@@ -92,4 +104,19 @@ object PlaybackMarkersSerializer : KSerializer<List<PlaybackMarker>> {
     }
 
     override fun serialize(encoder: Encoder, value: List<PlaybackMarker>) = list.serialize(encoder, value)
+}
+
+/** `chapters`: entries that decode with a start, in order; anything else (null, not a list) is none. */
+object PlaybackChaptersSerializer : KSerializer<List<PlaybackChapter>> {
+    private val list = ListSerializer(PlaybackChapter.serializer())
+    override val descriptor: SerialDescriptor = list.descriptor
+
+    override fun deserialize(decoder: Decoder): List<PlaybackChapter> {
+        val json = decoder as? JsonDecoder ?: return list.deserialize(decoder).filter { it.startMs >= 0 }.sortedBy { it.startMs }
+        val array = json.decodeJsonElement() as? JsonArray ?: return emptyList()
+        return array.mapNotNull { e -> runCatching { json.json.decodeFromJsonElement(PlaybackChapter.serializer(), e) }.getOrNull()?.takeIf { it.startMs >= 0 } }
+            .sortedBy { it.startMs }
+    }
+
+    override fun serialize(encoder: Encoder, value: List<PlaybackChapter>) = list.serialize(encoder, value)
 }
