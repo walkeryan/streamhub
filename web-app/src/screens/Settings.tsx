@@ -17,6 +17,7 @@ import { StreamRecovery } from '../components/StreamRecovery'
 import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
 import { HomeNetworkSettings } from '../components/HomeNetworkSettings'
+import { MediaAnalysisSettings } from '../components/MediaAnalysisSettings'
 import { useState } from 'react'
 import { IdleSetting } from '../session/IdleSetting'
 import { ViewingAppearance } from '../components/ViewingAppearance'
@@ -49,7 +50,7 @@ import { ReceiveSettings } from '../cast/ReceiveSettings'
 
 const TABS = [
   ['profiles', 'Profile'], ['appearance', 'Appearance'], ['languages', 'Languages'], ['rows', 'Home rows'],
-  ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['about', 'About'], ['devices', 'Devices'],
+  ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['analysis', 'Previews & intros'], ['about', 'About'], ['devices', 'Devices'],
 ] as const
 type Tab = (typeof TABS)[number][0]
 /** On a TV the sections are a grouped list beside the one that is open. */
@@ -57,7 +58,7 @@ const GROUPS: Array<[string, Tab[]]> = [
   ['Account', ['profiles', 'devices']],
   ['Experience', ['appearance', 'languages', 'rows', 'playback', 'services']],
   ['Family', ['parental']],
-  ['Advanced', ['about']],
+  ['Advanced', ['analysis', 'about']],
 ]
 
 /** Right from the open section's name goes to the top of that section (its first control in reading order),
@@ -72,7 +73,9 @@ export function Settings() {
   const sessions = useMe().data !== null
   // Streaming services are sources: whoever may manage sources picks them.
   const services = useCan('sources')
-  const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services))
+  // The server's background work (scrub previews, intro detection) is the administrator's, like its other settings.
+  const analysis = useCan('settings.admin')
+  const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services) && (id !== 'analysis' || analysis))
   const tab = (tabs.find((t) => t[0] === sp.get('tab'))?.[0] ?? 'profiles') as Tab
   useRestoreFocus(true, `set:tab:${tab}`)
   const open = (id: Tab) => setSp({ tab: id }, { replace: true })
@@ -86,6 +89,7 @@ export function Settings() {
     {tab === 'parental' && <ParentalTab />}
     {tab === 'playback' && <PlaybackTab />}
     {tab === 'services' && services && <StreamingServicesPicker />}
+    {tab === 'analysis' && analysis && <MediaAnalysisSettings />}
     {tab === 'about' && <AboutTab />}
     {tab === 'devices' && sessions && <DevicesTab />}
   </TabPanels>
