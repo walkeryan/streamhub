@@ -331,8 +331,10 @@ async def test_every_mutation_bumps_the_version_and_writes_the_audit_log(api: Ap
             return row.version
 
     seen = await version()
+    # A new name is not access: it is audited, but tokens stay good.
+    assert (await api.patch(f"/users/{user.id}", json={"name": "Renamed"})).status_code == 200
+    assert await version() == seen
     for method, path, body in (
-        ("PATCH", f"/users/{user.id}", {"name": "Renamed"}),
         ("PATCH", f"/users/{user.id}", {"role_id": "friend"}),
         ("PATCH", f"/users/{user.id}", {"grants": ["recordings.view"], "limits": {"max_streams": 2}}),
         ("POST", f"/users/{user.id}/suspend", None),

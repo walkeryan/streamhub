@@ -896,7 +896,7 @@ components:
       properties:
         id: {type: integer}
         at: {type: string, format: date-time}
-        action: {type: string, description: "user.approve, user.role_change, user.suspend, role.update, invite.create, session.revoke, session.switch, session.update, ..."}
+        action: {type: string, description: "user.approve, user.role_change, user.rename (detail before, after), user.suspend, role.update, invite.create, session.revoke, session.switch, session.update, ..."}
         actor_user_id: {type: string, nullable: true}
         actor_name: {type: string, nullable: true}
         target_user_id: {type: string, nullable: true}
@@ -3105,7 +3105,17 @@ paths:
     get: { security: [], summary: "The household's profiles, for the picker on the home network", description: "Without a token: the list on the home network; 404 from anywhere else (which says nothing about what exists); 401 under GOOGLE_AUTH_REQUIRED. With a token: the list on the home network, otherwise the caller's own profile only.", responses: { '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Profile' } } } } } } }
     post: { requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }, responses: { '201': { description: created } } }
   /profiles/{id}:
-    patch: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }, responses: { '200': { description: ok } } }
+    patch:
+      summary: Change a profile (one's own; anyone's with users.manage)
+      description: >-
+        name renames the person behind the profile, on their user too (display_name), so Who's watching, the
+        profile menu and Users all show it. It is trimmed, inner whitespace collapsed, 1 to 40 characters (400
+        invalid_name), and no other profile in the household may already have it, ignoring case (409
+        name_taken). Sending the profile's current name back changes nothing and is never refused. Only an owner
+        renames an owner (403 owner_required). Sign-in identities (Google, Plex, a username) never change.
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }
+      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Profile' } } } }, '400': { description: invalid_name }, '403': { description: "permission_denied | owner_required" }, '409': { description: name_taken } }
     delete: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '204': { description: ok } } }
   /profiles/{id}/pin:
     put: { summary: "Set or clear a profile's PIN (the older route; see PUT /users/{id}/pin for the rule on changing one's own)", parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: { content: { application/json: { schema: { type: object, properties: { pin: {type: string, nullable: true}, kind: {type: string, enum: [pin, arrows, password], writeOnly: true, description: "Which kind of secret pin is. pin: 4 to 8 digits. arrows: a D-pad pattern of 4 to 8 arrows sent as keypad digits (up 2, left 4, right 6, down 8). password: 6 to 64 characters, taken exactly as typed. Anything else is refused (400 invalid_pin). Wins over arrows; absent, arrows decides."}, arrows: {type: boolean, default: false, writeOnly: true, description: "Older clients: the same as kind arrows. The PIN was chosen as a D-pad arrow pattern and is sent as the keypad digits of its arrows: up 2, left 4, right 6, down 8. Any other digit is refused (400 invalid_pin)."}, current_pin: {type: string, nullable: true, writeOnly: true, maxLength: 64, description: "the current secret, whatever its kind"}, current_password: {type: string, nullable: true, writeOnly: true, maxLength: 256} } } } } }, responses: { '204': { description: ok } } }
@@ -3636,10 +3646,12 @@ paths:
       description: >-
         Nobody changes their own role, grants, denials or limits (403 self_edit). Only an owner assigns the
         Owner role, grants users.manage / sources.manage / system.manage, or changes an owner (403
-        owner_required). The last active owner cannot be demoted (409 last_owner).
+        owner_required). The last active owner cannot be demoted (409 last_owner). name follows the rules of
+        PATCH /profiles/{id} (400 invalid_name, 409 name_taken); a new name or avatar alone does not make the
+        user's tokens stale.
       parameters: [{name: id, in: path, required: true, schema: {type: string}}]
-      requestBody: { content: { application/json: { schema: { type: object, properties: { name: {type: string}, avatar: {type: string, nullable: true}, role_id: {type: string}, grants: {type: array, items: {$ref: '#/components/schemas/Permission'}}, denials: {type: array, items: {$ref: '#/components/schemas/Permission'}}, limits: {$ref: '#/components/schemas/LimitsInput'}, on_shared_devices: {type: boolean, nullable: true, description: "null follows the role"}, plex_account_linked: {type: boolean, description: "This user is the owner of the Plex account behind the server's Plex token. At most one user: setting it on one clears it on the others (each change is audited)"} } } } } }
-      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/UserDetail' } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: {type: string, minLength: 1, maxLength: 40, description: "display name, also the profile's name"}, avatar: {type: string, nullable: true}, role_id: {type: string}, grants: {type: array, items: {$ref: '#/components/schemas/Permission'}}, denials: {type: array, items: {$ref: '#/components/schemas/Permission'}}, limits: {$ref: '#/components/schemas/LimitsInput'}, on_shared_devices: {type: boolean, nullable: true, description: "null follows the role"}, plex_account_linked: {type: boolean, description: "This user is the owner of the Plex account behind the server's Plex token. At most one user: setting it on one clears it on the others (each change is audited)"} } } } } }
+      responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/UserDetail' } } } }, '400': { description: invalid_name }, '409': { description: "name_taken | last_owner" } }
     delete:
       summary: Remove a user and their viewer state (users.manage)
       parameters: [{name: id, in: path, required: true, schema: {type: string}}]

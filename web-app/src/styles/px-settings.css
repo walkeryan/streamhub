@@ -1,6 +1,7 @@
-/* Settings on a TV (Settings.tsx): the sections, grouped, in a dark panel on the left; the open section in a
-   second panel beside it. Rows read as label on the left, value or switch on the right; the row in focus is a
-   white pill with dark text. The phone keeps its chip tabs. */
+/* Settings on a TV, a desktop or a landscape tablet (Settings.tsx): the sections, grouped, in a dark panel on the
+   left; the open section in a second panel beside it. Rows read as label on the left, value or switch on the right;
+   the row in focus is a white pill with dark text. A phone, a portrait tablet and an unfolded foldable stack them
+   instead (.px-set-m, at the end of this file). */
 .px-settings { position: relative; gap: 0; padding-top: 0.6rem; }
 /* the panes start under the fixed clock (ds/clock.css), which would otherwise sit on the right pane's corner */
 @media (min-width: 721px) { .main .px-settings { padding-top: 2.6rem; } }
@@ -71,9 +72,11 @@
 .px-svc.fx[data-focused='true'][aria-checked='true'] .px-svc-box { box-shadow: none; }
 @media (hover: hover) { .px-svc:not([data-focused='true']):hover { background: color-mix(in srgb, var(--t-text) 18%, transparent); } }
 
-/* a setting with choices reads as one row: its name on the left, the choices on the right, the note under it */
-.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 1.2rem; row-gap: 0.2rem; }
-.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips) > :not(.acct-kicker):not(.acct-chips) { grid-column: 1 / -1; }
+/* a setting with a few choices reads as one row: its name on the left, the choices on the right, the note under it.
+   A long run of choices (Home rows' "Add from Movies") keeps its name above them: beside them the name would be
+   squeezed into a sliver and run into the chips. */
+.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips):not(:has(> .acct-chips > :nth-child(5))) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 1.2rem; row-gap: 0.2rem; }
+.px-set-pane .acct-field:has(> .acct-kicker + .acct-chips):not(:has(> .acct-chips > :nth-child(5))) > :not(.acct-kicker):not(.acct-chips) { grid-column: 1 / -1; }
 .px-set-pane .acct-kicker { font-size: 0.98rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--t-text); }
 .px-set-pane .acct-small { color: var(--px-dim); }
 .px-set-pane .theme-card.fx[data-focused='true'] { outline-color: var(--px-fill); box-shadow: 0 0 1.1rem color-mix(in srgb, var(--px-fill) 28%, transparent); transform: none; }
@@ -109,3 +112,89 @@
 @media (max-width: 720px) {
   .px-ma-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
 }
+
+/* ---------- a tablet held in landscape (html[data-layout='tablet'][data-nav='side']): still two panes ----------
+   The side navigation already takes 236 px, so the list of sections is narrower and the open one has the room.
+   No clock on a tablet, so no room is kept for one. */
+html[data-layout='tablet'] .main .px-settings { padding-top: 0.5rem; }
+html[data-layout='tablet'] .px-set-cols { grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
+html[data-layout='tablet'] .px-set-nav { padding: 18px 10px 12px; }
+html[data-layout='tablet'] .px-set-head { margin-left: 12px; font-size: 22px; }
+html[data-layout='tablet'] .px-set-group-head { margin-left: 12px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
+html[data-layout='tablet'] .px-set-item { min-height: 44px; padding: 0 12px 0 16px; font-size: 16px; }
+html[data-layout='tablet'] .px-set-pane { padding: 20px 24px 28px; }
+html[data-layout='tablet'] .px-set-title { font-size: 22px; }
+html[data-layout='tablet'] .px-set-pane .acct-note, html[data-layout='tablet'] .px-set-pane .acct-small { font-size: max(0.86rem, 14px); }
+html[data-layout='tablet'] .px-set-pane .acct-kicker { font-size: 16px; }
+html[data-layout='tablet'] .px-set-pane .ds-section-head :is(h2, h3) { font-size: 17px; }
+
+/* ---------- touch screens (html[data-layout] phone or tablet): every account screen and its dialogs ----------
+   Settings, Users, a person, Sources. Anything a finger presses is at least 44 px; text is no smaller than reads
+   comfortably; a text field is 16 px so iOS does not zoom into it. The TV and desktop sizes are left as they are. */
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) {
+  --ctl-sm: 44px; --ctl-md: 48px; --chip-h: 44px;
+  --fs-body: max(0.9rem, 15px); --fs-meta: max(0.8rem, 14px); --fs-small: max(0.75rem, 13px); --fs-micro: max(0.7rem, 12px);
+  --text-body: max(1rem, 16px); --text-label: max(0.8125rem, 14px);
+}
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) :is(.btn, .btn.btn-chip) { min-height: 44px; }
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) .btn.btn-chip.btn-icon { width: 44px; }
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) .field { min-height: 48px; }
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) :is(input, select, textarea) { font-size: max(16px, 1rem); }
+html:is([data-layout='phone'], [data-layout='tablet']) :is(.acct-page, .dialog) :is(.toggle, .acct-row) { min-height: 52px; }
+html:is([data-layout='phone'], [data-layout='tablet']) .acct-page .acct-kicker { font-size: var(--fs-small); }
+html:is([data-layout='phone'], [data-layout='tablet']) .acct-page .acct-chips { gap: 8px; }
+/* a person's name and the way to change it, side by side while they fit */
+.ud-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.9rem; min-width: 0; }
+.ud-name-row .ud-name { min-width: 0; overflow-wrap: anywhere; }
+/* Settings, Profile: the name field and its Save, on one line while there is room */
+.acct-name > .field { flex: 1 1 14rem; max-width: 26rem; }
+
+/* ---------- Stacked: a phone, a portrait tablet, an unfolded foldable (.px-set-m) ----------
+   The sections are a page of grouped rows, as a phone's own settings are: an icon, the name, what is chosen now,
+   and a chevron. A tap opens the section full width under a header with a back arrow. One column throughout:
+   anything that sits side by side on a wide screen stacks here. */
+.px-set-m { width: 100%; max-width: 720px; margin-inline: auto; gap: 20px; padding-bottom: 2rem; }
+.px-m-title { margin: 4px 0 0 4px; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.px-m-groups { display: flex; flex-direction: column; gap: 24px; }
+.px-m-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.px-m-group-head { margin: 0 0 0 16px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
+.px-m-card { border-radius: 14px; background: var(--glass-tint); border: 1px solid var(--glass-line); overflow: hidden; }
+.px-m-row {
+  position: relative; display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 6px 14px 6px 12px;
+  font-size: 16px; font-weight: 600; color: var(--t-text); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.px-m-row + .px-m-row::before { content: ''; position: absolute; top: 0; left: 58px; right: 0; border-top: 1px solid var(--glass-line); }
+.px-m-ico {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px;
+  background: color-mix(in srgb, var(--t-accent) 18%, transparent); color: var(--t-accent);
+}
+.px-m-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-m-value { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; color: var(--t-text-muted); }
+.px-m-chev { flex: none; color: var(--t-text-muted); }
+.px-m-row:active { background: var(--glass-tint-hi); }
+@media (hover: hover) { .px-m-row:hover { background: var(--glass-tint-hi); } }
+/* a keyboard on a tablet still sees where it is; a finger sees nothing (core.css) */
+.px-m-row.fx[data-focused='true'] { transform: none; outline: none; background: color-mix(in srgb, var(--t-accent) 12%, var(--glass-tint)); box-shadow: inset 0 0 0 2px var(--t-focus-ring); }
+html[data-input='touch'] .px-m-row.fx[data-focused='true'] { background: none; box-shadow: none; }
+
+/* one section: a header that stays at the top with the way back, then the section's cards */
+.px-m-head {
+  position: sticky; top: var(--bar-h, 0px); z-index: 6; display: flex; align-items: center; gap: 10px; min-height: 56px;
+  margin-block: -8px -4px; padding-block: 4px;
+  transition: background-color var(--dur-base) var(--ease), box-shadow var(--dur-base) var(--ease);
+}
+/* clear over the top of the page; once the section scrolls under it, solid from edge to edge */
+html[data-scrolled] .px-m-head { background: var(--t-bg); box-shadow: 0 0 0 100vmax var(--t-bg), 0 1px 0 100vmax var(--surface-edge); clip-path: inset(0 -100vmax -1px); }
+.px-m-back { flex: none; }
+.px-m-head-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
+.px-set-m .acct-body { max-width: none; gap: 16px; }
+.px-set-m .acct-group { min-width: 0; }
+.px-set-m .acct-note { max-width: none; }
+/* labelled facts (Previews & intros) put the label over its value */
+.px-set-m .px-ma-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+/* streaming services: one to a row on a phone, two from a tablet up */
+@media (max-width: 540px) { .px-set-m .px-svc-list { grid-template-columns: minmax(0, 1fr); } }
+.px-set-m .px-svc { min-height: 52px; }
+/* keys and other fields with a button: the field takes the line, the buttons go under it when it is full */
+.px-set-m .acct-actions > div[style] { flex: 1 1 14rem; }

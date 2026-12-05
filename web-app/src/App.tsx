@@ -43,6 +43,7 @@ import { PlayOnHost } from './cast/PlayOnHost'
 const Sports = lazy(() => import('./screens/Sports').then((m) => ({ default: m.Sports })))
 const ForYou = lazy(() => import('./screens/ForYou').then(m => ({ default: m.ForYou })))
 const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })))
+const SettingsAlias = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SettingsAlias })))
 // watch rooms and recordings
 const RoomScreen = lazy(() => import('./screens/Room').then((m) => ({ default: m.RoomScreen })))
 const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
@@ -206,6 +207,7 @@ export function App() {
             <Route path="users" element={<Users />} />
             <Route path="users/:id" element={<UserDetail />} />
             <Route path="settings" element={<Settings />} />
+            <Route path="settings/:section" element={<SettingsAlias />} />
             <Route path="pair" element={<Pair />} />
             <Route path="recordings" element={<Recordings />} />
             <Route path="*" element={<Navigate to="/" replace />} />

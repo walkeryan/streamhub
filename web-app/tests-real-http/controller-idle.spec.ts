@@ -106,6 +106,8 @@ test('paired receiver accepts a phone, plays remotely, and reports transport sta
     const personalSettings = async () => {
       await page.getByRole('button', { name: 'More', exact: true }).click()
       await page.getByRole('link', { name: 'Settings', exact: true }).click()
+      // On a phone Settings opens on its list of sections; Profile holds the TV controls.
+      await page.getByTestId('tab-profiles').click()
       await expect(page.getByTestId('profile-tv-controls')).toBeVisible()
     }
     await personalSettings()

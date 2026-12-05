@@ -44,6 +44,8 @@ from app.services.permissions import (
 log = logging.getLogger(__name__)
 
 STATUSES = ("pending", "active", "suspended")
+# A person's name as everyone in the household sees it (Who's watching, the profile menu, Users).
+NAME_MAX = 40
 # How recent a sign-in still counts as proof of who is holding the device.
 FRESH_SIGN_IN_S = 10 * 60
 
@@ -53,6 +55,16 @@ def audit(
 ) -> None:
     """Queue one audit row in the caller's transaction. Never pass a secret, a token or a PIN."""
     s.add(AuditLog(actor_user_id=actor_user_id or None, action=action, target_user_id=target_user_id, detail=detail))
+
+
+def clean_name(raw: Any) -> str:
+    """A display name as stored: trimmed, inner runs of whitespace made one space, 1 to NAME_MAX long."""
+    name = " ".join(str(raw or "").split())
+    if not name:
+        raise ServiceError("Enter a name", code="invalid_name")
+    if len(name) > NAME_MAX:
+        raise ServiceError(f"A name can be at most {NAME_MAX} characters", code="invalid_name")
+    return name
 
 
 def validate_pin(pin: str) -> str:
@@ -574,10 +586,7 @@ class UsersService:
                     profile.kids = new_role.id == "kid"
                 role = new_role
             if patch.get("name") is not None:
-                name = str(patch["name"]).strip()[:64]
-                if not name:
-                    raise ServiceError("name is required", code="invalid_name")
-                user.display_name = profile.name = name
+                await self._rename(s, actor, user, profile, patch["name"])
             if "avatar" in patch:
                 profile.avatar = patch["avatar"]
             if "on_shared_devices" in patch:
@@ -586,7 +595,10 @@ class UsersService:
             if patch.get("plex_account_linked") is not None:
                 await self._link_plex(s, actor, user, bool(patch["plex_account_linked"]), is_owner)
             after = _snapshot(user)
-            self._changed(user, profile, role)
+            # The version tracks access (role, overrides, limits, status, shared devices). A new name or
+            # picture is not access: bumping it would only make everyone's tokens refresh for nothing.
+            if patch.keys() - {"name", "avatar"}:
+                self._changed(user, profile, role)
             if before["role_id"] != after["role_id"]:
                 audit(s, actor.user_id, "user.role_change", user.id, before=before["role_id"], after=after["role_id"])
             access_before = {k: before[k] for k in ("grants", "denials", "limits")}
@@ -598,6 +610,36 @@ class UsersService:
                 audit(s, actor.user_id, "user.update", user.id, fields=profile_fields)
             await s.commit()
         return await self.get(user_id)
+
+    async def rename_profile(self, actor: Any, profile_id: str, raw: Any) -> None:
+        """Rename the person behind a profile: their own name, or anyone's for a user manager. An
+        owner is only renamed by an owner. Sign-in identities (Google, Plex, a username) stay as they are."""
+        async with self._db.session() as s:
+            profile = await s.get(Profile, profile_id)
+            if profile is None:
+                raise NotFound("profile not found")
+            user = await ensure_user(s, profile)
+            if profile_id != getattr(actor, "profile_id", None):
+                if "users.manage" not in getattr(actor, "permissions", ()):
+                    raise PermissionDenied(["users.manage"])
+                self._owner_only(await self._actor_is_owner(s, actor), user)
+            await self._rename(s, actor, user, profile, raw)
+            await s.commit()
+
+    @staticmethod
+    async def _rename(s: AsyncSession, actor: Any, user: User, profile: Profile, raw: Any) -> None:
+        """Set the one name a person goes by on both their user and their profile. Names tell people
+        apart on Who's watching, so no two profiles share one (ignoring case)."""
+        if str(raw or "").strip() == profile.name == user.display_name:
+            return  # unchanged (a client that sends the whole profile back with each change)
+        name = clean_name(raw)
+        others = (await s.execute(select(Profile.name).where(Profile.id != profile.id))).scalars()
+        if any(" ".join((other or "").split()).casefold() == name.casefold() for other in others):
+            raise Conflict(f"Someone in this household is already called {name}", code="name_taken")
+        before = user.display_name
+        user.display_name = profile.name = name
+        if before != name:
+            audit(s, getattr(actor, "user_id", None), "user.rename", user.id, before=before, after=name)
 
     async def _link_plex(self, s: AsyncSession, actor: Any, user: User, linked: bool, is_owner: bool) -> None:
         """Say whose Plex account the server's Plex token belongs to. One user at most: linking

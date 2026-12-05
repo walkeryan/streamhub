@@ -117,6 +117,8 @@ test('phone: Back goes back through the pages, then says no at home (the app goe
 test('phone: Settings offers Watch on a TV and the app\'s own settings, not phone control of this device', async ({ browser }) => {
   const { context, page } = await open(browser, PHONE_PORTRAIT)
   await page.goto('/settings')
+  // A phone's Settings opens on its list of sections; the TV controls are in Profile.
+  await page.getByTestId('tab-profiles').click()
   const panel = page.getByTestId('profile-tv-controls')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('Watch on a TV')

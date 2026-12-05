@@ -175,6 +175,37 @@ const profileOf = (db: Db, id: string | null | undefined) => {
   return base && user ? { ...base, name: user.display_name, avatar: user.avatar ?? null, ...secretOf(user) } : base
 }
 
+/** Why the hub would refuse this new name for profile `id` (PATCH /profiles/{id}, PATCH /users/{id}), or null. */
+const nameRefused = (db: Db, id: string | null | undefined, name: string) => {
+  if (!name) return error(400, 'invalid_name', 'Enter a name')
+  if (name.length > 40) return error(400, 'invalid_name', 'A name can be at most 40 characters')
+  const others = [...profiles.map((p) => p.id), ...db.profiles.map((p) => p.id)].filter((p) => p !== id).map((p) => profileOf(db, p)?.name ?? '')
+  if (others.some((n) => n.trim().toLowerCase() === name.toLowerCase())) return error(409, 'name_taken', `Someone in this household is already called ${name}`)
+  return null
+}
+const cleanName = (raw: unknown) => String(raw ?? '').trim().replace(/\s+/g, ' ')
+/** PATCH /profiles/{id} with a name: the person's name, on their user too, checked as the hub checks it. A refusal,
+ *  or null once renamed (or when the name is the one it already has). */
+export function renameProfile(request: Request, id: string, raw: unknown): Response | null {
+  const db = load()
+  const current = profileOf(db, id)?.name
+  if (String(raw ?? '').trim() === current) return null
+  const name = cleanName(raw)
+  const refused = nameRefused(db, id, name)
+  if (refused) return refused
+  const user = db.users.find((u) => u.profile_id === id)
+  const caller = callerOf(db, request)
+  if (caller && caller.profile_id !== id && !permissionsOf(db, caller).includes('users.manage')) return error(403, 'forbidden', 'Missing permission', { missing: ['users.manage'] })
+  if (user) {
+    audit(db, caller, 'user.rename', user, { before: user.display_name, after: name })
+    user.display_name = name
+    const stored = db.profiles.find((p) => p.id === id)
+    if (stored) stored.name = name
+    save(db)
+  }
+  return null
+}
+
 /** A profile the three fixtures do not list: a user approved, invited or added while the mock ran. */
 export const mockProfile = (id: string): Profile | undefined => profileOf(load(), id)
 /** What GET /profiles lists: the fixtures, plus the caller's own when they are someone else. */
@@ -630,7 +661,14 @@ export const peopleHandlers = [
       if (before !== role.id) audit(db, me, 'user.role_change', u, { before, after: role.id })
       else audit(db, me, 'user.access_change', u, { after: { grants: u.grants, denials: u.denials, limits: u.limit_overrides } })
     }
-    if (typeof body.name === 'string' && body.name.trim()) u.display_name = body.name.trim().slice(0, 64)
+    if (typeof body.name === 'string' && cleanName(body.name) !== u.display_name) {
+      const refused = nameRefused(db, u.profile_id, cleanName(body.name))
+      if (refused) return refused
+      audit(db, me, 'user.rename', u, { before: u.display_name, after: cleanName(body.name) })
+      u.display_name = cleanName(body.name)
+      const base = profiles.find((p) => p.id === u.profile_id)
+      if (base) base.name = u.display_name
+    }
     if ('avatar' in body) u.avatar = (body.avatar as string | null) ?? null
     if ('on_shared_devices' in body) u.shared_override = body.on_shared_devices === null ? null : !!body.on_shared_devices
     // One Plex account, so one linked user: linking this one unlinks whoever had it.
