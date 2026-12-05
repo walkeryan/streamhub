@@ -78,3 +78,10 @@ test('buffer entry requires a compatible TV and a recording can explicitly start
     { v: 2, kind: 'title', id: 'ch:local:25', buffer_at: at })
   assert.equal(titlePlay('/play/rec%3A25?recording_start=1', noConsent).start_position_ms, 0)
 })
+
+test('a title that keeps focus is passed to prepare() as a title envelope; nothing else is', async () => {
+  const { prepareMessage } = await import('../src/shellProtocol.ts')
+  assert.deepEqual(JSON.parse(prepareMessage('tmdb:movie:603')), { v: 1, kind: 'title', id: 'tmdb:movie:603' })
+  assert.deepEqual(JSON.parse(prepareMessage('lib:plex:72', 'plex-home')), { v: 1, kind: 'title', id: 'lib:plex:72', source_id: 'plex-home' })
+  for (const id of ['ch:bbc1', 'rec:1', '', 'lib:', 'tmdb:movie:1 2', `lib:${'x'.repeat(600)}`]) assert.equal(prepareMessage(id), null, id)
+})
