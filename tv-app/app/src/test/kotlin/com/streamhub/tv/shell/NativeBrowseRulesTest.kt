@@ -8,9 +8,15 @@ import org.junit.Test
 
 /** The rules around native browsing: its default, which web routes it may open, when Back returns to it. */
 class NativeBrowseRulesTest {
-    @Test fun nativeBrowsingIsOnByDefaultOnlyForANewInstall() {
-        assertTrue(nativeBrowseDefault(hasServer = false))
-        assertFalse(nativeBrowseDefault(hasServer = true))
+    @Test fun nativeBrowsingIsOnForEveryTvUnlessThePersonTurnedItOff() {
+        // A new install, and an existing one that never stored the setting.
+        assertTrue(nativeBrowseOn(stored = null, explicit = false))
+        // 1.7 stored off by itself for installs that already had a server: those browse natively now.
+        assertTrue(nativeBrowseOn(stored = false, explicit = false))
+        assertTrue(nativeBrowseOn(stored = true, explicit = false))
+        // A choice made in TV settings stands.
+        assertFalse(nativeBrowseOn(stored = false, explicit = true))
+        assertTrue(nativeBrowseOn(stored = true, explicit = true))
     }
 
     @Test fun onlyTheWebAppsOwnPathsCanBeOpened() {

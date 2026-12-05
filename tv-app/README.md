@@ -263,18 +263,51 @@ up by reflection (`EXTENSION_RENDERER_MODE_ON`); check FFmpeg's licence for your
 :core:player            StreamHubPlayer (Media3) · MediaItemMapper · VideoSurface · StreamRefusalErrors
 :feature:onboarding     legal notice → server address → device-code pairing
 :feature:player         full-screen player overlays; watch-room mode; stream refusals
-:feature:browse         native browsing (Home tabs, title, person, library pages; icon rail + menu)
+:feature:browse         native browsing (Home tabs, title, person, library, Search, Live TV; icon rail + menu)
 ```
 
 ### Native browsing
 
-With "Native browsing" on (TV settings → Browsing; on by default for new installs only), `MainActivity`
-shows `feature/browse`'s `BrowseHost` over the WebView instead of the web app's pages: Home (Home, For
-You, Popular tabs with the hero and rows), title pages with More Actions, seasons and cast, person pages
-and the Movies / TV Shows libraries. Everything else (Search, My List, Live TV, Sports, Recordings,
-Requests, Settings, profiles, watch together) opens the already-loaded web app at its route over native
-browsing; Back to where it started returns to the native screen. Play goes through the same
-`ShellViewModel.play` path as the web bridge.
+With "Native browsing" on (TV settings → Browsing), `MainActivity` shows `feature/browse`'s `BrowseHost`
+over the WebView instead of the web app's pages: Home (Home, For You, Popular tabs with the hero and
+rows), title pages with More Actions, seasons and cast, person pages, the Movies / TV Shows libraries,
+Search and Live TV. Everything else (My List, Sports, Recordings, Requests, Settings, profiles, watch
+together, and a programme's recording options beyond Record) opens the already-loaded web app at its
+route over native browsing; Back to where it started returns to the native screen. Play goes through
+the same `ShellViewModel.play` path as the web bridge.
+
+Since 1.8 native browsing is on for every TV. Only a choice made in TV settings from 1.8 on is kept
+(`native_browse_chosen`); the value 1.7 stored by itself on the first start (off for installs that
+already had a server) is not, so those TVs browse natively after the update (`nativeBrowseOn`).
+
+**Search** (`SearchScreen`, `SearchViewModel`): the letter and digit keyboard with Space, Delete and
+Clear, the mic (Android's speech recognizer, the same `VoiceSearch` the web app's field uses: its
+events go to native Search while it is in front), recent searches kept per profile on the TV (Remove,
+Clear), Popular Searches until something is typed. Each query is asked 250 ms after the last key, a
+newer one cancels an older one, first without and then with the metadata provider (titles, people);
+results are rows of On TV, Channels, Movies, TV Shows and People. A title or person opens its native
+page, a channel plays. The remote's search key and the system search request open native Search and
+start listening.
+
+**Live TV** (`LiveScreen`, `LiveViewModel`): Guide, What's On and Channels. The guide is a time grid
+(channels down, half hours across, 12 hours from the current half hour) beside the channel groups
+(All, Favorites, the provider's top-level groups), with the now-line and a hero for the selected
+programme. The grid is one focus stop that moves its own selection, so a run of presses never waits
+on composition; rows are a `LazyColumn` paged 50 channels at a time and share one horizontal offset,
+and only the programmes near the view are composed. OK on what is on now plays the channel; on a
+programme still to come it opens its details with Record (when the server records and the person may
+schedule). What's On is rows of wide cards of what is on now; Channels is a list.
+
+**Live preview** (`LivePreviewController`, `HubLivePreviewBackend`): once focus has rested 600 ms on
+what a channel has on now, a muted preview plays where the hero's art is, in a small player of its
+own (`PlayerFactory`, no audio focus, no progress reports, no reconnects). One at a time; it stops
+the moment focus moves, the screen is left or covered by the menu, or the app goes to the background,
+and its player is released with the screen. It resolves with `preview_only` (no progress session, no
+history), and the next preview names the channel just left in `replaces`, so the hub gives that
+source connection back at once. Nothing is asked for without the Live TV permission and IPTV allowance
+(`limits.iptv`) or while the player or mini player is up. A refusal is quiet: 401/403 turns previews off
+for the screen, 409/429/503 (stream or IPTV limit, source busy) pauses them for a minute, a channel
+that cannot be previewed is not tried again. OK on the previewed channel hands it to the player.
 
 Phone control keeps working: while native browsing shows, `shell/NativeCastReceiver.kt` runs the
 receiver loop (`/cast/receiver/sync`, `/cast/receiver/decision`) itself, the web app's

@@ -153,14 +153,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var controller: ShellWebController
     private val capabilities by lazy { DeviceCapabilities.json(this) }
 
-    private val speech by lazy { VoiceSearch(this) { state, words, error ->
-        sendToPage(miniPlayerScript(voiceEventJson(state, words, error)))
-    } }
+    private val speech by lazy { VoiceSearch(this, ::voiceEvent) }
+
+    /** What the speech recognizer reports goes to native Search while it is in front, else to the web app's search field. */
+    private fun voiceEvent(state: String, words: String? = null, error: String? = null) {
+        if (nativeShown && browseState.searching) when (state) {
+            "listening" -> browseState.listening()
+            "partial" -> browseState.heard(words.orEmpty(), final = false)
+            "final" -> browseState.heard(words.orEmpty(), final = true)
+            "error" -> browseState.voiceFailed(error)
+            else -> browseState.voiceIdle()
+        } else sendToPage(miniPlayerScript(voiceEventJson(state, words, error)))
+    }
     private var awaitingMic = false
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (awaitingMic) {
             awaitingMic = false
-            if (!granted) sendToPage(miniPlayerScript(voiceEventJson("error", error = "permission")))
+            if (!granted) voiceEvent("error", error = "permission")
             else if (vm.screen.value == ShellScreen.Web && controller.ready) speech.start()
         }
     }
@@ -170,12 +179,12 @@ class MainActivity : ComponentActivity() {
         if (command == VoiceCommand.Stop) {
             if (awaitingMic) {
                 awaitingMic = false
-                sendToPage(miniPlayerScript(voiceEventJson("idle")))
+                voiceEvent("idle")
             }
             speech.stop()
         } else if (!awaitingMic && !speech.listening) {
             if (!VoiceSearch.available(this)) {
-                sendToPage(miniPlayerScript(voiceEventJson("error", error = "unavailable")))
+                voiceEvent("error", error = "unavailable")
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 speech.start()
             } else {
@@ -423,7 +432,7 @@ class MainActivity : ComponentActivity() {
     /** The system's search request (some remotes' search key): StreamHub's own voice search. */
     override fun onSearchRequested(): Boolean {
         if (vm.screen.value != ShellScreen.Web || !controller.ready) return false
-        if (nativeShown) openWebRoute("/search")
+        if (nativeShown) browseState.openSearch()
         voice(VoiceCommand.Start)
         return true
     }
@@ -438,7 +447,7 @@ class MainActivity : ComponentActivity() {
         }
         // The remote's search keys, when the system passes them on: StreamHub's own voice search.
         if (VoiceSearch.isSearchKey(event.keyCode) && vm.screen.value == ShellScreen.Web && controller.ready) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (nativeShown) openWebRoute("/search"); voice(VoiceCommand.Start) }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (nativeShown) browseState.openSearch(); voice(VoiceCommand.Start) }
             return true
         }
         // The remote's play/pause and seek keys drive the mini player while it is up.
@@ -562,6 +571,9 @@ class MainActivity : ComponentActivity() {
                 openTvSettings = vm::openSettings,
                 openPhoneControl = { phoneControlOpen.value = true },
                 toggleFavorite = browseVm::toggleFavorite,
+                voice = { start -> voice(if (start) VoiceCommand.Start else VoiceCommand.Stop) },
+                // A guide preview never plays beside the player, nor while the app is in the background.
+                previewAllowed = { !playerOpen && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) },
             )
         }
         BrowseHost(actions, access, state = browseState, refreshKey = refresh)

@@ -77,12 +77,12 @@ data class MenuEntry(val id: String, val label: String, val icon: ImageVector, v
  */
 fun menuEntries(access: BrowseAccess): List<MenuEntry> = buildList {
     add(MenuEntry("my-list", "My List", Icons.Bookmark, MenuTarget.Web("/favorites")))
-    add(MenuEntry("search", "Search", Icons.Search, MenuTarget.Web("/search")))
+    add(MenuEntry("search", "Search", Icons.Search, MenuTarget.Native(Dest.Search)))
     add(MenuEntry("home", "Home", Icons.Home, MenuTarget.Native(Dest.Home())))
     add(MenuEntry("movies", "Movies", Icons.Film, MenuTarget.Native(Dest.Library("movies", "Movies")), "Libraries"))
     add(MenuEntry("shows", "TV Shows", Icons.Tv, MenuTarget.Native(Dest.Library("shows", "TV Shows")), "Libraries"))
     if (access.can("recordings.view")) add(MenuEntry("recordings", "Recordings", Icons.Record, MenuTarget.Web("/recordings"), "Libraries"))
-    if (access.can("watch.live")) add(MenuEntry("live", "Live TV", Icons.Live, MenuTarget.Web("/live"), "On StreamHub"))
+    if (access.can("watch.live")) add(MenuEntry("live", "Live TV", Icons.Live, MenuTarget.Native(Dest.Live), "On StreamHub"))
     if (access.can("watch.live")) add(MenuEntry("sports", "Sports", Icons.Trophy, MenuTarget.Web("/sports"), "On StreamHub"))
     add(MenuEntry("for-you", "For You", Icons.Star, MenuTarget.Native(Dest.Home(HomeTab.ForYou)), "On StreamHub"))
     if (access.can("requests.create")) add(MenuEntry("requests", "Requests", Icons.List, MenuTarget.Web("/requests"), "On StreamHub"))
@@ -103,6 +103,8 @@ fun profileEntries(access: BrowseAccess): List<MenuEntry> = buildList {
 internal fun currentEntryId(d: Dest): String = when (d) {
     is Dest.Home -> if (d.tab == HomeTab.ForYou) "for-you" else "home"
     is Dest.Library -> d.section
+    Dest.Search -> "search"
+    Dest.Live -> "live"
     else -> "home"
 }
 

@@ -1,6 +1,17 @@
 package com.streamhub.tv.feature.browse
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import com.streamhub.tv.core.data.model.BrowsePage
+import com.streamhub.tv.core.data.model.Channel
+import com.streamhub.tv.core.data.model.ChannelGroup
+import com.streamhub.tv.core.data.model.ChannelList
+import com.streamhub.tv.core.data.model.PlaybackDescriptor
+import com.streamhub.tv.core.data.model.PlaybackMode
+import com.streamhub.tv.core.data.model.Programme
+import com.streamhub.tv.core.data.model.SearchMatch
+import com.streamhub.tv.core.data.model.SearchResponse
+import java.time.Instant
 import com.streamhub.tv.core.data.model.CastMember
 import com.streamhub.tv.core.data.model.CrewMember
 import com.streamhub.tv.core.data.model.ForYouFeed
@@ -47,6 +58,56 @@ object Fixtures {
             resumePositionMs = if (tile.progressPct != null) 1_800_000 else 0,
         )
     }
+
+    val groups = listOf("News", "Sport", "Movies", "Kids", "Music").mapIndexed { i, n -> ChannelGroup("g$i", "src", n, 6, false) }
+    private val channelNames = listOf("Harbour One", "Northline News", "Field Sport", "Cinema Nine", "Little Lantern", "Tempo Music", "Atlas Docs", "Riverside", "Summit Sport 2", "Kitchen Table", "Night Owl", "Coastline")
+    private val shows = listOf("Morning Report", "The Long Match", "Harbour Lights", "Wild Coasts", "Evening Edition", "Studio Kitchen", "The Quiz Hour", "Night Drive", "Midweek Cinema", "Weather Watch", "Paper Planes", "Open Road")
+
+    fun channel(n: Int, now: Long = System.currentTimeMillis()) = Channel(
+        id = "ch:$n", sourceId = "src", number = 100 + n, name = channelNames[(n - 1) % channelNames.size] + if (n > channelNames.size) " ${n / channelNames.size + 1}" else "",
+        logo = null, group = groups[(n - 1) % groups.size].name,
+        now = programmes(n, now).firstOrNull { epochOf(it.start) <= now && epochOf(it.stop) > now },
+    )
+
+    /** A channel's day: programmes of 30, 60 or 90 minutes from an hour before [now]; every 7th channel has no guide. */
+    fun programmes(n: Int, now: Long): List<Programme> {
+        if (n % 7 == 0) return emptyList()
+        val out = ArrayList<Programme>()
+        var t = now - Math.floorMod(now, SLOT_MS) - 3_600_000L + (n % 3) * 15 * 60_000L - 30 * 60_000L
+        var i = 0
+        while (t < now + 14 * 3_600_000L) {
+            val len = listOf(30, 60, 90, 30, 60)[(n + i) % 5] * 60_000L
+            out += Programme(
+                id = "p:$n:$i", channelId = "ch:$n", start = Instant.ofEpochMilli(t).toString(), stop = Instant.ofEpochMilli(t + len).toString(),
+                title = shows[(n + i) % shows.size], category = listOf("News", "Sport", "Drama", "Documentary")[(n + i) % 4],
+                description = "A fictional programme for the guide's tests: its people, its place and what happens in it, in two lines or so.",
+                icon = "art://backdrop/${(n + i) % 40}",
+            )
+            t += len; i++
+        }
+        return out
+    }
+}
+
+/** The guide preview's player and resolve, faked: what was asked for and what plays. */
+class FakePreview : LivePreviewBackend {
+    val resolves = mutableListOf<Pair<String, String?>>()
+    var playing: String? = null
+    var plays = 0
+    var stops = 0
+    var disposed = false
+    var refuse: Exception? = null
+    var handoff = false
+    var onError: (() -> Unit)? = null
+    override suspend fun resolve(channelId: String, replaces: String?): PlaybackDescriptor {
+        resolves += channelId to replaces
+        refuse?.let { throw it }
+        return PlaybackDescriptor(channelId, if (handoff) PlaybackMode.HANDOFF else PlaybackMode.HLS, url = if (handoff) null else "https://hub.example/live/$channelId.m3u8", live = true)
+    }
+    override fun play(d: PlaybackDescriptor, onError: () -> Unit) { playing = d.id; plays++; this.onError = onError }
+    override fun stop() { playing = null; stops++; onError = null }
+    override fun dispose() { stop(); disposed = true }
+    @Composable override fun Surface(modifier: Modifier) {}
 }
 
 class FakeSource : BrowseSource {
@@ -61,4 +122,39 @@ class FakeSource : BrowseSource {
         Fixtures.recentRow.map { PersonCredit(it.id, it.title, "movie", it.year, it.poster, roles = listOf("Lead")) },
     )
     override suspend fun library(section: String, page: Int) = BrowsePage((Fixtures.recentRow + Fixtures.continueRow).map { it.copy(id = it.id + ":p$page") }, page, 60, hasMore = page < 2)
+
+    // Search.
+    val recent = mutableListOf("harbour", "cinder lake")
+    val searches = mutableListOf<Pair<String, Boolean>>()
+    private val catalogue = Fixtures.continueRow + Fixtures.recentRow + Fixtures.showsRow
+    override suspend fun search(q: String, discover: Boolean): SearchResponse {
+        searches += q to discover
+        val now = System.currentTimeMillis()
+        val titles = catalogue.filter { it.title.contains(q, ignoreCase = true) }
+        val channels = (1..12).map { Fixtures.channel(it, now) }.filter { it.name.contains(q, ignoreCase = true) }
+        return SearchResponse(results = titles, channels = channels, actors = if (discover) listOf(SearchMatch("person:1", "Ada Moreno"), SearchMatch("person:2", "Ravi Lund")).filter { q.length < 4 || it.name.contains(q, true) || titles.isNotEmpty() } else emptyList())
+    }
+    override suspend fun popularSearches() = Fixtures.recentRow
+    override suspend fun recentSearches(): List<String> = recent.toList()
+    override suspend fun saveRecentSearches(terms: List<String>) { recent.clear(); recent += terms }
+
+    // Live TV.
+    var channelCount = 30
+    override suspend fun channelGroups() = Fixtures.groups
+    override suspend fun channels(filter: LiveFilter, offset: Int, limit: Int, hasEpg: Boolean?): ChannelList {
+        val now = System.currentTimeMillis()
+        val all = (1..channelCount).map { Fixtures.channel(it, now) }
+            .filter { filter.group == null || it.group == filter.group }
+            .filter { !filter.favorites || it.number % 4 == 1 }
+            .filter { hasEpg != true || it.now != null }
+        return ChannelList(channels = all.drop(offset).take(limit), total = all.size, offset = offset, limit = limit)
+    }
+    override suspend fun epg(ids: List<String>, fromMs: Long, toMs: Long): Map<String, List<Programme>> {
+        val now = System.currentTimeMillis()
+        return ids.associateWith { id -> Fixtures.programmes(id.removePrefix("ch:").toInt(), now) }
+    }
+    var recordable = true
+    val recorded = mutableListOf<String>()
+    override suspend fun canRecord() = recordable
+    override suspend fun record(p: Programme): String? { recorded += p.id; return "scheduled" }
 }

@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -49,6 +50,13 @@ class BrowseScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val out = System.getProperty("streamhub.screenshots").orEmpty()
     private val source = FakeSource()
+    /** The preview's picture: a still drawn like the art (a live stream cannot play here). */
+    private val preview = object : LivePreviewBackend by FakePreview() {
+        private val still by lazy { art("art://backdrop/20", 520, 292).asImageBitmap() }
+        @androidx.compose.runtime.Composable override fun Surface(modifier: androidx.compose.ui.Modifier) {
+            androidx.compose.foundation.Image(still, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        }
+    }
 
     /** A title's art: two colours from its number, a soft light and a dark foot, the shape of a poster or a still. */
     private fun art(url: String, w: Int, h: Int): Bitmap {
@@ -71,12 +79,13 @@ class BrowseScreenshotTest {
 
     private fun press(key: Key) { rule.onNode(isFocused()).performKeyInput { pressKey(key) }; settle(400) }
 
-    private fun shoot(name: String, start: Dest = Dest.Home(), steps: () -> Unit = {}) {
+    private fun shoot(name: String, start: Dest = Dest.Home(), steps: (BrowseHostState) -> Unit = {}) {
         assumeTrue("screenshots only when -Pstreamhub.screenshots is given", out.isNotBlank())
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         // The page colour each title's art gives (palette is not run on drawn art here).
         (0..40).forEach { n -> ArtTint.put("art://backdrop/$n", Color(ArtTint.pageColourOf(android.graphics.Color.HSVToColor(floatArrayOf(((n * 47) % 360).toFloat(), 0.55f, 0.75f))))) }
-        val state = BrowseHostState(start)
+        val state = BrowseHostState()
+        if (start != Dest.Home()) state.navigator.push(start)
         rule.setContent {
             val inputMode = LocalInputModeManager.current
             LaunchedEffect(Unit) { inputMode.requestInputMode(InputMode.Keyboard) }
@@ -93,15 +102,15 @@ class BrowseScreenshotTest {
             ) {
                 StreamHubTheme(tokens = Tokens.themes.getValue(ThemeRepository.DEFAULT_THEME)) {
                     BrowseHost(
-                        BrowseActions(play = { _, _ -> }, openWeb = {}, openTvSettings = {}, openPhoneControl = {}),
+                        BrowseActions(play = { _, _ -> }, openWeb = {}, openTvSettings = {}, openPhoneControl = {}, voice = {}),
                         BrowseAccess("Alex", permissions = setOf("watch.live", "requests.create", "recordings.view")),
-                        state = state, source = source,
+                        state = state, source = source, preview = preview,
                     )
                 }
             }
         }
         settle(1_200)
-        steps()
+        steps(state)
         settle(1_200)
         val view = rule.activity.window.decorView
         val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
@@ -121,4 +130,15 @@ class BrowseScreenshotTest {
     @Test fun titleCast() = shoot("title-cast", Dest.Title(Fixtures.continueRow[0].id, Fixtures.continueRow[0])) { press(Key.DirectionDown) }
     @Test fun person() = shoot("person", Dest.Person(null, "Ada Moreno"))
     @Test fun library() = shoot("library", Dest.Library("movies", "Movies"))
+    @Test fun search() = shoot("search", Dest.Search)
+    @Test fun searchResults() = shoot("search-results", Dest.Search) { state ->
+        rule.runOnUiThread { state.heard("har", final = true) }
+        settle(1_000)
+        press(Key.DirectionRight)
+    }
+    @Test fun guide() = shoot("guide", Dest.Live) { settle(1_000) }
+    @Test fun guideLater() = shoot("guide-later", Dest.Live) { press(Key.DirectionDown); press(Key.DirectionRight); press(Key.DirectionRight) }
+    @Test fun whatsOn() = shoot("whats-on", Dest.Live) {
+        press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionCenter); settle(800); press(Key.DirectionDown)
+    }
 }

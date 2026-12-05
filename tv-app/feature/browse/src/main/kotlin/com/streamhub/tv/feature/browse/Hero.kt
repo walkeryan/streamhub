@@ -52,7 +52,14 @@ internal val NeutralTint = Color(0xFF1F2430)
  * the top-right fading into it to the left and below. Art and colour crossfade when [art] changes.
  */
 @Composable
-internal fun PageArt(art: String?, modifier: Modifier = Modifier, artWidth: Float = 0.68f, artHeight: Float = 0.74f) {
+internal fun PageArt(
+    art: String?,
+    modifier: Modifier = Modifier,
+    artWidth: Float = 0.68f,
+    artHeight: Float = 0.74f,
+    /** Drawn over the art, under the same fades (the guide's live preview). */
+    picture: (@Composable () -> Unit)? = null,
+) {
     val context = LocalContext.current
     val tint by produceState(ArtTint.cached(art) ?: NeutralTint, art) {
         ArtTint.of(context, art)?.let { value = it }
@@ -64,6 +71,7 @@ internal fun PageArt(art: String?, modifier: Modifier = Modifier, artWidth: Floa
                 AsyncImage(sized(url, 660.dp, 372.dp, fade = false), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
             }
         }
+        if (picture != null) Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(artWidth).fillMaxHeight(artHeight)) { picture() }
         // Fades: into the page colour to the left and below; a little darker under the type.
         Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(artWidth).fillMaxHeight(artHeight).background(Brush.horizontalGradient(0f to colour, 0.42f to colour.copy(alpha = 0.55f), 0.7f to Color.Transparent)))
         Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(artWidth).fillMaxHeight(artHeight).background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to colour)))

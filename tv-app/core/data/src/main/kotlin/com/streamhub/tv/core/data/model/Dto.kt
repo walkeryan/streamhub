@@ -390,6 +390,8 @@ data class SearchResponse(
     @SerialName("open_in_app") val openInApp: List<Tile> = emptyList(),
     val channels: List<Channel> = emptyList(),
     val programmes: List<SearchProgramme> = emptyList(),
+    /** People the metadata provider matched (asked for with `kinds=…,actor`). */
+    val actors: List<SearchMatch> = emptyList(),
     /**
      * Ids of the results metadata discovery added: the titles the hub's own search (`discover=false`)
      * does not list. Null from a server that does not name them.
@@ -458,10 +460,10 @@ data class SearchProgramme(
  * itself holds (its titles, channels and broadcasts) and answers at once; true also asks the
  * metadata provider, for titles only. [expand] names the sections wanted in full.
  */
-fun searchParameters(q: String, discover: Boolean, expand: Collection<String> = emptyList()): Map<String, String> = buildMap {
+fun searchParameters(q: String, discover: Boolean, expand: Collection<String> = emptyList(), people: Boolean = false): Map<String, String> = buildMap {
     put("q", q.trim().take(200))
     expand.filter { it in SEARCH_SECTIONS }.distinct().sorted().takeIf { it.isNotEmpty() }?.let { put("expand", it.joinToString(",")) }
-    if (discover) put("kinds", "movie,show") else put("discover", "false")
+    if (discover) put("kinds", if (people) "movie,show,actor" else "movie,show") else put("discover", "false")
 }
 
 /** The section names of GET /search (`order`, `sections`, `expand`). */
@@ -574,6 +576,13 @@ data class LanguageCount(val code: String, val name: String = code, val count: I
 @Serializable
 data class PlaybackRequest(
     val id: String,
+    /**
+     * A muted preview (the Live TV guide's): the server starts no progress session and no buffered
+     * history for it. Left out of every other request.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @SerialName("preview_only") val previewOnly: Boolean = false,
     @SerialName("source_id") val sourceId: String? = null,
     val client: String = "android_tv",
     @SerialName("catchup_programme_id") val catchupProgrammeId: String? = null,

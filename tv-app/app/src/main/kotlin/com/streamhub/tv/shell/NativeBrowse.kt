@@ -10,6 +10,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamhub.tv.core.data.api.StreamHubApi
 import com.streamhub.tv.core.data.auth.SessionStore
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import com.streamhub.tv.core.data.model.Favorite
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.repo.MeRepository
@@ -35,26 +37,30 @@ import javax.inject.Singleton
 private val Context.shellPrefs: DataStore<Preferences> by preferencesDataStore("shell_prefs")
 
 /**
- * Whether a fresh install browses natively. Existing installs keep the web app until "Native browsing"
- * is turned on in TV settings; either way the setting can be changed there at any time.
+ * Native browsing is on for every TV, new installs and existing ones alike, unless the person turned
+ * it off themselves in TV settings.
+ *
+ * Up to 1.7 the setting was stored the first time it was read (off for an install that already had a
+ * server), so a stored value alone does not say whether anyone chose it. From 1.8 a choice made in TV
+ * settings is marked as one ([explicit]); only that is respected, everything else browses natively.
  */
-const val NATIVE_BROWSE_DEFAULT_FOR_NEW_INSTALLS = true
-
-/** What [nativeBrowseDefault] decides the first time the setting is read: on for a new install only. */
-fun nativeBrowseDefault(hasServer: Boolean): Boolean = !hasServer && NATIVE_BROWSE_DEFAULT_FOR_NEW_INSTALLS
+fun nativeBrowseOn(stored: Boolean?, explicit: Boolean): Boolean = if (explicit && stored != null) stored else true
 
 /** The shell's own settings: native browsing, and per person whether phones may control this TV. */
 @Singleton
-class ShellPrefs @Inject constructor(@ApplicationContext private val context: Context, private val sessions: SessionStore) {
+class ShellPrefs @Inject constructor(@ApplicationContext private val context: Context) {
     private val nativeKey = booleanPreferencesKey("native_browse")
+    /** Set when the person changes native browsing in TV settings (1.8 on). */
+    private val nativeChosenKey = booleanPreferencesKey("native_browse_chosen")
     private fun phoneKey(profile: String) = booleanPreferencesKey("phone_control.$profile")
 
-    /** Native browsing on or off; decided once (see [nativeBrowseDefault]) and stored the first time it is read. */
-    val nativeBrowse: Flow<Boolean> = context.shellPrefs.data.map { it[nativeKey] }.map { stored ->
-        stored ?: nativeBrowseDefault(!sessions.current().serverUrl.isNullOrBlank()).also { setNativeBrowse(it) }
-    }.distinctUntilChanged()
+    /** Native browsing on or off (see [nativeBrowseOn]). */
+    val nativeBrowse: Flow<Boolean> = context.shellPrefs.data
+        .map { nativeBrowseOn(it[nativeKey], it[nativeChosenKey] == true) }
+        .distinctUntilChanged()
 
-    suspend fun setNativeBrowse(on: Boolean) { context.shellPrefs.edit { it[nativeKey] = on } }
+    /** The person's own choice, from TV settings. */
+    suspend fun setNativeBrowse(on: Boolean) { context.shellPrefs.edit { it[nativeKey] = on; it[nativeChosenKey] = true } }
 
     /** Null until set for [profile] on this TV (the web app's own choice is taken over then). */
     fun phoneControl(profile: String): Flow<Boolean?> = context.shellPrefs.data.map { it[phoneKey(profile)] }
@@ -83,7 +89,9 @@ class NativeBrowseViewModel @Inject constructor(
             is MeState.Absent -> ALL.filter { m.can(it) }.toSet()
             else -> setOf("watch.live", "requests.create")
         }
-        BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice)
+        // limits.iptv false: the server does not let this person stream Live TV, so the guide never previews.
+        val liveTv = (m as? MeState.Known)?.me?.limits?.get("iptv")?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() } != false
+        BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice, liveTv = liveTv)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BrowseAccess("Profile"))
 
     /** Phone control for the current person: null while unknown (not yet set on this TV). */

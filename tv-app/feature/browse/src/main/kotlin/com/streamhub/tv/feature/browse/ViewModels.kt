@@ -27,6 +27,7 @@ import javax.inject.Inject
 @InstallIn(SingletonComponent::class)
 abstract class BrowseModule {
     @Binds abstract fun source(repo: BrowseRepository): BrowseSource
+    @Binds abstract fun preview(backend: HubLivePreviewBackend): LivePreviewBackend
 }
 
 /** Home's sections, as the pills at its top. */
