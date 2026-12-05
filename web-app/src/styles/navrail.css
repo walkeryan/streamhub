@@ -65,3 +65,9 @@
 @media (min-width: 721px) { .nr-profile[aria-expanded='true']:not([data-focused='true']) { background: rgb(255 255 255 / 0.14); } }
 /* A backdrop that should run under the slim rail to the left edge (as .under-bar does for the top): it gives back the rail's width. */
 @media (min-width: 721px) { .under-rail { margin-left: calc(-1 * var(--nr-w)); } }
+/* A desktop browser (not the TV app, whose screen keeps the TV's safe area): the slim column is only as wide as its
+   icons need, and the page starts one ordinary gutter after it, at every window width, rather than a TV's
+   overscan margin after a wider column. */
+@media (min-width: 721px) {
+  html[data-layout='tv']:not([data-shell]) { --nr-w: 3.5rem; --safe-x: 1.75rem; }
+}

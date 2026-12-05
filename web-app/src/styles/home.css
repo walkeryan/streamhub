@@ -83,3 +83,9 @@
 }
 @media (min-width: 721px) { .main .page-pad > .page-tabs:first-child { margin-top: -1rem; } }
 @media (max-width: 720px) { .home-rows { margin-top: 1rem; } }
+/* A tablet's browser (html[data-layout='tablet']): the phone's stacked Home, at the tablet's size. Play and Details
+   are always shown: a finger has no Up to reach them. */
+html[data-layout='tablet'] .home-hero-actions { position: static; opacity: 1; margin-top: 0.6rem; }
+html[data-layout='tablet'] .home-hero-cast { opacity: 1 !important; }
+html[data-layout='tablet'] .home-hero-title { height: auto; min-height: 4.4rem; }
+html[data-layout='tablet'] .home-rows { margin-top: 1.25rem; }

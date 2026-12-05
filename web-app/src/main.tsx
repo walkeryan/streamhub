@@ -12,10 +12,13 @@ import { prefetchHome } from './api/hooks'
 import { startSpatialNavigation } from './nav/spatial'
 import { startGamepadNavigation } from './nav/gamepad'
 import { installShell } from './shell'
+import { installLayout } from './lib/layout'
 
 async function boot() {
   // Inside the Android TV app: its viewport, Back and token bridge. Nothing at all in a browser.
   installShell()
+  // Which navigation this screen wears: by its size and whether it is touched (lib/layout.ts).
+  installLayout()
   if (import.meta.env.VITE_MOCK === '1') {
     const { startMocks } = await import('./mocks/browser')
     await startMocks()

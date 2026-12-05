@@ -16,26 +16,26 @@ import { useSession } from '../store/session'
 import { useWho } from '../store/who'
 import { JoinRoomDialog } from '../room/JoinRoomDialog'
 
-interface Dest { to: string; label: string; icon: string; at?: string[]; needs?: Capability; testId: string }
+export interface Dest { to: string; label: string; icon: string; at?: string[]; needs?: Capability; testId: string }
 
-const MY_LIST: Dest = { to: '/favorites', label: 'My List', icon: 'bookmark', testId: 'nav-my-list' }
-const SEARCH: Dest = { to: '/search', label: 'Search', icon: 'search', testId: 'nav-search' }
-const HOME: Dest = { to: '/', label: 'Home', icon: 'home', at: ['/for-you'], testId: 'nav-home' }
+export const MY_LIST: Dest = { to: '/favorites', label: 'My List', icon: 'bookmark', testId: 'nav-my-list' }
+export const SEARCH: Dest = { to: '/search', label: 'Search', icon: 'search', testId: 'nav-search' }
+export const HOME: Dest = { to: '/', label: 'Home', icon: 'home', at: ['/for-you'], testId: 'nav-home' }
 /** Libraries: what the household's own sources hold. */
-const LIBRARIES: Dest[] = [
+export const LIBRARIES: Dest[] = [
   { to: '/browse/movies', label: 'Movies', icon: 'film', at: ['/browse/vod', '/discover/movies'], testId: 'nav-movies' },
   { to: '/browse/shows', label: 'TV Shows', icon: 'shows', at: ['/browse/series', '/discover/shows'], testId: 'nav-shows' },
   { to: '/recordings', label: 'Recordings', icon: 'record', needs: 'recordings', testId: 'nav-recordings' },
 ]
 /** On StreamHub: live channels and everything the hub adds on top of the libraries. */
-const ON_HUB: Dest[] = [
+export const ON_HUB: Dest[] = [
   { to: '/live', label: 'Live TV', icon: 'tv', at: ['/guide'], testId: 'nav-live-tv' },
   { to: '/sports', label: 'Sports', icon: 'trophy', needs: 'sports', testId: 'nav-sports' },
   { to: '/for-you', label: 'For You', icon: 'star', testId: 'nav-for-you' },
   { to: '/requests', label: 'Requests', icon: 'list', needs: 'requests', testId: 'nav-requests' },
 ]
 /** The profile row's submenu: who is watching and the household's own settings. */
-const PROFILE_MENU: Dest[] = [
+export const PROFILE_MENU: Dest[] = [
   { to: '/settings?tab=profiles', label: 'Profile', icon: 'user', testId: 'nav-profile-settings' },
   { to: '/sources', label: 'Sources', icon: 'source', needs: 'sources', testId: 'nav-sources' },
   { to: '/users', label: 'Users', icon: 'users', needs: 'users', testId: 'nav-users' },

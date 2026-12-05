@@ -131,6 +131,20 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   @media (max-width: 720px) { .rail { background: var(--t-surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 }
+/* Phone: a compact header over Home and its tabs (Rail.tsx PhoneTop): the wordmark, Watch on a TV, the profile. */
+.phone-top { display: none; }
+@media (max-width: 720px) {
+  .phone-top {
+    position: relative; z-index: 5; display: flex; align-items: center; gap: 0.125rem;
+    height: calc(3rem + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 0.5rem 0 1rem;
+  }
+  .phone-top-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.015em; color: var(--t-text); }
+  .phone-top-title b { color: var(--t-accent); font-weight: inherit; }
+  .phone-top-btn { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; border-radius: 999px; color: var(--t-text); -webkit-tap-highlight-color: transparent; }
+  .phone-top-btn svg { width: 1.4rem; height: 1.4rem; }
+  .phone-top-btn > span[aria-hidden] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--t-text) 22%, transparent); }
+  html:not([data-input='touch']) .phone-top-btn.fx[data-focused='true'] { outline: 2px solid var(--t-focus-ring); outline-offset: -2px; box-shadow: none; }
+}
 /* The More sheet: one row per place, the current one marked with the accent. */
 .menu-item { display: flex; align-items: center; gap: 0.875rem; min-height: 3rem; padding: 0 1rem; border-radius: var(--r-md); background: var(--glass-tint); border: 1px solid var(--glass-line); font-weight: 600; }
 .menu-item svg { flex: none; color: var(--t-text-muted); }
