@@ -6559,6 +6559,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/media_analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Background scrub previews and intro detection, as they stand (system.manage)
+         * @description Titles by state per kind (queued, running, fingerprinted: waiting for the rest of its season, done, skipped: the source has its own or the file cannot be opened here, failed: given up after three tries), the job running now, how episode audio is fingerprinted and the preview cache's use.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MediaAnalysisStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/request_manager": {
         parameters: {
             query?: never;
@@ -9714,6 +9753,40 @@ export interface components {
             home_shelves?: string[] | null;
             /** @description The entries of home_shelves that name no shelf of an enabled source right now. They are kept (the shelf may arrive with a later sync) and skipped by Home. Null for callers without system.manage. */
             readonly home_shelves_unknown?: string[] | null;
+            /** @description Default true. For files this server can open itself whose source offers no scrub previews (Jellyfin/Emby, VOD, a Plex file it has not analysed), a background job makes them with ffmpeg (one 320 px frame every 10 s from the key frames, at the lowest CPU and I/O priority, one job at a time, giving way to viewers on connection-limited sources) for titles played, in Continue Watching or recently added. They are served as the descriptor's usual thumbnails. Kept in a size-capped cache (PREVIEW_CACHE_MAX_MB, default 2048). */
+            scrub_previews?: boolean;
+            /** @description Default true. For episodes this server can open itself whose source marks no intro or credits, a background job fingerprints the audio of each episode's first 10 and last 5 minutes (chromaprint fpcalc when installed, else ffmpeg's band filters) and, per season, the stretch the episodes share becomes their intro and credits markers in the descriptor. */
+            intro_detection?: boolean;
+        };
+        MediaAnalysisKind: {
+            enabled: boolean;
+            /** @description titles by state: queued, running, fingerprinted, done, skipped, failed */
+            states: {
+                [key: string]: number;
+            };
+        };
+        MediaAnalysisStatus: {
+            /** @description ffmpeg is installed and files can be opened here */
+            available: boolean;
+            /** @enum {string} */
+            fingerprint: "chromaprint" | "bands";
+            previews: components["schemas"]["MediaAnalysisKind"];
+            intro: components["schemas"]["MediaAnalysisKind"];
+            running?: {
+                /** @enum {string} */
+                kind: "previews" | "intro";
+                title: string;
+                /** Format: date-time */
+                started_at: string;
+            } | null;
+            cache_bytes: number;
+            cache_max_bytes: number;
+            recent_failures: {
+                kind: string;
+                error?: string | null;
+                /** Format: date-time */
+                at?: string | null;
+            }[];
         };
         Disclaimer: {
             version: string;

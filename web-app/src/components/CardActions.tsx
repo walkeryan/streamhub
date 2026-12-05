@@ -123,7 +123,7 @@ export function MediaCardActions({ tile, className, cardKey, menuKey, items = []
       {children}
       <div className="media-card-menu">
         <OverflowMenu focusKey={`${menuKey}:button`} menuKey={menuKey} title={tile.title} label={`More actions for ${tile.title}`} tip={false} status={status} size="xs"
-          layout="fan" pointerOnly testId="media-card-actions" items={[...(playOn ? [playOn] : []), ...mediaItems, ...items, ...removal]} onOpenChange={setOpen} controls={menu} />
+          layout="fan" pointerOnly testId="media-card-actions" items={[...mediaItems, ...(playOn ? [playOn] : []), ...items, ...removal]} onOpenChange={setOpen} controls={menu} />
       </div>
     </CardActions>
     <Modal open={confirmRemove} onClose={() => setConfirmRemove(false)} title={tile.title}
