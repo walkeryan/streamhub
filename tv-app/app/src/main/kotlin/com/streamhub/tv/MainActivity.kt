@@ -713,6 +713,7 @@ class MainActivity : ComponentActivity() {
         val actions = remember {
             BrowseActions(
                 play = { id, start -> vm.play(ShellPlay.Title(PlaybackRequest(id), start)) },
+                playRequest = { request, start -> vm.play(ShellPlay.Title(request, start)) },
                 openWeb = ::openWebRoute,
                 openTvSettings = vm::openSettings,
                 openPhoneControl = { phoneControlOpen.value = true },

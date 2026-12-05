@@ -235,7 +235,8 @@ internal fun LiveContent(
     var digitJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val drawerOpen = details != null || panel != null || record.target != null || lineup.open
     fun openDetails(ch: Channel, cell: GuideCell?) { onFocusCell(ch, cell, false); onDetailsOpen(ch, cell); details = ch to cell }
-    fun backToView() { if (state.view == LiveView.Guide) gridFocus.requestFocusSafely() else memory.restore() }
+    val restore = rememberRestore(memory)
+    fun backToView() { if (state.view == LiveView.Guide) scope.launch { withFrameNanos { }; gridFocus.requestFocusSafely() } else restore() }
 
     Box(
         Modifier.fillMaxSize().testTag("live").onPreviewKeyEvent { e ->
@@ -276,7 +277,7 @@ internal fun LiveContent(
                 Groups(state, memory, Modifier.padding(start = GuideLook.GroupsStart, top = GuideLook.HeaderTop + 18.dp).focusRequester(groupsFocus),
                     onPick = { onFilter(it); gridFocus.requestFocusSafely() }, onRight = { gridFocus.requestFocusSafely() })
                 Guide(
-                    state, now, active && !drawerOpen, Modifier.padding(start = GuideLook.GridStart, top = GuideLook.HeaderTop),
+                    state, now, active, Modifier.padding(start = GuideLook.GridStart, top = GuideLook.HeaderTop),
                     gridFocus,
                     nowTick = nowTick,
                     onUp = { pills.requestFocusSafely() },
@@ -295,9 +296,9 @@ internal fun LiveContent(
                     onDetails = ::openDetails,
                 )
             }
-            LiveView.WhatsOn -> WhatsOn(state, now, memory, active && !drawerOpen, Modifier.padding(top = 252.dp), onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay,
+            LiveView.WhatsOn -> WhatsOn(state, now, memory, active, Modifier.padding(top = 252.dp), onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay,
                 onDetails = { c -> openDetails(c, c.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) }) })
-            LiveView.Channels -> ChannelList(state, now, memory, active && !drawerOpen, Modifier.padding(top = GuideLook.HeaderTop),
+            LiveView.Channels -> ChannelList(state, now, memory, active, Modifier.padding(top = GuideLook.HeaderTop),
                 onFilter = onFilter, onNear = onNear,
                 onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay,
                 onDetails = { c -> openDetails(c, c.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) }) },
@@ -317,8 +318,9 @@ internal fun LiveContent(
             )
         }
         when (panel) {
-            LivePanel.Options -> LiveOptionsDrawer(state, options, onLineup = { panel = null; options.onLineup() }, onClose = { panel = null; optionsButton.requestFocusSafely() })
-            LivePanel.Search -> LiveSearchDrawer(state.query, onSearch, onClose = { panel = null; searchButton.requestFocusSafely() })
+            // The panel traps focus while it is there: the button takes it back once it has gone.
+            LivePanel.Options -> LiveOptionsDrawer(state, options, onLineup = { panel = null; options.onLineup() }, onClose = { panel = null; scope.launch { focusSoon(optionsButton) } })
+            LivePanel.Search -> LiveSearchDrawer(state.query, onSearch, onClose = { panel = null; scope.launch { focusSoon(searchButton) } })
             null -> {}
         }
         if (lineup.open) LineupDrawer(lineup, lineupActions.copyWith(onClose = { lineupActions.onClose(); panel = LivePanel.Options }))
@@ -329,8 +331,13 @@ internal fun LiveContent(
         if (record.target != null) RecordDrawer(record, recordActions.copyWith(onClose = { recordActions.onClose(); backToView() }), state.canRecord, now)
         Toast(state.toast)
     }
-    BackHandler(enabled = active && details != null) { details = null; backToView() }
     if (state.view != LiveView.Guide) LaunchedEffect(Unit) { onFocusCell(null, null, false) }
+    // The Record panel closes itself once it has done its work: focus goes back to the page then too.
+    var recordOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(record.target != null) {
+        if (recordOpen && record.target == null) backToView()
+        recordOpen = record.target != null
+    }
 }
 
 /** The side panels Live TV opens from its toolbar. */
@@ -775,7 +782,7 @@ private fun WhatsOn(state: LiveState, now: Long, memory: FocusMemory, active: Bo
                 Text(row.title, style = Look.RowTitle, modifier = Modifier.padding(start = Look.ContentStart, bottom = 8.dp))
                 PivotScroll(Look.ContentStart) {
                     LazyRow(contentPadding = PaddingValues(start = Look.ContentStart, end = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.focusRestorer()) {
-                        items(row.channels, key = { it.id }) { c -> OnNowCard(c, now, Modifier.remembered(memory, "onnow/${row.id}/${c.id}").longOk { onDetails(c) }, onFocus, onPlay) }
+                        items(row.channels, key = { it.id }) { c -> OnNowCard(c, now, Modifier.remembered(memory, "onnow/${row.id}/${c.id}").cardMenuKeys({ onDetails(c) }, { onPlay(c) }), onFocus, onPlay) }
                     }
                 }
             }
@@ -825,7 +832,7 @@ private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active
                 val focused by source.collectIsFocusedAsState()
                 val ink = if (focused) Look.Ink else Color.White
                 Row(
-                    Modifier.fillMaxWidth().height(GuideLook.RowHeight).remembered(memory, "channel/${c.id}").longOk { onDetails(c) }.clip(RoundedCornerShape(4.dp))
+                    Modifier.fillMaxWidth().height(GuideLook.RowHeight).remembered(memory, "channel/${c.id}").cardMenuKeys({ onDetails(c) }, { onPlay(c) }).clip(RoundedCornerShape(4.dp))
                         .background(if (focused) Color.White else GuideLook.Cell)
                         .onFocusChanged { if (it.isFocused) { onFocus(c); onNear(i) } }
                         .clickable(source, null) { onPlay(c) }

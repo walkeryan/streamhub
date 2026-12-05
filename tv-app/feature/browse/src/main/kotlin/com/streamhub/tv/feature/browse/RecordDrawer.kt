@@ -19,7 +19,6 @@ import com.streamhub.tv.core.data.model.DvrAiring
 import com.streamhub.tv.core.data.model.RecordingStates
 import com.streamhub.tv.core.data.repo.recordingStateLabel
 import com.streamhub.tv.core.ui.components.ShTextField
-import com.streamhub.tv.core.ui.theme.LocalThemeTokens
 
 /** What the Record panel's buttons do; the screen's recorder answers them. */
 internal class RecordActions(
@@ -32,7 +31,9 @@ internal class RecordActions(
     val onPadBefore: () -> Unit = {},
     val onPadAfter: () -> Unit = {},
     val onClose: () -> Unit = {},
-)
+) {
+    fun copyWith(onClose: () -> Unit) = RecordActions(onOnce, onCancel, onSeries, onTeam, onKeyword, onPriority, onPadBefore, onPadAfter, onClose)
+}
 
 /** "Fri 8:00 PM" for an airing. */
 private fun stamp(iso: String): String {
@@ -55,7 +56,6 @@ internal fun RecordDrawer(
     watch: (@Composable ColumnScope.(FocusRequester?) -> Unit)? = null,
 ) {
     val t = ui.target ?: return
-    val tokens = LocalThemeTokens.current
     val first = remember(t) { FocusRequester() }
     var details by rememberSaveable(t.programmeId) { mutableStateOf(false) }
     var window by rememberSaveable(t.programmeId) { mutableStateOf(false) }
@@ -75,8 +75,8 @@ internal fun RecordDrawer(
     val conflict = ui.plan?.let(::conflictLine)
     // The first row: what is on is watched first; else stop or record.
     val watchFirst = watch != null && start <= now && stop > now
-    SideDrawer(t.title, a.onClose, first, subtitle = facts, tag = "record") {
-        ui.error?.let { DrawerNote(it, tokens.danger, Modifier.testTag("record:error")) }
+    SideDrawer(t.title, a.onClose, first, subtitle = facts, tag = "record", width = 360.dp, leftCloses = false) {
+        ui.error?.let { DrawerNote(it, Danger, Modifier.testTag("record:error")) }
         if (watch != null) watch(if (watchFirst) first else null)
         if (!canRecord) {
             DrawerNote("Recording is not available to this profile.")
@@ -88,7 +88,7 @@ internal fun RecordDrawer(
                 enabled = !busy && ui.existing != null, danger = true,
             )
         } else {
-            ui.planError?.let { DrawerNote(it, tokens.danger) }
+            ui.planError?.let { DrawerNote(it, Danger) }
             conflict?.let {
                 DrawerNote(it, modifier = Modifier.testTag("record:conflict"))
                 PriorityChoices(ui.priority, a.onPriority)

@@ -9,17 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -32,25 +28,16 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
-import com.streamhub.tv.core.ui.components.GlassRow
-import com.streamhub.tv.core.ui.components.LocalPillRows
-import com.streamhub.tv.core.ui.components.OnOffPill
-import com.streamhub.tv.core.ui.theme.LocalThemeTokens
-import com.streamhub.tv.core.ui.theme.glass
-
-/** The side panel's card, as the player's settings drawer draws it: near-black, a little see-through. */
-private val DrawerInk = Color(0xF20D0E12)
+import kotlinx.coroutines.launch
 
 /**
- * A side panel at the right edge in the player's settings-drawer look (SettingsDrawer.kt): a heading,
- * then rows that are white pills on focus. Focus cannot leave it by the D-pad; Back (or [onClose])
- * closes it, and the opener takes focus back. [first] takes focus when it opens.
+ * Live TV's, Sports' and Recordings' side panels: the shared [SidePanel] (the library's look) over a
+ * dimmed page. [first] takes focus when it opens and whenever [focusKey] changes. Back closes it; Left
+ * does too unless the panel holds a text field ([leftCloses] false, so Left moves the cursor).
  */
 @Composable
 internal fun SideDrawer(
@@ -59,82 +46,62 @@ internal fun SideDrawer(
     first: FocusRequester,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    width: Dp = 420.dp,
+    width: Dp = 340.dp,
     tag: String = "drawer",
+    leftCloses: Boolean = true,
+    focusKey: Any? = Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    BackHandler { onClose() }
-    Box(modifier.fillMaxSize().background(Color(0x66000000)).testTag("$tag:veil")) {
-        CompositionLocalProvider(LocalPillRows provides true) {
-            Column(
-                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(width).padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
-                    .shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(DrawerInk)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-                    .focusProperties { onExit = { cancelFocusChange() } }
-                    .focusGroup()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 22.dp)
-                    .testTag(tag),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                DrawerHeading(title, subtitle)
-                content()
-            }
+    Box(modifier.fillMaxSize().background(Color(0x66000000)).testTag("$tag:veil"), contentAlignment = Alignment.CenterEnd) {
+        SidePanel(title, onClose, tag = tag, subtitle = subtitle, width = width, leftCloses = leftCloses, focusKey = null) { content() }
+    }
+    LaunchedEffect(focusKey) { withFrameNanos { }; withFrameNanos { }; first.requestFocusSafely() }
+}
+
+@Composable
+internal fun DrawerSection(label: String) = PanelSection(label)
+
+@Composable
+internal fun DrawerNote(text: String, color: Color? = null, modifier: Modifier = Modifier) =
+    PanelNote(text, modifier, color ?: Look.Dim)
+
+/**
+ * Focus back to where it was on the page, once a panel that traps it has gone (asked at once, the
+ * panel would still refuse to let it out).
+ */
+@Composable
+internal fun rememberRestore(memory: FocusMemory): () -> Unit {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return remember(memory) {
+        {
+            // What had focus before the panel: the page may hand focus to its first item meanwhile.
+            val key = memory.last
+            scope.launch { withFrameNanos { }; withFrameNanos { }; if (key == null || !memory.request(key)) memory.restore() }
+            Unit
         }
     }
-    LaunchedEffect(Unit) { withFrameNanos { }; first.requestFocusSafely() }
 }
 
-/** The drawer's head: what it is about, then a line of facts. */
-@Composable
-internal fun DrawerHeading(title: String, facts: String?) {
-    val g = glass
-    Column(Modifier.padding(start = 10.dp, end = 8.dp, bottom = 10.dp)) {
-        Text(title, color = g.text, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        facts?.let { Text(it, color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
-    }
-}
-
-/** A group's name inside a drawer. */
-@Composable
-internal fun DrawerSection(label: String) {
-    val g = glass
-    Text(label.uppercase(), color = g.dim, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 4.dp))
-}
-
-/** A line of explanation or an error inside a drawer. */
-@Composable
-internal fun DrawerNote(text: String, color: Color? = null, modifier: Modifier = Modifier) {
-    val g = glass
-    Text(text, color = color ?: g.muted, fontSize = 14.sp, lineHeight = 19.sp, modifier = modifier.padding(horizontal = 18.dp, vertical = 4.dp))
-}
-
-/** A thin line between a drawer's groups. */
+/** A thin line between a panel's groups. */
 @Composable
 internal fun DrawerDivider() {
-    val g = glass
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(1.dp).background(g.line))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).height(1.dp).background(Color.White.copy(alpha = 0.1f)))
 }
 
 /** One choice of several (a tick says which is in force). */
 @Composable
-internal fun DrawerChoice(label: String, checked: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true) {
-    GlassRow(label, onClick, modifier.fillMaxWidth(), detail = detail, checkable = true, checked = checked, enabled = enabled, height = 46.dp)
-}
+internal fun DrawerChoice(label: String, checked: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true) =
+    PanelRow(label, onClick, modifier, detail = detail, checkable = true, checked = checked, enabled = enabled)
 
-/** An action row. */
+/** An action row; [danger] ones are red. */
 @Composable
-internal fun DrawerAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true, danger: Boolean = false) {
-    val t = LocalThemeTokens.current
-    GlassRow(label, onClick, modifier.fillMaxWidth(), detail = detail, enabled = enabled, height = 46.dp,
-        trailing = if (danger) { { Box(Modifier.padding(start = 8.dp).width(8.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(t.danger)) } } else null)
-}
+internal fun DrawerAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, enabled: Boolean = true, danger: Boolean = false, chevron: Boolean = false) =
+    PanelRow(label, onClick, modifier, detail = detail, enabled = enabled, danger = danger, chevron = chevron)
 
-/** A switch row: the knob and the word both say it. */
+/** A switch row: the tick and the word both say it. */
 @Composable
-internal fun DrawerToggle(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    GlassRow(label, onClick, modifier.fillMaxWidth(), enabled = enabled, height = 46.dp, trailing = { OnOffPill(on) })
-}
+internal fun DrawerToggle(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    PanelRow(label, onClick, modifier, detail = if (on) "On" else "Off", checkable = true, checked = on, enabled = enabled)
 
 /**
  * A question asked over the page (delete, restore): its title and words, then the choices in a row,
@@ -151,20 +118,19 @@ internal fun ConfirmDialog(
     tag: String = "confirm",
 ) {
     val first = remember { FocusRequester() }
-    val g = glass
     BackHandler { onDismiss() }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)).testTag(tag), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.width(460.dp).shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(DrawerInk)
+            Modifier.width(400.dp).shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(Look.Panel)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
                 .focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
-                .padding(26.dp),
+                .padding(22.dp),
         ) {
-            Text(title, color = g.text, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(body, color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.padding(top = 8.dp))
-            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                com.streamhub.tv.core.ui.components.ShButton(dismiss, onDismiss, Modifier.focusRequester(first).testTag("$tag:dismiss"))
-                com.streamhub.tv.core.ui.components.ShButton(confirm, onConfirm, Modifier.testTag("$tag:ok"), style = com.streamhub.tv.core.ui.components.ButtonStyle.Danger)
+            Text(title, style = Look.Heading, maxLines = 2, overflow = Look.Ellipsis)
+            Text(body, style = Look.Body, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassChip(dismiss, onDismiss, Modifier.focusRequester(first).testTag("$tag:dismiss"))
+                GlassChip(confirm, onConfirm, Modifier.testTag("$tag:ok"))
             }
         }
     }
