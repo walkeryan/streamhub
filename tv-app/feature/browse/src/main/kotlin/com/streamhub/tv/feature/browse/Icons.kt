@@ -1,0 +1,51 @@
+package com.streamhub.tv.feature.browse
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+import com.streamhub.tv.core.ui.components.GlassIcons
+
+/** The menu's and title page's icons: the web app's set (24-unit box, 2-unit round strokes), white. */
+internal object Icons {
+    private fun icon(name: String, strokes: List<String> = emptyList(), fills: List<String> = emptyList()): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            fills.forEach { addPath(addPathNodes(it), fill = SolidColor(Color.White)) }
+            strokes.forEach {
+                addPath(addPathNodes(it), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+            }
+        }.build()
+
+    private fun circle(cx: Float, cy: Float, r: Float) = "M${cx - r},$cy a$r,$r 0 1,0 ${2 * r},0 a$r,$r 0 1,0 ${-2 * r},0z"
+    private fun rect(x: Float, y: Float, w: Float, h: Float, r: Float) =
+        "M${x + r},$y h${w - 2 * r} a$r,$r 0 0,1 $r,$r v${h - 2 * r} a$r,$r 0 0,1 ${-r},$r h${-(w - 2 * r)} a$r,$r 0 0,1 ${-r},${-r} v${-(h - 2 * r)} a$r,$r 0 0,1 $r,${-r}z"
+
+    val Search = icon("search", listOf(circle(11f, 11f, 6.5f), "M16 16l4.5 4.5"))
+    val Home = icon("home", listOf("M4 11 12 4l8 7", "M6 9.5V20h12V9.5", "M10 20v-5h4v5"))
+    val Menu = icon("menu", listOf("M4 7h16", "M4 12h16", "M4 17h16"))
+    val Bookmark = icon("bookmark", listOf("M7 4h10v16l-5-3.5L7 20z"))
+    val Film = icon("film", listOf(rect(4f, 4f, 16f, 16f, 2f), "M8 4v16", "M16 4v16", "M4 9h4", "M4 15h4", "M16 9h4", "M16 15h4"))
+    val Tv = icon("tv", listOf(rect(3f, 5f, 18f, 12f, 2f), "M8 20h8"))
+    val Record = icon("record", listOf(circle(12f, 12f, 8f)), listOf(circle(12f, 12f, 3.5f)))
+    val Live = GlassIcons.Live
+    val Trophy = icon("trophy", listOf("M8 4h8v6a4 4 0 0 1-8 0z", "M8 6H5a3 3 0 0 0 3 4", "M16 6h3a3 3 0 0 1-3 4", "M12 14v3", "M9 20h6"))
+    val Star = icon("star", listOf("M12 4l2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"))
+    val List = icon("list", listOf("M9 7h11", "M9 12h11", "M9 17h11", "M4.5 7h.01", "M4.5 12h.01", "M4.5 17h.01"))
+    val Settings = GlassIcons.Settings
+    val Users = GlassIcons.People
+    val Source = GlassIcons.Source
+    val Phone = icon("phone", listOf(rect(7f, 3f, 10f, 18f, 2f), "M11 17.5h2"))
+    val More = icon("more", fills = listOf(circle(6f, 12f, 1.6f), circle(12f, 12f, 1.6f), circle(18f, 12f, 1.6f)))
+    val Play = GlassIcons.Play
+    val Restart = GlassIcons.Retry
+    val Check = GlassIcons.Check
+    val Plus = icon("plus", listOf("M12 5v14", "M5 12h14"))
+    val People = GlassIcons.People
+    val Info = GlassIcons.Info
+    val ChevronRight = GlassIcons.ChevronRight
+    val Web = GlassIcons.OpenApp
+    val Heart = icon("heart", listOf("M12 19s-7-4.4-7-9.5A4 4 0 0 1 12 7a4 4 0 0 1 7 2.5C19 14.6 12 19 12 19z"))
+}

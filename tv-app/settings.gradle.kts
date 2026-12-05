@@ -18,5 +18,5 @@ rootProject.name = "streamhub-tv"
 
 include(":app")
 include(":core:ui", ":core:data", ":core:player")
-// Browsing is the web app, shown by the shell (app); natively there is only pairing and playback.
-include(":feature:onboarding", ":feature:player")
+// Browsing is the web app, shown by the shell (app), or natively (feature:browse) when "Native browsing" is on.
+include(":feature:onboarding", ":feature:player", ":feature:browse")

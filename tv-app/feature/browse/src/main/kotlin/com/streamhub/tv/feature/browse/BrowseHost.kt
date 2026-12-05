@@ -1,0 +1,179 @@
+package com.streamhub.tv.feature.browse
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.testTag
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.streamhub.tv.core.data.model.MediaKind
+import com.streamhub.tv.core.data.model.Tile
+
+/** A native browsing screen. Everything else opens the web app at its route ([BrowseActions.openWeb]). */
+sealed interface Dest {
+    val key: String
+    data class Home(val tab: HomeTab = HomeTab.Home) : Dest { override val key = "home" }
+    data class Title(val id: String, val seed: Tile? = null) : Dest { override val key = "title:$id" }
+    data class Person(val id: String?, val name: String) : Dest { override val key = "person:${id ?: name}" }
+    data class Library(val section: String, val label: String) : Dest { override val key = "library:$section" }
+}
+
+/** What native browsing hands back to the shell. */
+@Immutable
+class BrowseActions(
+    /** Play [id] in the native player, exactly as the web app's bridge `play()` does. Null [startPositionMs] resumes. */
+    val play: (id: String, startPositionMs: Long?) -> Unit,
+    /** Show the web app at [route] (settings, requests, Live TV, …): a screen not native yet. */
+    val openWeb: (route: String) -> Unit,
+    val openTvSettings: () -> Unit,
+    /** The native "Phone control" settings (the cast receiver). */
+    val openPhoneControl: () -> Unit,
+    val toggleFavorite: (tile: Tile, add: Boolean) -> Unit = { _, _ -> },
+)
+
+/** Who is browsing and what they may use (GET /auth/me permissions), for the menu. */
+@Immutable
+data class BrowseAccess(
+    val name: String,
+    val avatar: String? = null,
+    val permissions: Set<String> = emptySet(),
+    val admin: Boolean = false,
+    /** A household TV: "Switch Profile" opens "Who's watching?". */
+    val shared: Boolean = false,
+) {
+    fun can(permission: String) = permission in permissions
+}
+
+/**
+ * What native browsing keeps while the web app is in front or the player plays: the back stack, which
+ * item of each screen had focus, whether the menu is open. Held by the shell, outside the composition.
+ */
+class BrowseHostState(start: Dest = Dest.Home()) {
+    val navigator = BrowseNavigator(start)
+    private val memories = HashMap<String, FocusMemory>()
+    val menuOpen = mutableStateOf(false)
+    fun memoryOf(d: Dest): FocusMemory = memories.getOrPut(d.key) { FocusMemory() }
+}
+
+/** The back stack of native screens. */
+class BrowseNavigator(start: Dest = Dest.Home()) {
+    val stack: SnapshotStateList<Dest> = mutableStateListOf(start)
+    val current: Dest get() = stack.last()
+    fun push(d: Dest) { if (current.key != d.key) stack.add(d) }
+    fun pop(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
+    fun home(tab: HomeTab? = null) {
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (current !is Dest.Home || tab != null && (current as Dest.Home).tab != tab) stack[0] = Dest.Home(tab ?: HomeTab.Home)
+    }
+}
+
+/**
+ * Native browsing: the slim icon rail at the left edge, the screen of the top of [navigator], and the
+ * menu panel that opens over the washed-out page when focus moves onto the rail. Back closes the menu,
+ * then goes back a screen; on Home with nothing to close it falls through to the shell (press twice to exit).
+ */
+@Composable
+fun BrowseHost(
+    actions: BrowseActions,
+    access: BrowseAccess,
+    modifier: Modifier = Modifier,
+    state: BrowseHostState = remember { BrowseHostState() },
+    refreshKey: Int = 0,
+    /** Tests and previews: view models over this source instead of Hilt's. */
+    source: BrowseSource? = null,
+) {
+    val navigator = state.navigator
+    fun memoryOf(d: Dest) = state.memoryOf(d)
+    var menuOpen by state.menuOpen
+    var contentFocused by remember { mutableStateOf(false) }
+    var settledKey by remember { mutableStateOf<String?>(null) }
+    val saveable = rememberSaveableStateHolder()
+    val current = navigator.current
+    // Decided in the composition that swaps the screen, before the old item's focus is handed on.
+    val settling = settledKey != current.key
+    val openTile: (Tile) -> Unit = { t ->
+        if (t.kind == MediaKind.CHANNEL) actions.play(t.id, null) else navigator.push(Dest.Title(t.id, t))
+    }
+    val closeMenu: () -> Unit = {
+        menuOpen = false
+        memoryOf(navigator.current).restore()
+    }
+
+    JankStatsHook(current.key)
+    BackHandler(enabled = menuOpen) { closeMenu() }
+    BackHandler(enabled = !menuOpen && navigator.stack.size > 1) {
+        navigator.pop()
+    }
+
+    Box(modifier.fillMaxSize().background(Look.Page).testTag("browse")) {
+        Box(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }) { saveable.SaveableStateProvider(current.key) {
+            val memory = memoryOf(current)
+            when (current) {
+                is Dest.Home -> HomeScreen(vm("home", source) { HomeViewModel(it) }, memory, current.tab, onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, refreshKey = refreshKey, active = !menuOpen)
+                is Dest.Title -> TitleScreen(
+                    vm(current.key, source) { TitleViewModel(it) }, current.id, current.seed, memory, actions,
+                    onOpen = openTile,
+                    onPerson = { id, name -> navigator.push(Dest.Person(id, name)) },
+                    onTitle = { id -> navigator.push(Dest.Title(id)) },
+                    refreshKey = refreshKey,
+                    active = !menuOpen,
+                )
+                is Dest.Person -> PersonScreen(vm(current.key, source) { PersonViewModel(it) }, current.id, current.name, memory, onOpen = { navigator.push(Dest.Title(it)) }, active = !menuOpen)
+                is Dest.Library -> LibraryScreen(vm(current.key, source) { LibraryViewModel(it) }, current.section, current.label, memory, onOpen = openTile, active = !menuOpen)
+            }
+        } }
+        // The page washes out behind the open menu.
+        AnimatedVisibility(menuOpen, enter = fadeIn(), exit = fadeOut()) { Box(Modifier.fillMaxSize().background(Look.Veil)) }
+        NavRail(
+            access = access,
+            current = current,
+            open = menuOpen,
+            enabled = !settling,
+            onOpen = { menuOpen = true },
+            onClose = closeMenu,
+            onChoose = { entry ->
+                menuOpen = false
+                when (val target = entry.target) {
+                    is MenuTarget.Native -> {
+                        if (target.dest is Dest.Home) navigator.home(target.dest.tab) else { navigator.home(); navigator.push(target.dest) }
+                    }
+                    is MenuTarget.Web -> actions.openWeb(target.route)
+                    MenuTarget.TvSettings -> actions.openTvSettings()
+                    MenuTarget.PhoneControl -> actions.openPhoneControl()
+                }
+            },
+        )
+    }
+    // While a newly shown screen takes focus (each screen's first focus), focus that Android hands on
+    // from the item that just went away must not land on the rail and open the menu.
+    LaunchedEffect(current.key) {
+        for (frame in 0 until SETTLE_FRAMES) { withFrameNanos { }; if (contentFocused && frame > 1) break }
+        settledKey = current.key
+    }
+}
+
+@Composable
+private inline fun <reified T : androidx.lifecycle.ViewModel> vm(key: String, source: BrowseSource?, crossinline create: (BrowseSource) -> T): T =
+    if (source == null) hiltViewModel(key = key)
+    else androidx.lifecycle.viewmodel.compose.viewModel(key = key) { create(source) }
+
+/** At most this many frames (about a second) for a new screen to take focus before the rail may take it. */
+private const val SETTLE_FRAMES = 60
