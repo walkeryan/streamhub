@@ -221,6 +221,10 @@ data class Tile(
     val requestable: Boolean = false,
     /** What that same request is doing right now; set exactly when [requestState] is (by servers that report progress). */
     @SerialName("request_progress") val requestProgress: TileRequestProgress? = null,
+    /** Episode tiles (EpisodeTile in the contract) only. */
+    @SerialName("season_number") val seasonNumber: Int? = null,
+    @SerialName("episode_number") val episodeNumber: Int? = null,
+    @SerialName("runtime_min") val runtimeMin: Int? = null,
 ) {
     val playableInApp: Boolean get() = sources.any { it.playableInApp }
 }
@@ -245,7 +249,89 @@ data class Row(
 data class HomeResponse(val hero: List<Tile> = emptyList(), val rows: List<Row> = emptyList())
 
 @Serializable
-data class CastMember(val name: String, val character: String? = null, val photo: String? = null)
+data class CastMember(val name: String, val character: String? = null, val photo: String? = null, val id: String? = null)
+
+/** A title's crew as servers with title metadata send it (`crew` on TitleDetail; absent elsewhere). */
+@Serializable
+data class CrewMember(val name: String, val job: String = "", val department: String = "", val id: String? = null, val photo: String? = null)
+
+/** The file's picture and sound, for the format chips of a title page. */
+@Serializable
+data class MediaQuality(
+    val resolution: String? = null,
+    @SerialName("dynamic_range") val dynamicRange: String? = null,
+    @SerialName("audio_channels") val audioChannels: Int? = null,
+    val atmos: Boolean? = null,
+)
+
+/** One score of a title: `rt_critics`, `rt_audience`, `imdb`, `metacritic`, `letterboxd`, `trakt` or `tmdb`. */
+@Serializable
+data class TitleRating(val source: String, val value: Double, val max: Double = 10.0, val votes: Long? = null)
+
+@Serializable
+data class TitleParentShow(val id: String, val title: String, val backdrop: String? = null)
+
+@Serializable
+data class TitleParent(
+    val show: TitleParentShow? = null,
+    @SerialName("episode_number") val episodeNumber: Int? = null,
+)
+
+/** GET /titles/{id}/similar. */
+@Serializable
+data class SimilarTitles(val id: String = "", val tiles: List<Tile> = emptyList())
+
+/** One credit of a person (GET /people/{id}). */
+@Serializable
+data class PersonCredit(
+    val id: String,
+    val title: String,
+    val kind: String = "movie",
+    val year: Int? = null,
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val roles: List<String> = emptyList(),
+    @SerialName("in_library") val inLibrary: Boolean = false,
+)
+
+/** GET /people/{id}: who a person of a cast is and what they are in. */
+@Serializable
+data class PersonDetail(
+    val id: String,
+    val name: String,
+    val photo: String? = null,
+    @SerialName("known_for_department") val knownForDepartment: String? = null,
+    val birthday: String? = null,
+    val deathday: String? = null,
+    @SerialName("place_of_birth") val placeOfBirth: String? = null,
+    val biography: String? = null,
+    @SerialName("known_for") val knownFor: List<PersonCredit> = emptyList(),
+    val credits: List<PersonCredit> = emptyList(),
+)
+
+@Serializable
+data class SearchMatch(val id: String, val name: String)
+
+@Serializable
+data class ActorSearch(val actors: List<SearchMatch> = emptyList())
+
+/** GET /people/{id}/credits: a person's films and series (ActorFilmography). */
+@Serializable
+data class ActorFilmography(
+    val name: String = "",
+    val photo: String? = null,
+    @SerialName("known_for") val knownFor: List<PersonCredit> = emptyList(),
+    val credits: List<PersonCredit> = emptyList(),
+)
+
+/** GET /for-you: the profile's recommendations. */
+@Serializable
+data class ForYouFeed(
+    @SerialName("new_episodes") val newEpisodes: List<Tile> = emptyList(),
+    val movies: List<Tile> = emptyList(),
+    val series: List<Tile> = emptyList(),
+    val reason: String = "",
+)
 
 /** TitleDetail = Tile + detail fields (allOf in the contract, flattened here). */
 @Serializable
@@ -277,6 +363,15 @@ data class TitleDetail(
     @SerialName("request_progress") val requestProgress: TileRequestProgress? = null,
     /** The age rating as the catalogue words it ("PG-13", "TV-MA"); null when it has none. */
     @SerialName("content_rating") val contentRating: String? = null,
+    /** Where to resume, 0 when not started (servers with resume support). */
+    @SerialName("resume_position_ms") val resumePositionMs: Long = 0,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("media_quality") val mediaQuality: MediaQuality? = null,
+    val ratings: List<TitleRating> = emptyList(),
+    val crew: List<CrewMember> = emptyList(),
+    val parent: TitleParent? = null,
+    @SerialName("season_number") val seasonNumber: Int? = null,
+    @SerialName("episode_number") val episodeNumber: Int? = null,
 ) {
     fun asTile() = Tile(id, kind, title, subtitle, year, poster, backdrop, logo, rating, progressPct, isFavorite, sources, nowPlaying, requestState, requestable, requestProgress)
 }
@@ -805,3 +900,46 @@ data class PlaybackOptions(
 ) {
     override fun toString(): String = "OwnerPinVerify(challengeId=[REDACTED], pollToken=[REDACTED], pin=[REDACTED])"
 }
+
+// ---- Cast receiver (a phone controls this TV) ------------------------------------------------------
+
+/** What this TV is playing, as the phone's controller shows it. */
+@Serializable
+data class CastPlayback(
+    val id: String? = null,
+    val title: String = "",
+    val poster: String? = null,
+    val playing: Boolean = false,
+    @SerialName("position_ms") val positionMs: Long = 0,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    val live: Boolean = false,
+)
+
+/** POST /cast/receiver/sync. Null fields are left out (explicitNulls = false). */
+@Serializable
+data class CastReceiverSyncRequest(
+    val enabled: Boolean,
+    @SerialName("session_id") val sessionId: String? = null,
+    val playback: CastPlayback? = null,
+    val ack: Long? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class CastLink(
+    val id: String,
+    @SerialName("target_id") val targetId: String = "",
+    @SerialName("target_name") val targetName: String = "",
+    val status: String = "pending",
+)
+
+@Serializable
+data class CastReceiverState(
+    val session: CastLink? = null,
+    @SerialName("controller_name") val controllerName: String? = null,
+    /** The next command, kept raw: the shell parses it exactly as the bridge did (parseCastAction). */
+    val command: JsonObject? = null,
+)
+
+@Serializable
+data class CastDecision(@SerialName("session_id") val sessionId: String, val accept: Boolean)

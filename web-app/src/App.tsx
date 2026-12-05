@@ -1,6 +1,6 @@
 import './components/viewingAppearance.css'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { matchPath, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
+import { matchPath, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, unwrap } from './api/client'
 import type { Profile } from './api/types'
@@ -37,7 +37,7 @@ import { Requests } from './screens/Requests'
 import { Sources } from './screens/Sources'
 import { Pair } from './screens/Pair'
 import { ShellPlay } from './screens/ShellPlay'
-import { inShell } from './shell'
+import { inShell, useShellAttention } from './shell'
 import { ShortcutHelp } from './player/ShortcutHelp'
 import { PlayerHost } from './player/PlayerHost'
 
@@ -111,7 +111,18 @@ export function App() {
   useCatalogFreshness(profile?.id)
   const disclaimer = useDisclaimer()
   const googleComplete = new URLSearchParams(window.location.search).has('google_complete')
-  const invite = matchPath('/invite/:token', useLocation().pathname)?.params.token
+  const location = useLocation()
+  const navigate = useNavigate()
+  const invite = matchPath('/invite/:token', location.pathname)?.params.token
+  // The TV app's native menu asks for "Who's watching?" with `?who=1`.
+  useEffect(() => {
+    if (!profile || new URLSearchParams(location.search).get('who') !== '1') return
+    useWho.getState().show()
+    navigate(location.pathname, { replace: true })
+  }, [location.search, location.pathname, navigate, profile])
+  // Over the TV app's native screens, this page comes to the front while it must be answered first.
+  const disclaimerNeeded = !!(profile && disclaimer.data && profile.disclaimer_accepted_version !== disclaimer.data.version)
+  useShellAttention('gate', !!profile && !googleComplete && (away || asks || (who.open && !!switchable.data) || disclaimerNeeded))
   const current = useQuery({
     queryKey: ['current-profile', profile?.id],
     enabled: !!profile && !googleComplete,

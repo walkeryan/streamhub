@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { queryClient } from './api/queryClient'
 import { currentAccessToken } from './api/client'
 import { hasAudioConsent } from './player/audioConsent'
@@ -124,4 +125,26 @@ export function installShell(): void {
   }, 0)
   if (!useSession.getState().profile) signedOut()
   useSession.subscribe((next, previous) => { if (previous.profile && !next.profile) signedOut() })
+}
+
+/** Whether the TV itself is the phone-control receiver now (native browsing shows): this page's receiver stands down. */
+export function nativeReceiverActive(): boolean {
+  try { return shellBridge()?.castReceiverNative?.() === true } catch { return false }
+}
+
+/** Whether this TV app can open its own screens from here (openNativeScreen). */
+export const tvAppScreens = (): boolean => typeof shellBridge()?.openNative === 'function'
+
+/** Opens a screen of the TV app's own (TV settings, phone control); false on TV apps without it. */
+export function openNativeScreen(kind: 'tv_settings' | 'phone_control'): boolean {
+  try { return shellBridge()?.openNative?.(kind) === true } catch { return false }
+}
+
+/** Tells the TV this page must be in front of its native screens while `on` (and when that ends). */
+export function useShellAttention(kind: 'gate', on: boolean): void {
+  useEffect(() => {
+    const b = shellBridge()
+    if (!b?.attention) return
+    try { b.attention(kind, on) } catch { /* an older TV app */ }
+  }, [kind, on])
 }

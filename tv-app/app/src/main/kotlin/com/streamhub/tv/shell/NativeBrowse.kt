@@ -1,0 +1,119 @@
+package com.streamhub.tv.shell
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.streamhub.tv.core.data.api.StreamHubApi
+import com.streamhub.tv.core.data.auth.SessionStore
+import com.streamhub.tv.core.data.model.Favorite
+import com.streamhub.tv.core.data.model.Tile
+import com.streamhub.tv.core.data.repo.MeRepository
+import com.streamhub.tv.core.data.repo.MeState
+import com.streamhub.tv.feature.browse.BrowseAccess
+import com.streamhub.tv.feature.browse.BrowseRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.shellPrefs: DataStore<Preferences> by preferencesDataStore("shell_prefs")
+
+/**
+ * Whether a fresh install browses natively. Existing installs keep the web app until "Native browsing"
+ * is turned on in TV settings; either way the setting can be changed there at any time.
+ */
+const val NATIVE_BROWSE_DEFAULT_FOR_NEW_INSTALLS = true
+
+/** What [nativeBrowseDefault] decides the first time the setting is read: on for a new install only. */
+fun nativeBrowseDefault(hasServer: Boolean): Boolean = !hasServer && NATIVE_BROWSE_DEFAULT_FOR_NEW_INSTALLS
+
+/** The shell's own settings: native browsing, and per person whether phones may control this TV. */
+@Singleton
+class ShellPrefs @Inject constructor(@ApplicationContext private val context: Context, private val sessions: SessionStore) {
+    private val nativeKey = booleanPreferencesKey("native_browse")
+    private fun phoneKey(profile: String) = booleanPreferencesKey("phone_control.$profile")
+
+    /** Native browsing on or off; decided once (see [nativeBrowseDefault]) and stored the first time it is read. */
+    val nativeBrowse: Flow<Boolean> = context.shellPrefs.data.map { it[nativeKey] }.map { stored ->
+        stored ?: nativeBrowseDefault(!sessions.current().serverUrl.isNullOrBlank()).also { setNativeBrowse(it) }
+    }.distinctUntilChanged()
+
+    suspend fun setNativeBrowse(on: Boolean) { context.shellPrefs.edit { it[nativeKey] = on } }
+
+    /** Null until set for [profile] on this TV (the web app's own choice is taken over then). */
+    fun phoneControl(profile: String): Flow<Boolean?> = context.shellPrefs.data.map { it[phoneKey(profile)] }
+    suspend fun setPhoneControl(profile: String, on: Boolean) { context.shellPrefs.edit { it[phoneKey(profile)] = on } }
+}
+
+/** Native browsing's link to the rest of the app: the setting, who is browsing, My List, phone control. */
+@HiltViewModel
+class NativeBrowseViewModel @Inject constructor(
+    private val prefs: ShellPrefs,
+    private val sessions: SessionStore,
+    private val me: MeRepository,
+    private val api: StreamHubApi,
+    private val browse: BrowseRepository,
+) : ViewModel() {
+    /** Null until the setting has been read. */
+    val enabled: StateFlow<Boolean?> = prefs.nativeBrowse.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The profile browsing now; a change (a switch in the web app) re-reads every native screen. */
+    val profileId: StateFlow<String?> = sessions.session.map { it.profile?.id }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val access: StateFlow<BrowseAccess> = combine(sessions.session, me.state) { s, m ->
+        val p = s.profile
+        val permissions = when (m) {
+            is MeState.Known -> m.me.permissions.toSet()
+            is MeState.Absent -> ALL.filter { m.can(it) }.toSet()
+            else -> setOf("watch.live", "requests.create")
+        }
+        BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BrowseAccess("Profile"))
+
+    /** Phone control for the current person: null while unknown (not yet set on this TV). */
+    val phoneControl = MutableStateFlow<Boolean?>(null)
+
+    init {
+        viewModelScope.launch { profileId.collect { id -> if (id != null) runCatching { me.refresh() } } }
+        viewModelScope.launch {
+            profileId.collect { id -> phoneControl.value = id?.let { prefs.phoneControl(it).first() } }
+        }
+    }
+
+    fun setEnabled(on: Boolean) = viewModelScope.launch { prefs.setNativeBrowse(on) }
+
+    fun setPhoneControl(on: Boolean) {
+        val id = profileId.value ?: return
+        phoneControl.value = on
+        viewModelScope.launch { prefs.setPhoneControl(id, on) }
+    }
+
+    fun invalidateProgress() = browse.invalidateProgress()
+
+    fun toggleFavorite(tile: Tile, add: Boolean) {
+        viewModelScope.launch {
+            try { if (add) api.addFavorite(Favorite(tile.kind, tile.id)) else api.removeFavorite(tile.kind, tile.id) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    private companion object {
+        val ALL = listOf("watch.live", "requests.create", "recordings.view", "sources.manage", "users.manage", "system.manage")
+    }
+}

@@ -54,6 +54,7 @@ import com.streamhub.tv.shell.ShellBridge
 import com.streamhub.tv.shell.NativePlayer
 import com.streamhub.tv.shell.CastAction
 import com.streamhub.tv.shell.CastReceiver
+import com.streamhub.tv.shell.CastCommandRunner
 import com.streamhub.tv.shell.PlayerLink
 import com.streamhub.tv.shell.PxRect
 import com.streamhub.tv.shell.miniPlayerEventJson
@@ -78,6 +79,31 @@ import com.streamhub.tv.shell.tokenRequestScript
 import com.streamhub.tv.shell.webSessionJson
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import com.streamhub.tv.core.data.api.StreamHubApi
+import com.streamhub.tv.core.data.api.StreamHubJson
+import com.streamhub.tv.core.data.model.PlaybackRequest
+import com.streamhub.tv.feature.browse.BrowseActions
+import com.streamhub.tv.feature.browse.BrowseHost
+import com.streamhub.tv.feature.browse.BrowseHostState
+import com.streamhub.tv.shell.CastReceiverLoop
+import com.streamhub.tv.shell.CURRENT_ROUTE_SCRIPT
+import com.streamhub.tv.shell.HubCastReceiverApi
+import com.streamhub.tv.shell.NativeBrowseViewModel
+import com.streamhub.tv.shell.PendingCastDialog
+import com.streamhub.tv.shell.PhoneControlDialog
+import com.streamhub.tv.shell.SHELL_API_READY_SCRIPT
+import com.streamhub.tv.shell.ShellPlay
+import com.streamhub.tv.shell.WebOverlay
+import com.streamhub.tv.shell.castPlayback
+import com.streamhub.tv.shell.jsAnswer
+import com.streamhub.tv.shell.openRouteScript
+import com.streamhub.tv.shell.overlayDone
+import com.streamhub.tv.shell.validWebRoute
 import javax.inject.Inject
 
 /**
@@ -93,9 +119,31 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
     @Inject lateinit var themes: ThemeRepository
     @Inject lateinit var tokenBroker: WebTokenBroker
+    @Inject lateinit var api: StreamHubApi
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
+    private val browseVm: NativeBrowseViewModel by viewModels()
+    /** Native browsing's back stack and focus, kept while the web app or the player is in front. */
+    private val browseState = BrowseHostState()
+    /** The web app is loaded and has installed `window.streamhubShell` (it can answer token requests). */
+    private val webAppReady = MutableStateFlow(false)
+    /** The web app shown over native browsing (a screen that is not native yet), or null. */
+    private val overlay = MutableStateFlow<WebOverlay?>(null)
+    /** Bumped when what native screens show may have changed (the player closed, the web app was in front). */
+    private val refreshKey = MutableStateFlow(0)
+    private val phoneControlOpen = MutableStateFlow(false)
+    /** Token requests that came before the web app could answer; asked once it can. */
+    private val pendingTokenAsks = ArrayList<Pair<String, String?>>()
+    private var pendingRoute: String? = null
+    /** Native browsing is on and the web app is the screen (it may be in front as [overlay]). Read by the bridge thread. */
+    @Volatile private var nativeMode = false
+    private val receiverOn = MutableStateFlow(false)
+    private val castLoop by lazy {
+        CastReceiverLoop(HubCastReceiverApi(api), lifecycleScope, apply = ::receiveCast, resultOf = CastReceiver::resultOf, playback = { castPlayback(CastReceiver.info) })
+    }
+    /** Native browsing is what is on screen: the web app is loaded but hidden. */
+    private val nativeShown: Boolean get() = nativeMode && overlay.value == null
     private lateinit var webView: WebView
     private lateinit var composeView: ComposeView
     private lateinit var controller: ShellWebController
@@ -163,12 +211,18 @@ class MainActivity : ComponentActivity() {
     private fun navigateBack() {
         if (backPending) return
         if (speech.listening) { resetExit(); speech.stop(); return }
-        if (vm.screen.value != ShellScreen.Web || !controller.ready) { rootBack(); return }
+        if (vm.screen.value != ShellScreen.Web || nativeShown) { rootBack(); return }
+        val shownOver = overlay.value
+        if (!controller.ready) { if (shownOver != null && shownOver.attention == null) closeOverlay() else rootBack(); return }
         backPending = true
         webView.evaluateJavascript(BACK_SCRIPT) { answer ->
             backPending = false
             if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                if (backOutcome(answer) == BackOutcome.Exit) rootBack() else resetExit()
+                val over = overlay.value
+                if (over != null) {
+                    resetExit()
+                    webView.evaluateJavascript(CURRENT_ROUTE_SCRIPT) { now -> if (overlay.value == over && overlayDone(over, backOutcome(answer), jsAnswer(now))) closeOverlay() }
+                } else if (backOutcome(answer) == BackOutcome.Exit) rootBack() else resetExit()
             }
         }
     }
@@ -202,13 +256,20 @@ class MainActivity : ComponentActivity() {
                 onMiniPlayerCommand = PlayerLink::command,
                 onVoiceCommand = ::voice,
                 onKeepClear = { report -> keepClear = report; applyKeepClear() },
+                receiverNative = { nativeMode },
+                onAttention = ::attention,
+                onOpenNative = { kind -> if (kind == "tv_settings") vm.openSettings() else phoneControlOpen.value = true },
             ),
             ShellBridge.NAME,
         )
         tokenBroker.attach { id, rejected ->
-            if (!controller.ready) false
+            if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
+            // Native browsing asks before the page has finished starting: the question waits for it.
+            else if (nativeMode) { synchronized(pendingTokenAsks) { pendingTokenAsks += id to rejected }; true }
+            else if (!controller.ready) false
             else { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
         }
+        controller.onReadyChanged = { ready -> if (ready) probeShellApi() else webAppReady.value = false }
 
         // The page edits a field only after OK (it never takes the caret as focus passes over it); when the
         // on-screen keyboard closes, by its Done key or Back, the page is told so editing ends there too.
@@ -227,7 +288,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 launch { vm.session.collect { s -> if (s != null) controller.show(s) } }
-                launch { vm.screen.collect { showScreen(it); checkForUpdate() } }
+                launch { vm.screen.collect { checkForUpdate() } }
+                launch {
+                    combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, native, over) }.collect { (screen, native, _) ->
+                        nativeMode = screen == ShellScreen.Web && native == true
+                        receiverOn.value = nativeMode && browseVm.phoneControl.value == true
+                        showScreen(screen)
+                    }
+                }
+                launch { browseVm.phoneControl.collect { receiverOn.value = nativeMode && it == true } }
+                launch { combine(webAppReady, browseVm.phoneControl, browseVm.profileId) { r, p, id -> Triple(r, p, id) }.collect { (ready, phone, id) -> if (ready && phone == null && id != null) adoptWebPhoneControl(id) } }
+                launch { browseVm.profileId.collect { if (it != null) refreshKey.value++ } }
+                launch { castLoop.run(receiverOn) }
                 launch { followPlayer() }
             }
         }
@@ -249,7 +321,9 @@ class MainActivity : ComponentActivity() {
             if (now == NativePlayer.None && last != NativePlayer.None) {
                 // Progress shown on tiles and rows is read again; focus and screen are where they were.
                 // The page takes the remote's keys back at once, not on the first press after the player.
-                if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
+                if (nativeMode) { browseVm.invalidateProgress(); refreshKey.value++ }
+                if (nativeShown) composeView.requestFocus()
+                else if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
                 sendToPage(PLAYBACK_ENDED_SCRIPT)
                 checkForUpdate() // a check that came due while the player was up
             }
@@ -281,29 +355,83 @@ class MainActivity : ComponentActivity() {
 
     /** The web app, or a native screen over it. Only one of them takes the remote's keys. */
     private fun showScreen(screen: ShellScreen) {
-        val web = screen == ShellScreen.Web
+        // With native browsing the web app stays loaded (it owns the session and answers token requests)
+        // but is hidden and takes no keys, unless a screen of it is shown over native browsing.
+        val web = screen == ShellScreen.Web && !nativeShown
         webView.visibility = if (web) View.VISIBLE else View.INVISIBLE
         webView.isFocusable = web
         composeView.descendantFocusability = if (web) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (web) webView.requestFocus()
+        if (web) webView.requestFocus() else composeView.requestFocus()
+    }
+
+    /** The page's shell API is checked for after every load; token requests that waited are asked then. */
+    private fun probeShellApi() {
+        lifecycleScope.launch {
+            for (attempt in 0 until 80) {
+                if (!controller.ready) return@launch
+                if (evaluate(SHELL_API_READY_SCRIPT)?.trim() == "true") break
+                delay(150)
+            }
+            if (!controller.ready) return@launch
+            webAppReady.value = true
+            val asks = synchronized(pendingTokenAsks) { pendingTokenAsks.toList().also { pendingTokenAsks.clear() } }
+            asks.forEach { (id, rejected) -> webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }
+            pendingRoute?.let { pendingRoute = null; openWebRoute(it) }
+        }
+    }
+
+    private suspend fun evaluate(script: String): String? = suspendCancellableCoroutine { c ->
+        webView.evaluateJavascript(script) { if (c.isActive) c.resume(it) }
+    }
+
+    /** A screen native browsing does not have: the web app, moved to [route] without reloading, over native browsing. */
+    private fun openWebRoute(route: String) {
+        if (!validWebRoute(route)) return
+        if (!webAppReady.value) { pendingRoute = route; overlay.value = WebOverlay(route, null); return }
+        webView.evaluateJavascript(openRouteScript(route)) { base -> overlay.value = WebOverlay(route, jsAnswer(base)) }
+        overlay.value = WebOverlay(route, null)
+    }
+
+    private fun closeOverlay() {
+        overlay.value = null
+        refreshKey.value++
+    }
+
+    /** The web app asks to be in front of native browsing ("Who's watching?"), or is done. */
+    private fun attention(kind: String, on: Boolean) {
+        if (!nativeMode) return
+        val now = overlay.value
+        if (on) overlay.value = (now ?: WebOverlay("", null)).copy(attention = kind)
+        else if (now?.attention == kind) closeOverlay()
+    }
+
+    /** First time on this TV for this person: phone control follows what the web app's receiver had chosen. */
+    private fun adoptWebPhoneControl(profileId: String) {
+        val key = StreamHubJson.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive("sh.cast.receiver:$profileId"))
+        webView.evaluateJavascript("(function(){try{return localStorage.getItem($key)==='on'}catch(e){return false}})()") { answer ->
+            if (browseVm.profileId.value == profileId && browseVm.phoneControl.value == null) browseVm.setPhoneControl(answer?.trim() == "true")
+        }
     }
 
     /** The system's search request (some remotes' search key): StreamHub's own voice search. */
     override fun onSearchRequested(): Boolean {
         if (vm.screen.value != ShellScreen.Web || !controller.ready) return false
+        if (nativeShown) openWebRoute("/search")
         voice(VoiceCommand.Start)
         return true
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) resetExit()
+        // Native browsing takes Back itself (its menu, its screens); at the bottom it reaches navigateBack.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && vm.screen.value == ShellScreen.Web && nativeShown) return super.dispatchKeyEvent(event)
         if (event.keyCode == KeyEvent.KEYCODE_BACK && vm.screen.value == ShellScreen.Web) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) navigateBack()
             return true
         }
         // The remote's search keys, when the system passes them on: StreamHub's own voice search.
         if (VoiceSearch.isSearchKey(event.keyCode) && vm.screen.value == ShellScreen.Web && controller.ready) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) voice(VoiceCommand.Start)
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { if (nativeShown) openWebRoute("/search"); voice(VoiceCommand.Start) }
             return true
         }
         // The remote's play/pause and seek keys drive the mini player while it is up.
@@ -311,7 +439,7 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) PlayerLink.command(c)
             return true
         }
-        if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
+        if (vm.screen.value == ShellScreen.Web && !nativeShown && !webView.hasFocus()) webView.requestFocus()
         return super.dispatchKeyEvent(event)
     }
 
@@ -342,37 +470,11 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun receiveCast(action: CastAction) {
-        if (!CastReceiver.begin(action)) return
-        lifecycleScope.launch {
-            val result = kotlinx.coroutines.withTimeoutOrNull(if (action.play != null) 85_000L else 6_000L) {
-                val load = action.play
-                if (load != null) {
-                    if (PlayerLink.state.value != NativePlayer.None) {
-                        PlayerLink.closeOpenPlayer()
-                        PlayerLink.state.first { it == NativePlayer.None }
-                    }
-                    vm.play(load)
-                } else if (PlayerLink.castControl?.invoke(action) != true) return@withTimeoutOrNull false
-                while (true) {
-                    val shown = CastReceiver.info
-                    val applied = when (action.action) {
-                        "load" -> CastReceiver.playingRequestedTitle(action)
-                        "stop" -> shown == null
-                        "play" -> shown?.id == action.id && shown?.playing == true
-                        "pause" -> shown?.id == action.id && shown?.playing == false
-                        "seek" -> shown != null && shown.id == action.id && kotlin.math.abs(shown.positionMs -
-                            action.position!!.coerceAtMost(shown.durationMs ?: Long.MAX_VALUE)) < 2500
-                        else -> false
-                    }
-                    if (applied) break
-                    kotlinx.coroutines.delay(120)
-                }
-                true
-            }
-            CastReceiver.result(action, if (result == true) "ok" else "error")
-        }
+    private val castRunner by lazy {
+        CastCommandRunner(lifecycleScope, PlayerLink.state, PlayerLink::closeOpenPlayer, vm::play, { PlayerLink.castControl })
     }
+
+    private fun receiveCast(action: CastAction) = castRunner.run(action)
 
     private fun openPlayer(key: String) {
         if (launching || PlayerLink.state.value == NativePlayer.FullScreen) return
@@ -413,15 +515,51 @@ class MainActivity : ComponentActivity() {
                     onChangeServer = vm::changeServer,
                     onSettings = vm::openSettings,
                 )
-                ShellScreen.Settings -> TvSettingsScreen(BuildConfig.VERSION_NAME, onBack = vm::closeSettings, onChangeServer = vm::changeServer, onSignOut = vm::signOutHere)
-                ShellScreen.Web -> Unit
+                ShellScreen.Settings -> {
+                    val native by browseVm.enabled.collectAsStateWithLifecycle()
+                    TvSettingsScreen(BuildConfig.VERSION_NAME, onBack = vm::closeSettings, onChangeServer = vm::changeServer, onSignOut = vm::signOutHere,
+                        nativeBrowse = native, onNativeBrowse = browseVm::setEnabled)
+                }
+                ShellScreen.Web -> NativeBrowsing()
             }
+            ReceiverDialogs()
             PlaybackDialogs()
             val update by updatePrompt.state.collectAsStateWithLifecycle()
             UpdatePromptDialog(update, BuildConfig.VERSION_NAME, onInstall = updatePrompt::install, onLater = updatePrompt::later)
             val notice by vm.signedOutNotice.collectAsState()
             notice?.let { ErrorDialog(UserError("Signed out", it, canRetry = false), onRetry = {}, onDismiss = { vm.signedOutNotice.value = null }) }
         }
+    }
+
+    /** Native browsing, when it is on and the web app is not shown over it. */
+    @Composable
+    private fun NativeBrowsing() {
+        val native by browseVm.enabled.collectAsStateWithLifecycle()
+        val over by overlay.collectAsStateWithLifecycle()
+        val refresh by refreshKey.collectAsStateWithLifecycle()
+        val access by browseVm.access.collectAsStateWithLifecycle()
+        if (native != true || over != null) return
+        val actions = remember {
+            BrowseActions(
+                play = { id, start -> vm.play(ShellPlay.Title(PlaybackRequest(id), start)) },
+                openWeb = ::openWebRoute,
+                openTvSettings = vm::openSettings,
+                openPhoneControl = { phoneControlOpen.value = true },
+                toggleFavorite = browseVm::toggleFavorite,
+            )
+        }
+        BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+    }
+
+    /** Phone control: a phone asking to connect (Allow / Decline) and the settings, while the TV runs the receiver. */
+    @Composable
+    private fun ReceiverDialogs() {
+        val ui by castLoop.ui.collectAsStateWithLifecycle()
+        val phone by browseVm.phoneControl.collectAsStateWithLifecycle()
+        val open by phoneControlOpen.collectAsStateWithLifecycle()
+        if (ui.enabled && ui.pending) PendingCastDialog(ui, onAccept = { lifecycleScope.launch { castLoop.decide(true) } }, onDecline = { lifecycleScope.launch { castLoop.decide(false) } })
+        else if (open) PhoneControlDialog(ui, phone == true, onToggle = browseVm::setPhoneControl,
+            onRemove = { lifecycleScope.launch { castLoop.decide(false) } }, onClose = { phoneControlOpen.value = false })
     }
 
     /** What a press of Play can lead to besides the player: an audio choice, another app's QR code, a refusal. */
