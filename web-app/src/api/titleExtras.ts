@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, unwrap } from './client'
-import type { CrewMember, Person, Studio, TitleDetail, TitleExtras, Tile } from './types'
+import type { CrewMember, Person, Studio, TitleDetail, TitleExtras, TitleRecap, Tile } from './types'
 import { useSession } from '../store/session'
 
 /** The title page's extra metadata from the hub: crew, studios, trailers & extras, reviews and person pages. */
 
-export type { CrewMember, Studio, SubtitleTrack, TitleVideo, TitleReview, TitleExtras, PersonCredit } from './types'
+export type { CrewMember, Studio, SubtitleTrack, TitleVideo, TitleReview, TitleExtras, TitleRecap, PersonCredit } from './types'
 export type PersonDetail = Person
 
 /** What a title detail carries beyond the basics. */
@@ -41,6 +41,18 @@ export function useTitleExtras(id: string | undefined, ready = true) {
     retry: false,
     staleTime: 3_600_000,
     queryFn: ({ signal }) => unwrap<TitleExtras>(api.GET('/titles/{id}/extras', { signal, params: { path: { id: id! } } })),
+  })
+}
+
+/** The full plot of a film or an episode (spoilers included), asked for once the page has drawn. */
+export function useTitleRecap(id: string | undefined, ready = true) {
+  const sc = useScope()
+  return useQuery({
+    queryKey: ['title-recap', ...sc, id],
+    enabled: !!id && ready,
+    retry: false,
+    staleTime: 6 * 3_600_000,
+    queryFn: ({ signal }) => unwrap<TitleRecap>(api.GET('/titles/{id}/recap', { signal, params: { path: { id: id! } } })),
   })
 }
 

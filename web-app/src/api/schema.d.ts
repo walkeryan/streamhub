@@ -3775,6 +3775,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/titles/{id}/recap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The full plot of a film or an episode (spoilers included), for a reveal on its page
+         * @description Looked up on the first request and kept on the server (a Wikipedia plot for 30 days, an answer without one for 3 days, one cut short by Wikipedia being unreachable for an hour); a page asks after it has drawn, so it never waits. A cold lookup is waited for at most about 12 seconds, and the library's overview is answered meanwhile. The same permission and adult gates as GET /titles/{id}.
+         */
+        get: operations["titleRecap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/people/{id}": {
         parameters: {
             query?: never;
@@ -9046,6 +9066,27 @@ export interface components {
             /** @description Newest first, at most 10. Empty when there are none. */
             reviews: components["schemas"]["TitleReview"][];
         };
+        /** @description The full plot of a film or an episode, spoilers included, for a page to reveal only on request. Plain metadata (nothing generated): the longest of the Wikipedia article's Plot section (an episode's own article, else its summary row in the season's episode table), the TMDB overview and the library's own overview. Wikipedia text must be shown with its attribution and link (CC BY-SA 4.0). */
+        TitleRecap: {
+            id: string;
+            /** @description false for a series, a season, a channel, an adult title, or when no plot is known */
+            available: boolean;
+            /** @description Clean text, one entry per paragraph */
+            paragraphs: string[];
+            /** @enum {string|null} */
+            source?: "wikipedia" | "tmdb" | "library" | null;
+            /** @description Wikipedia, TMDB or Your library */
+            source_label?: string | null;
+            /** @description The Wikipedia article (or the overview's title) the text is from */
+            source_title?: string | null;
+            /** @description The article section or TMDB page to link */
+            source_url?: string | null;
+            /** @description CC BY-SA 4.0 for Wikipedia text */
+            license?: string | null;
+            license_url?: string | null;
+            /** @description A credit line to show under the text */
+            attribution?: string | null;
+        };
         PersonCredit: {
             /** @description tmdb:movie:603 or tmdb:tv:1396 */
             id: string;
@@ -10590,6 +10631,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    titleRecap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRecap"];
+                };
             };
         };
     };

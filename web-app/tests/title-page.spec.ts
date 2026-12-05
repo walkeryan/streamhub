@@ -234,3 +234,47 @@ test('on a phone the badges and scores wrap inside the page', async ({ page }) =
   const box = await page.getByTestId('title-ratings').boundingBox()
   expect(box && box.x + box.width).toBeLessThanOrEqual(390)
 })
+
+test('the full plot stays hidden until asked for, then reads with the remote and credits Wikipedia', async ({ page }) => {
+  await enter(page, FILM)
+  const recap = page.getByTestId('title-recap')
+  const toggle = page.getByTestId('title-recap-toggle')
+  await expect(toggle).toHaveText('Show full plot (spoilers)')
+  await expect(recap).toContainText('Contains spoilers')
+  // Nothing of the story is in the page before the reveal, not even for a screen reader.
+  await expect(page.getByText('presumed drowned')).toHaveCount(0)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  // Play keeps the first focus; the remote reaches the reveal below the actions.
+  await expect(page.getByTestId('title-play')).toBeFocused()
+  for (let i = 0; i < 4 && !(await toggle.evaluate((el) => el.getAttribute('data-focused') === 'true')); i++) await page.keyboard.press('ArrowDown')
+  await expect(toggle).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(toggle).toHaveText('Hide full plot')
+  const body = page.getByTestId('title-recap-body')
+  await expect(body.locator('.tp-recap-p')).toHaveCount(3)
+  await expect(body).toContainText('presumed drowned')
+  const credit = page.getByTestId('title-recap-credit')
+  await expect(credit).toContainText('From Wikipedia')
+  await expect(credit.getByRole('link', { name: 'Mock Film (film)' })).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Mock_Film_(film)#Plot')
+  await expect(credit.getByRole('link', { name: 'CC BY-SA 4.0' })).toBeVisible()
+  // Down reads on, paragraph by paragraph.
+  await page.keyboard.press('ArrowDown')
+  await expect(body.locator('.tp-recap-p').first()).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(body.locator('.tp-recap-p').nth(1)).toHaveAttribute('data-focused', 'true')
+  // A tap hides it again.
+  await toggle.click()
+  await expect(page.getByText('presumed drowned')).toHaveCount(0)
+})
+
+test('an episode has its own full plot; a title with nothing more than its overview shows no reveal', async ({ page }) => {
+  await enter(page, EPISODE)
+  await page.getByTestId('title-recap-toggle').click()
+  await expect(page.getByTestId('title-recap-body')).toContainText('the net was cut on purpose')
+  await expect(page.getByTestId('title-recap-credit')).toContainText('Low Tide season 1')
+  await page.goto('/title/tmdb%3Amovie%3A104')
+  await expect(page.getByTestId('title-detail')).toBeVisible()
+  await expect(page.getByTestId('title-play')).toBeVisible()
+  await expect(page.getByTestId('title-recap')).toHaveCount(0)
+})
