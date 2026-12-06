@@ -27,7 +27,9 @@ const supported = () =>
   !!window.crypto?.subtle &&
   !!navigator.locks
 const openStore = async (): Promise<OfflineStore> => {
-  const store: OfflineStore = await import(/* @vite-ignore */ script)
+  // The service worker also uses this public module. Load its runtime URL in development and production.
+  const url = new URL(script, window.location.origin).href
+  const store: OfflineStore = await import(/* @vite-ignore */ url)
   store.useAuthenticatedFetch(authenticatedFetch)
   return store
 }
