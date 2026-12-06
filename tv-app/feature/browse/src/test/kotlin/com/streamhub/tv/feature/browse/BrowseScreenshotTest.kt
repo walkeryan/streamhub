@@ -52,6 +52,7 @@ class BrowseScreenshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val out = System.getProperty("streamhub.screenshots").orEmpty()
     private val source = FakeSource()
+    private val live = FakeLiveTv()
     /** The preview's picture: a still drawn like the art (a live stream cannot play here). */
     private val preview = object : LivePreviewBackend by FakePreview() {
         private val still by lazy { art("art://backdrop/20", 520, 292).asImageBitmap() }
@@ -80,6 +81,9 @@ class BrowseScreenshotTest {
     }
 
     private fun press(key: Key) { rule.onNode(isFocused()).performKeyInput { pressKey(key) }; settle(400) }
+    private fun focusedTag(): String = rule.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()
+        ?.config?.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }.orEmpty()
+    private fun pressUntil(key: Key, tag: String, max: Int = 24) { repeat(max) { if (focusedTag() == tag) return; press(key) } }
 
     private fun shoot(name: String, start: Dest = Dest.Home(), steps: (BrowseHostState) -> Unit = {}) {
         assumeTrue("screenshots only when -Pstreamhub.screenshots is given", out.isNotBlank())
@@ -106,7 +110,7 @@ class BrowseScreenshotTest {
                     BrowseHost(
                         BrowseActions(play = { _, _ -> }, openWeb = {}, openTvSettings = {}, openPhoneControl = {}, voice = {}),
                         BrowseAccess("Alex", permissions = setOf("watch.live", "requests.create", "recordings.view"), owner = true),
-                        state = state, source = source, preview = preview,
+                        state = state, source = source, preview = preview, liveTv = live,
                     )
                 }
             }
@@ -141,7 +145,42 @@ class BrowseScreenshotTest {
     @Test fun guide() = shoot("guide", Dest.Live) { settle(1_000) }
     @Test fun guideLater() = shoot("guide-later", Dest.Live) { press(Key.DirectionDown); press(Key.DirectionRight); press(Key.DirectionRight) }
     @Test fun whatsOn() = shoot("whats-on", Dest.Live) {
-        press(Key.DirectionUp); press(Key.DirectionRight); press(Key.DirectionRight); press(Key.DirectionCenter); settle(800); press(Key.DirectionDown)
+        press(Key.DirectionUp); pressUntil(Key.DirectionRight, "livetab:WhatsOn", 3); press(Key.DirectionCenter); settle(800); press(Key.DirectionDown)
+    }
+
+    // Live TV's panels.
+    @Test fun liveOptions() = shoot("live-options", Dest.Live) { press(Key.DirectionUp); pressUntil(Key.DirectionRight, "live:options"); press(Key.DirectionCenter) }
+    @Test fun liveLineup() = shoot("live-lineup", Dest.Live) {
+        press(Key.DirectionUp); pressUntil(Key.DirectionRight, "live:options"); press(Key.DirectionCenter)
+        pressUntil(Key.DirectionDown, "options:lineup"); press(Key.DirectionCenter)
+        repeat(3) { press(Key.DirectionDown) }; press(Key.DirectionCenter)
+    }
+    @Test fun liveDetails() = shoot("live-details", Dest.Live) { press(Key.Menu) }
+    @Test fun liveRecord() = shoot("live-record", Dest.Live) {
+        press(Key.DirectionRight); press(Key.DirectionCenter); pressUntil(Key.DirectionDown, "details:more"); press(Key.DirectionCenter)
+    }
+
+    // Sports.
+    @Test fun sports() = shoot("sports", Dest.Sports)
+    @Test fun sportsRows() = shoot("sports-rows", Dest.Sports) { press(Key.DirectionDown); press(Key.DirectionDown) }
+    @Test fun sportsPicker() = shoot("sports-picker", Dest.Sports) { press(Key.DirectionCenter) }
+    @Test fun sportsSheet() = shoot("sports-sheet", Dest.Sports) { press(Key.Menu) }
+    @Test fun sportsFilters() = shoot("sports-filters", Dest.Sports) {
+        repeat(3) { press(Key.DirectionUp) }; pressUntil(Key.DirectionUp, "sports:filters", 4); press(Key.DirectionCenter)
+    }
+
+    // Recordings.
+    @Test fun recordings() = shoot("recordings", Dest.Recordings)
+    @Test fun recordingsPlan() = shoot("recordings-plan", Dest.Recordings) { press(Key.DirectionDown); press(Key.DirectionCenter) }
+    @Test fun recordingsRecorded() = shoot("recordings-recorded", Dest.Recordings) { pressUntil(Key.DirectionRight, "rec:tab:Recorded"); press(Key.DirectionCenter) }
+    @Test fun recordingsRules() = shoot("recordings-rules", Dest.Recordings) { pressUntil(Key.DirectionRight, "rec:tab:Rules"); press(Key.DirectionCenter) }
+    @Test fun recordingsRuleEdit() = shoot("recordings-rule-edit", Dest.Recordings) {
+        pressUntil(Key.DirectionRight, "rec:tab:Rules"); press(Key.DirectionCenter)
+        press(Key.DirectionDown); pressUntil(Key.DirectionRight, "rule:rule1:more"); press(Key.DirectionCenter); press(Key.DirectionCenter)
+    }
+    @Test fun recordingsDelete() = shoot("recordings-delete", Dest.Recordings) {
+        pressUntil(Key.DirectionRight, "rec:tab:Recorded"); press(Key.DirectionCenter)
+        press(Key.DirectionDown); press(Key.DirectionDown); pressUntil(Key.DirectionRight, "rec:r3:more"); press(Key.DirectionCenter); press(Key.DirectionCenter)
     }
 
     // ---- Libraries: tabs, the grid with its rail, the Sort and Filter drawers, a card's menu ----

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -79,10 +81,13 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.streamhub.tv.core.ui.focus.PivotScroll
 import com.streamhub.tv.core.data.model.Channel
+import com.streamhub.tv.core.data.model.ChannelGroup
+import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.model.Programme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Sizes of the guide, measured off the reference at 1920×1080 (960×540 dp). */
@@ -99,16 +104,19 @@ internal object GuideLook {
     val SlotWidth = 200.dp
     val Cell = Color(0x1AFFFFFF)
     val CellFocused = Color(0x40FFFFFF)
+    /** A programme that has aired: dimmer, as the web guide draws it. */
+    val CellPast = Color(0x0FFFFFFF)
     val Chip = Color(0x59000000)
     val NowLine = Color(0xFFFFB020)
 }
 
 /**
- * Live TV: the Guide / What's On / Channels pills, the hero for what is focused, and the view. The
- * guide is a time grid (channels down, half hours across) with the groups beside it; it is one focus
- * stop that moves its own selection with the D-pad, so a run of presses never waits on composition,
- * and every row shares one horizontal offset. Once focus rests on what a channel has on now, a muted
- * preview of it plays in the hero ([LivePreviewController]).
+ * Live TV: the Guide / What's On / Channels pills, Now, Search and Options beside them, the hero for
+ * what is focused, and the view. The guide is a time grid (channels down, half hours across) with the
+ * groups beside it; it is one focus stop that moves its own selection with the D-pad, so a run of
+ * presses never waits on composition, and every row shares one horizontal offset. Once focus rests on
+ * what a channel has on now, a muted preview of it plays in the hero ([LivePreviewController]). Number
+ * keys search channels by number; OK held (or Menu) opens what can be done with a programme.
  */
 @Composable
 fun LiveScreen(
@@ -135,6 +143,9 @@ fun LiveScreen(
     var lastRefresh by remember { mutableIntStateOf(refreshKey) }
     LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.refresh() } }
     val previewState by vm.preview.state.collectAsStateWithLifecycle()
+    val record by vm.recorder.state.collectAsStateWithLifecycle()
+    val lineup by vm.lineup.state.collectAsStateWithLifecycle()
+    val entries by vm.entries.collectAsStateWithLifecycle()
     LiveContent(
         state, memory, active,
         previewState = previewState,
@@ -142,13 +153,35 @@ fun LiveScreen(
         onView = vm::show,
         onFilter = vm::choose,
         onNear = vm::near,
+        onLater = vm::later,
         onFocusCell = { ch, cell, focused ->
             val now = System.currentTimeMillis()
             vm.preview.focus(if (focused && ch != null && cell != null && cell.onAt(now)) ch.id else null)
         },
         onPlay = { ch -> vm.preview.handOff(); actions.play(ch.id, null) },
+        onPlayRequest = { req, pos -> vm.preview.handOff(); actions.playRequest(req, pos) },
         onRecord = vm::record,
-        onWeb = actions.openWeb,
+        onSearch = vm::search,
+        onFavorite = vm::toggleFavorite,
+        onToast = vm::say,
+        onDetailsOpen = { ch, cell -> vm.loadEntries(ch.id, cell?.takeIf { it.onAt(System.currentTimeMillis()) }?.programme?.start) },
+        entries = entries,
+        options = LiveOptionActions(
+            onScheduledOnly = vm::setScheduledOnly, onLanguage = vm::setLanguage, onCountry = vm::setCountry, onSource = vm::setSource,
+            onLineup = vm.lineup::open, onClear = vm::clearFilters,
+        ),
+        record = record,
+        recordActions = RecordActions(
+            onOnce = vm.recorder::recordOnce, onCancel = vm.recorder::cancel, onSeries = vm.recorder::recordSeries,
+            onTeam = vm.recorder::recordTeam, onKeyword = vm.recorder::recordKeyword, onPriority = vm.recorder::setPriority,
+            onPadBefore = vm.recorder::cyclePadBefore, onPadAfter = vm.recorder::cyclePadAfter, onClose = vm.recorder::close,
+        ),
+        onRecordOptions = { target -> vm.recorder.open(target) },
+        lineup = lineup,
+        lineupActions = LineupActions(
+            onSearch = vm.lineup::search, onTab = vm.lineup::tab, onSelect = vm.lineup::select, onAct = vm.lineup::act,
+            onPage = vm.lineup::page, onAskReset = vm.lineup::askReset, onReset = vm.lineup::reset, onClose = vm.lineup::close,
+        ),
     )
 }
 
@@ -162,11 +195,25 @@ internal fun LiveContent(
     onView: (LiveView) -> Unit = {},
     onFilter: (LiveFilter) -> Unit = {},
     onNear: (Int) -> Unit = {},
+    onLater: () -> Unit = {},
     onFocusCell: (Channel?, GuideCell?, Boolean) -> Unit = { _, _, _ -> },
     onPlay: (Channel) -> Unit = {},
+    onPlayRequest: (PlaybackRequest, Long?) -> Unit = { _, _ -> },
     onRecord: (GuideCell) -> Unit = {},
-    onWeb: (String) -> Unit = {},
+    onSearch: (String) -> Unit = {},
+    onFavorite: (Channel) -> Unit = {},
+    onToast: (String) -> Unit = {},
+    onDetailsOpen: (Channel, GuideCell?) -> Unit = { _, _ -> },
+    entries: List<EntryChoice> = emptyList(),
+    options: LiveOptionActions = LiveOptionActions(),
+    record: RecordUi = RecordUi(),
+    recordActions: RecordActions = RecordActions(),
+    onRecordOptions: (RecordTarget) -> Unit = {},
+    lineup: LineupModel.State = LineupModel.State(),
+    lineupActions: LineupActions = LineupActions(),
     nowOverride: Long? = null,
+    /** Tests and screenshots: a panel open from the start. */
+    startPanel: LivePanel? = null,
 ) {
     val now by produceState(nowOverride ?: System.currentTimeMillis(), nowOverride) {
         if (nowOverride != null) return@produceState
@@ -175,12 +222,36 @@ internal fun LiveContent(
     // What the hero describes: the guide's selection, or the card or row focused in the other views.
     var heroChannel by remember { mutableStateOf<Channel?>(null) }
     var heroCell by remember { mutableStateOf<GuideCell?>(null) }
-    var details by remember { mutableStateOf<Pair<Channel, GuideCell>?>(null) }
+    var details by remember { mutableStateOf<Pair<Channel, GuideCell?>?>(null) }
+    var panel by remember { mutableStateOf(startPanel) }
+    var nowTick by remember { mutableIntStateOf(0) }
     val pills = remember { FocusRequester() }
     val gridFocus = remember { FocusRequester() }
     val groupsFocus = remember { FocusRequester() }
+    val optionsButton = remember { FocusRequester() }
+    val searchButton = remember { FocusRequester() }
+    val digits = remember { StringBuilder() }
+    val scope = rememberCoroutineScope()
+    var digitJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val drawerOpen = details != null || panel != null || record.target != null || lineup.open
+    fun openDetails(ch: Channel, cell: GuideCell?) { onFocusCell(ch, cell, false); onDetailsOpen(ch, cell); details = ch to cell }
+    val restore = rememberRestore(memory)
+    fun backToView() { if (state.view == LiveView.Guide) scope.launch { withFrameNanos { }; gridFocus.requestFocusSafely() } else restore() }
 
-    Box(Modifier.fillMaxSize().testTag("live")) {
+    Box(
+        Modifier.fillMaxSize().testTag("live").onPreviewKeyEvent { e ->
+            // Number keys search the whole catalogue by channel number, as the web app's Live TV does.
+            val d = digitOf(e.key)
+            if (d == null || drawerOpen || !active) return@onPreviewKeyEvent false
+            if (e.type == KeyEventType.KeyDown) {
+                if (digits.length >= 6) digits.deleteCharAt(0)
+                digits.append(d)
+                digitJob?.cancel()
+                digitJob = scope.launch { delay(700); onSearch(digits.toString()); digits.clear() }
+            }
+            true
+        },
+    ) {
         val art = heroCell?.programme?.icon ?: heroChannel?.now?.icon
         // The preview plays where the artwork is, fading into the page the same way.
         PageArt(
@@ -188,8 +259,18 @@ internal fun LiveContent(
             picture = if (previewState is PreviewState.Playing) { { Box(Modifier.fillMaxSize().testTag("preview")) { previewSurface(Modifier.fillMaxSize()) } } } else null,
         )
         Clock()
-        LiveTabs(state.view, onView, Modifier.padding(start = Look.ContentStart + 6.dp, top = 15.dp).focusRequester(pills))
-        LiveHero(heroChannel, heroCell, now, state.recorded[heroCell?.id], Modifier.padding(start = Look.ContentStart + 6.dp, top = 66.dp))
+        Row(Modifier.padding(start = Look.ContentStart + 6.dp, top = 15.dp, end = 96.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            LiveTabs(state.view, onView, Modifier.focusRequester(pills))
+            Spacer(Modifier.width(12.dp))
+            LiveToolbar(
+                state, Modifier.weight(1f),
+                onNow = if (state.view == LiveView.Guide) { { nowTick++ } } else null,
+                onSearch = { panel = LivePanel.Search }, onOptions = { panel = LivePanel.Options },
+                onClearSearch = { onSearch("") },
+                searchFocus = searchButton, optionsFocus = optionsButton,
+            )
+        }
+        LiveHero(heroChannel, heroCell, now, state.recorded[heroCell?.id]?.takeIf { it != "cancelled" }, heroChannel?.let(state::isFavorite) == true, Modifier.padding(start = Look.ContentStart + 6.dp, top = 66.dp))
 
         when (state.view) {
             LiveView.Guide -> {
@@ -198,28 +279,74 @@ internal fun LiveContent(
                 Guide(
                     state, now, active, Modifier.padding(start = GuideLook.GridStart, top = GuideLook.HeaderTop),
                     gridFocus,
+                    nowTick = nowTick,
                     onUp = { pills.requestFocusSafely() },
                     onLeft = { groupsFocus.requestFocusSafely() },
                     onSelect = { ch, cell, focused -> heroChannel = ch; heroCell = cell; onFocusCell(ch, cell, focused); },
                     onNear = onNear,
+                    onLater = onLater,
                     onOpen = { ch, cell ->
-                        if (cell == null || cell.onAt(System.currentTimeMillis()) || cell.stop <= System.currentTimeMillis()) onPlay(ch)
-                        else { onFocusCell(ch, cell, false); details = ch to cell }
+                        val t = System.currentTimeMillis()
+                        when {
+                            cell == null || cell.onAt(t) -> onPlay(ch)
+                            cell.stop <= t -> if (cell.programme.catchupAvailable) openDetails(ch, cell) else onToast("Catch-up is not available for this programme.")
+                            else -> openDetails(ch, cell)
+                        }
                     },
+                    onDetails = ::openDetails,
                 )
             }
-            LiveView.WhatsOn -> WhatsOn(state, now, memory, active, Modifier.padding(top = 252.dp), onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay)
+            LiveView.WhatsOn -> WhatsOn(state, now, memory, active, Modifier.padding(top = 252.dp), onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay,
+                onDetails = { c -> openDetails(c, c.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) }) })
             LiveView.Channels -> ChannelList(state, now, memory, active, Modifier.padding(top = GuideLook.HeaderTop),
                 onFilter = onFilter, onNear = onNear,
-                onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay)
+                onFocus = { heroChannel = it; heroCell = it.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) } }, onPlay = onPlay,
+                onDetails = { c -> openDetails(c, c.now?.let { p -> GuideCell(p, epochOf(p.start), epochOf(p.stop)) }) },
+                onClear = options.onClear)
         }
         details?.let { (ch, cell) ->
-            ProgrammeDetails(ch, cell, state.canRecord, state.recorded[cell.id] ?: cell.programme.recordingState,
-                onRecord = { onRecord(cell) }, onMore = { details = null; onWeb("/live?view=guide") }, onClose = { details = null; gridFocus.requestFocusSafely() })
+            ProgrammeDetails(
+                ch, cell, now, state.canRecord, cell?.let { state.recorded[it.id]?.takeIf { s -> s != "cancelled" } ?: it.programme.recordingState },
+                favorite = state.isFavorite(ch), entries = entries,
+                onWatch = { details = null; onPlay(ch) },
+                onEntry = { e -> details = null; onPlayRequest(e.request, e.positionMs) },
+                onCatchup = { p -> details = null; onPlayRequest(PlaybackRequest(ch.id, catchupProgrammeId = p.id), null) },
+                onRecord = { cell?.let(onRecord) },
+                onMore = { p -> details = null; onRecordOptions(p.asRecordTarget(ch.name)) },
+                onFavorite = { onFavorite(ch) },
+                onClose = { details = null; backToView() },
+            )
         }
+        when (panel) {
+            // The panel traps focus while it is there: the button takes it back once it has gone.
+            LivePanel.Options -> LiveOptionsDrawer(state, options, onLineup = { panel = null; options.onLineup() }, onClose = { panel = null; scope.launch { focusSoon(optionsButton) } })
+            LivePanel.Search -> LiveSearchDrawer(state.query, onSearch, onClose = { panel = null; scope.launch { focusSoon(searchButton) } })
+            null -> {}
+        }
+        if (lineup.open) LineupDrawer(lineup, lineupActions.copyWith(onClose = { lineupActions.onClose(); panel = LivePanel.Options }))
+        if (lineup.confirmReset) ConfirmDialog(
+            "Restore the default lineup?", "Restore the source order and show every channel hidden by this profile.", "Restore defaults",
+            onConfirm = lineupActions.onReset, onDismiss = { lineupActions.onAskReset(false) }, tag = "lineup:confirm",
+        )
+        if (record.target != null) RecordDrawer(record, recordActions.copyWith(onClose = { recordActions.onClose(); backToView() }), state.canRecord, now)
+        Toast(state.toast)
     }
-    BackHandler(enabled = active && details != null) { details = null; gridFocus.requestFocusSafely() }
     if (state.view != LiveView.Guide) LaunchedEffect(Unit) { onFocusCell(null, null, false) }
+    // The Record panel closes itself once it has done its work: focus goes back to the page then too.
+    var recordOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(record.target != null) {
+        if (recordOpen && record.target == null) backToView()
+        recordOpen = record.target != null
+    }
+}
+
+/** The side panels Live TV opens from its toolbar. */
+enum class LivePanel { Options, Search }
+
+private fun digitOf(key: Key): Char? = when (key) {
+    Key.Zero, Key.NumPad0 -> '0'; Key.One, Key.NumPad1 -> '1'; Key.Two, Key.NumPad2 -> '2'; Key.Three, Key.NumPad3 -> '3'
+    Key.Four, Key.NumPad4 -> '4'; Key.Five, Key.NumPad5 -> '5'; Key.Six, Key.NumPad6 -> '6'; Key.Seven, Key.NumPad7 -> '7'
+    Key.Eight, Key.NumPad8 -> '8'; Key.Nine, Key.NumPad9 -> '9'; else -> null
 }
 
 internal fun FocusRequester.requestFocusSafely() { runCatching { requestFocus() } }
@@ -247,7 +374,7 @@ private fun LiveTabs(current: LiveView, onView: (LiveView) -> Unit, modifier: Mo
 
 /** The hero: the programme's title, LIVE, its times and time left, the channel, two lines of synopsis. */
 @Composable
-private fun LiveHero(channel: Channel?, cell: GuideCell?, now: Long, recorded: String?, modifier: Modifier) {
+private fun LiveHero(channel: Channel?, cell: GuideCell?, now: Long, recorded: String?, favorite: Boolean, modifier: Modifier) {
     Column(modifier.widthIn(max = 430.dp).height(170.dp).testTag("live:hero")) {
         if (channel == null) return@Column
         val p = cell?.programme
@@ -257,7 +384,9 @@ private fun LiveHero(channel: Channel?, cell: GuideCell?, now: Long, recorded: S
             if (live) LiveBadge(Modifier.testTag("hero:live"))
             if (cell != null) Text("${clockTime(cell.start)} – ${clockTime(cell.stop)}", style = Look.Info)
             if (live) Text(leftOf(cell!!.stop, now), style = Look.Info)
+            if (cell != null && cell.stop <= now) Text(if (cell.programme.catchupAvailable) "Aired · catch-up" else "Aired", style = Look.Info)
             p?.category?.let { Text(it, style = Look.Info, maxLines = 1) }
+            if (favorite) Image(Icons.Heart, "Favorite", Modifier.size(11.dp), colorFilter = ColorFilter.tint(Look.Accent))
             Text("${channel.number} ${channel.name}", style = Look.Info, maxLines = 1, overflow = Look.Ellipsis)
         }
         val text = listOfNotNull(recorded?.let(::recordingLabel), p?.description ?: if (p == null) "No programme data supplied for this channel." else null).joinToString(" · ")
@@ -279,33 +408,64 @@ internal fun recordingLabel(state: String): String = when {
     else -> "Will record"
 }
 
-/** The groups beside the guide: All, Favorites, then the provider's groups. */
+/**
+ * The groups beside the guide: All, Favorites, then the provider's groups. A group with groups of
+ * its own opens on OK to show "All <group>" and its children; the list scrolls, however many there are.
+ */
 @Composable
 private fun Groups(state: LiveState, memory: FocusMemory, modifier: Modifier, onPick: (LiveFilter) -> Unit, onRight: () -> Unit) {
-    val entries = remember(state.groups) {
-        listOf("All" to LiveFilter(), "Favorites" to LiveFilter(favorites = true)) + state.groups.map { it.name to LiveFilter(group = it.groupPath) }
-    }
+    // The parent whose children are shown: the one of the group in force, until another is opened.
+    val chosenParent = state.allGroups.firstOrNull { it.groupPath == state.filter.group }?.parent
+    var open by remember(chosenParent) { mutableStateOf(chosenParent) }
+    val entries = remember(state.groups, state.allGroups, open) { groupEntries(state.groups, state.allGroups, open) }
     LazyColumn(
         modifier.width(GuideLook.GroupsWidth).fillMaxHeight().testTag("groups").focusRestorer()
             .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onRight(); true } else false },
         contentPadding = PaddingValues(bottom = 60.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        items(entries, key = { it.second.key }) { (label, f) ->
+        items(entries, key = { it.key }) { entry ->
             val source = remember { MutableInteractionSource() }
             val focused by source.collectIsFocusedAsState()
-            val chosen = f == state.filter
-            Text(
-                label,
-                style = Look.Menu.copy(fontSize = 13.sp, color = if (focused) Color(0xFF55585F) else Color.White, fontWeight = if (chosen) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold),
-                maxLines = 1, overflow = Look.Ellipsis,
-                modifier = Modifier.fillMaxWidth().remembered(memory, "group:${f.key}").clip(RoundedCornerShape(4.dp))
-                    .background(if (focused) Color.White else if (chosen) Color(0x1FFFFFFF) else Color.Transparent)
-                    .clickable(source, null) { onPick(f) }
-                    .semantics { contentDescription = label; selected = chosen }
-                    .testTag("group:${f.key}")
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            )
+            val f = entry.filter
+            val chosen = f != null && f.group == state.filter.group && f.favorites == state.filter.favorites
+            val parentOfChosen = entry.parent != null && entry.parent == chosenParent
+            Row(
+                Modifier.fillMaxWidth().remembered(memory, "group:${entry.key}").clip(RoundedCornerShape(4.dp))
+                    .background(if (focused) Color.White else if (chosen || parentOfChosen) Color(0x1FFFFFFF) else Color.Transparent)
+                    .clickable(source, null) { if (entry.parent != null) open = if (open == entry.parent) null else entry.parent else f?.let(onPick) }
+                    .semantics { contentDescription = entry.label; selected = chosen }
+                    .testTag("group:${entry.key}")
+                    .padding(start = if (entry.child) 22.dp else 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    entry.label,
+                    style = Look.Menu.copy(fontSize = 13.sp, color = if (focused) Color(0xFF55585F) else Color.White, fontWeight = if (chosen) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (entry.parent != null) Image(if (open == entry.parent) Icons.ChevronUp else Icons.ChevronRight, null, Modifier.size(10.dp), colorFilter = ColorFilter.tint(if (focused) Look.Ink else Look.Dim))
+            }
+        }
+    }
+}
+
+/** One line of the groups column: a choice ([filter]), or a parent that opens ([parent], its name). */
+internal data class GroupEntry(val key: String, val label: String, val filter: LiveFilter?, val parent: String? = null, val child: Boolean = false)
+
+/** All, Favorites, then every top-level group; [open]'s children, under it, after "All <open>". */
+internal fun groupEntries(top: List<ChannelGroup>, all: List<ChannelGroup>, open: String?): List<GroupEntry> = buildList {
+    add(GroupEntry("all", "All", LiveFilter()))
+    add(GroupEntry("fav", "Favorites", LiveFilter(favorites = true)))
+    top.forEach { g ->
+        val children = all.filter { it.parent == g.name && it.sourceId == g.sourceId }
+        if (children.isEmpty()) add(GroupEntry(g.groupPath, g.name, LiveFilter(group = g.groupPath)))
+        else {
+            add(GroupEntry("parent:${g.id}", g.name, null, parent = g.name))
+            if (open == g.name) {
+                add(GroupEntry(g.groupPath, "All ${g.name}", LiveFilter(group = g.groupPath), child = true))
+                children.forEach { c -> add(GroupEntry(c.groupPath, c.name, LiveFilter(group = c.groupPath), child = true)) }
+            }
         }
     }
 }
@@ -320,11 +480,14 @@ private fun Guide(
     active: Boolean,
     modifier: Modifier,
     focus: FocusRequester,
+    nowTick: Int,
     onUp: () -> Unit,
     onLeft: () -> Unit,
     onSelect: (Channel?, GuideCell?, Boolean) -> Unit,
     onNear: (Int) -> Unit,
+    onLater: () -> Unit,
     onOpen: (Channel, GuideCell?) -> Unit,
+    onDetails: (Channel, GuideCell?) -> Unit,
 ) {
     val d = LocalDensity.current
     val pxPerMin = with(d) { GuideLook.SlotWidth.toPx() } / 30f
@@ -334,11 +497,15 @@ private fun Guide(
     var sel by remember { mutableStateOf(Sel(0, null)) }
     var anchor by remember { mutableLongStateOf(now) }
     var focused by remember { mutableStateOf(false) }
+    /** OK is held: what it opens is the programme's actions, not the programme. */
+    var held by remember { mutableStateOf(false) }
     val channels = state.channels
     fun cellsOf(row: Int) = channels.getOrNull(row)?.let { state.cells[it.id] }.orEmpty()
     fun current(): GuideCell? = cellsOf(sel.row).firstOrNull { it.id == sel.id }
     fun xOf(t: Long) = (t - state.fromMs) / 60_000f * pxPerMin
 
+    // The window opens hours before now (for catch-up): the view starts at the current half hour.
+    LaunchedEffect(state.fromMs) { if (state.fromMs > 0) scroll.snapTo(max(0f, xOf(slotOf(System.currentTimeMillis())))) }
     // A new list (another group) starts at its first channel, on what is on now.
     LaunchedEffect(state.filter, channels.firstOrNull()?.id) {
         if (sel.row >= channels.size || state.channels.isEmpty() || sel.id == null) {
@@ -349,6 +516,15 @@ private fun Guide(
     LaunchedEffect(sel, focused, channels.size, state.cells.size) {
         onSelect(channels.getOrNull(sel.row), current(), focused)
         onNear(sel.row)
+    }
+    // "Now": back to the present, on the same channel.
+    LaunchedEffect(nowTick) {
+        if (nowTick == 0) return@LaunchedEffect
+        val t = System.currentTimeMillis()
+        anchor = t
+        sel = sel.copy(id = cellAt(cellsOf(sel.row), t)?.id)
+        scroll.animateTo(max(0f, xOf(slotOf(t))), tween(220))
+        focus.requestFocusSafely()
     }
 
     BoxWithConstraints(modifier.fillMaxSize().testTag("guide")) {
@@ -378,6 +554,20 @@ private fun Guide(
             }
             scope.launch { listState.animateScrollToItem(max(0, target)) }
         }
+        fun toRow(row: Int) {
+            val cell = cellAt(cellsOf(row), max(anchor, state.fromMs))
+            sel = Sel(row, cell?.id)
+            revealRow(row)
+            reveal(cell, false)
+        }
+        /** Jumps the selection [hours] along the time line, on the same channel. */
+        fun jump(hours: Int) {
+            val t = (anchor + hours * HOUR_MS).coerceIn(state.fromMs, state.toMs - SLOT_MS)
+            if (hours > 0 && anchor + hours * HOUR_MS >= state.toMs - SLOT_MS) onLater()
+            anchor = t
+            sel = sel.copy(id = cellAt(cellsOf(sel.row), t)?.id)
+            scope.launch { scroll.animateTo(max(0f, xOf(slotOf(t))), tween(220)) }
+        }
         fun move(key: Key): Boolean {
             val cells = cellsOf(sel.row)
             val i = cells.indexOfFirst { it.id == sel.id }
@@ -385,6 +575,8 @@ private fun Guide(
                 Key.DirectionRight -> {
                     val next = if (i < 0) cellAt(cells, state.fromMs + (scroll.value / pxPerMin * 60_000).toLong()) else cells.getOrNull(i + 1)
                     if (next != null) { sel = sel.copy(id = next.id); anchor = max(next.start, now); reveal(next, true) }
+                    // The last programme loaded: the next hours are asked for; focus stays for the next press.
+                    if (i >= cells.size - 2) onLater()
                 }
                 Key.DirectionLeft -> {
                     val prev = if (i > 0) cells[i - 1] else null
@@ -395,12 +587,13 @@ private fun Guide(
                     val row = sel.row + if (key == Key.DirectionDown) 1 else -1
                     if (row < 0) { onUp(); return true }
                     if (row >= channels.size) return true
-                    val cell = cellAt(cellsOf(row), max(anchor, state.fromMs))
-                    sel = Sel(row, cell?.id)
-                    revealRow(row)
-                    reveal(cell, false)
+                    toRow(row)
                 }
-                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> channels.getOrNull(sel.row)?.let { onOpen(it, current()) }
+                Key.ChannelDown, Key.PageDown -> toRow(min(channels.size - 1, sel.row + visibleRows - 1).coerceAtLeast(0))
+                Key.ChannelUp, Key.PageUp -> toRow(max(0, sel.row - visibleRows + 1))
+                Key.MediaFastForward -> jump(2)
+                Key.MediaRewind -> jump(-2)
+                Key.Menu, Key.Info -> channels.getOrNull(sel.row)?.let { onDetails(it, current()) }
                 else -> return false
             }
             return true
@@ -409,17 +602,29 @@ private fun Guide(
         Column(
             Modifier.fillMaxSize()
                 .focusRequester(focus)
-                .onFocusChanged { focused = it.isFocused }
-                .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown) move(e.key) else e.key in GRID_KEYS }
+                .onFocusChanged { focused = it.isFocused; if (!it.isFocused) held = false }
+                .onPreviewKeyEvent { e ->
+                    if (e.key in OK_KEYS) {
+                        // OK acts when it is let go; held, it opens the programme's actions instead.
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0 && !held) {
+                            held = true
+                            channels.getOrNull(sel.row)?.let { onDetails(it, current()) }
+                        } else if (e.type == KeyEventType.KeyUp) {
+                            if (!held) channels.getOrNull(sel.row)?.let { onOpen(it, current()) }
+                            held = false
+                        }
+                        true
+                    } else if (e.type == KeyEventType.KeyDown) move(e.key) else e.key in GRID_KEYS
+                }
                 .focusable()
                 .semantics { contentDescription = "Programme guide" }
                 .testTag("guide:grid"),
         ) {
-            TimeHeader(state.fromMs, state.toMs, scroll.value, pxPerMin)
+            TimeHeader(state.fromMs, state.toMs, scroll.value, pxPerMin, now)
             Spacer(Modifier.height(8.dp))
             LazyColumn(state = listState, userScrollEnabled = false, verticalArrangement = Arrangement.spacedBy(GuideLook.RowGap), contentPadding = PaddingValues(bottom = 40.dp), modifier = Modifier.fillMaxSize().testTag("guide:rows")) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { row, c ->
-                    GuideRow(c, state.cells[c.id].orEmpty(), state.fromMs, now, scroll, pxPerMin, viewPx, if (row == sel.row && focused) sel.id ?: "" else null, state.recorded)
+                    GuideRow(c, state.cells[c.id].orEmpty(), state.fromMs, now, scroll, pxPerMin, viewPx, if (row == sel.row && focused) sel.id ?: "" else null, state.recorded, state.isFavorite(c))
                 }
             }
         }
@@ -433,8 +638,13 @@ private fun Guide(
             Box(Modifier.offset(x = x - 1.dp).width(2.dp).fillMaxHeight().background(GuideLook.NowLine).testTag("now-line"))
         }
         if (channels.isEmpty()) Text(
-            if (state.loading) "Loading the guide…" else state.error ?: "No channels match.",
-            style = Look.Body, modifier = Modifier.padding(start = GuideLook.LogoWidth, top = 40.dp).testTag("guide:empty"),
+            when {
+                state.loading -> "Loading the guide…"
+                state.error != null -> state.error
+                state.filter.scheduledOnly -> "No current schedules match these filters. Try All channels in Options, another language, or a different search."
+                else -> "No channels match. Try another language or a different channel name."
+            },
+            style = Look.Body, modifier = Modifier.padding(start = GuideLook.LogoWidth, top = 40.dp, end = 40.dp).testTag("guide:empty"),
         )
     }
     // First focus: the grid, on what the first channel has on now.
@@ -445,21 +655,40 @@ private fun Guide(
     }
 }
 
-private val GRID_KEYS = setOf(Key.DirectionRight, Key.DirectionLeft, Key.DirectionUp, Key.DirectionDown, Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+private val GRID_KEYS = setOf(Key.DirectionRight, Key.DirectionLeft, Key.DirectionUp, Key.DirectionDown, Key.DirectionCenter, Key.Enter, Key.NumPadEnter,
+    Key.ChannelUp, Key.ChannelDown, Key.PageUp, Key.PageDown, Key.MediaFastForward, Key.MediaRewind, Key.Menu, Key.Info)
+
+/** "TODAY", "TOMORROW" or the weekday of [t], as the guide's corner says which day is in view. */
+internal fun dayWord(t: Long, now: Long): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), java.time.Instant.ofEpochMilli(t).atZone(zone).toLocalDate())
+    return when (days) {
+        0L -> "TODAY"; 1L -> "TOMORROW"; -1L -> "YESTERDAY"
+        else -> java.time.Instant.ofEpochMilli(t).atZone(zone).dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()).uppercase()
+    }
+}
 
 @Composable
-private fun TimeHeader(from: Long, to: Long, scroll: Float, pxPerMin: Float) {
+private fun TimeHeader(from: Long, to: Long, scroll: Float, pxPerMin: Float, now: Long) {
     val d = LocalDensity.current
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val today = remember(now / HOUR_MS) { java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
     Row(Modifier.fillMaxWidth().height(GuideLook.HeaderHeight), verticalAlignment = Alignment.CenterVertically) {
-        Text("TODAY", style = Look.Clock.copy(fontSize = 10.sp), modifier = Modifier.width(GuideLook.LogoWidth - 4.dp).clip(RoundedCornerShape(4.dp)).background(GuideLook.Chip).padding(horizontal = 8.dp, vertical = 3.dp))
+        // The day of the left edge of the view: scrolled to tomorrow morning, the corner says so.
+        val left = from + (scroll / pxPerMin * 60_000).toLong()
+        Text(dayWord(left, now), style = Look.Clock.copy(fontSize = 10.sp), maxLines = 1, modifier = Modifier.width(GuideLook.LogoWidth - 4.dp).clip(RoundedCornerShape(4.dp)).background(GuideLook.Chip).padding(horizontal = 8.dp, vertical = 3.dp).testTag("guide:day"))
         Spacer(Modifier.width(4.dp))
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             var t = from
             while (t < to) {
                 val x = (t - from) / 60_000f * pxPerMin
                 val slot = t
-                Text(
-                    clockTime(slot), style = Look.Clock.copy(fontSize = 10.sp), maxLines = 1,
+                val at = java.time.Instant.ofEpochMilli(slot).atZone(zone)
+                // Hours of another day say which: "Sat 6:00 AM" would otherwise read as today's.
+                val label = if (at.minute == 0 && at.toLocalDate() != today) "${at.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())} ${clockTime(slot)}" else clockTime(slot)
+                if (x - scroll > -400f && x - scroll < 2400f) Text(
+                    label, style = Look.Clock.copy(fontSize = 10.sp), maxLines = 1,
                     modifier = Modifier.offset { IntOffset((x - scroll).roundToInt(), 0) }
                         .width(with(d) { (30 * pxPerMin).toDp() } - 4.dp).clip(RoundedCornerShape(4.dp)).background(GuideLook.Chip)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -482,11 +711,13 @@ private fun GuideRow(
     viewPx: Float,
     selectedId: String?,
     recorded: Map<String, String>,
+    favorite: Boolean = false,
 ) {
     val d = LocalDensity.current
     Row(Modifier.fillMaxWidth().height(GuideLook.RowHeight).testTag("row:${channel.id}")) {
         Box(Modifier.width(GuideLook.LogoWidth).fillMaxHeight().padding(end = 6.dp), contentAlignment = Alignment.Center) {
             ChannelLogo(channel.name, channel.logo, Modifier.size(44.dp, 30.dp))
+            if (favorite) Image(Icons.Heart, "Favorite", Modifier.align(Alignment.TopStart).size(9.dp).testTag("fav:${channel.id}"), colorFilter = ColorFilter.tint(Look.Accent))
         }
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             if (cells.isEmpty()) {
@@ -508,12 +739,13 @@ private fun GuideRow(
                 if (right < lo || left > hi) return@forEach
                 val chosen = c.id == selectedId
                 val widthPx = right - left
+                val past = c.stop <= now
                 Box(
                     Modifier
                         .offset { IntOffset((left - scroll.value).roundToInt(), 0) }
                         .width(with(d) { widthPx.toDp() } - 4.dp).fillMaxHeight()
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (chosen) GuideLook.CellFocused else GuideLook.Cell)
+                        .background(if (chosen) GuideLook.CellFocused else if (past) GuideLook.CellPast else GuideLook.Cell)
                         .then(if (chosen) Modifier.border(2.dp, Color.White, RoundedCornerShape(4.dp)) else Modifier)
                         .semantics { selected = chosen; contentDescription = c.programme.title }
                         .testTag("cell:${channel.id}:${c.id}"),
@@ -522,9 +754,13 @@ private fun GuideRow(
                         Modifier.offset { IntOffset(max(0f, minOf(scroll.value - left, widthPx - with(d) { 90.dp.toPx() })).roundToInt(), 0) }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        Text(c.programme.title, style = Look.Caption.copy(fontSize = 12.sp), maxLines = 1, overflow = Look.Ellipsis)
-                        val rec = recorded[c.id] ?: c.programme.recordingState
-                        val line = if (c.onAt(now)) leftOf(c.stop, now) else "${clockTime(c.start)} - ${clockTime(c.stop)}"
+                        Text(c.programme.title, style = Look.Caption.copy(fontSize = 12.sp, color = if (past && !chosen) Look.Dim else Look.Text), maxLines = 1, overflow = Look.Ellipsis)
+                        val rec = (recorded[c.id] ?: c.programme.recordingState)?.takeIf { it != "cancelled" }
+                        val line = when {
+                            c.onAt(now) -> leftOf(c.stop, now)
+                            past && c.programme.catchupAvailable -> "Catch-up · ${clockTime(c.start)}"
+                            else -> "${clockTime(c.start)} - ${clockTime(c.stop)}"
+                        }
                         Text(if (rec != null) "● $line" else line, style = Look.Small.copy(color = if (rec != null) Color(0xFFFF6B6B) else Look.Muted, fontSize = 10.sp), maxLines = 1)
                     }
                 }
@@ -535,7 +771,7 @@ private fun GuideRow(
 
 /** What's On: rows of wide cards of what is on now, how far along, how long is left. OK plays the channel. */
 @Composable
-private fun WhatsOn(state: LiveState, now: Long, memory: FocusMemory, active: Boolean, modifier: Modifier, onFocus: (Channel) -> Unit, onPlay: (Channel) -> Unit) {
+private fun WhatsOn(state: LiveState, now: Long, memory: FocusMemory, active: Boolean, modifier: Modifier, onFocus: (Channel) -> Unit, onPlay: (Channel) -> Unit, onDetails: (Channel) -> Unit) {
     // The focused row comes up to where the first one starts, as the reference's rows do.
     PivotScroll(0.dp) { LazyColumn(modifier.fillMaxSize().testTag("whatson"), contentPadding = PaddingValues(bottom = 200.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (state.onNow.isEmpty()) item("empty") {
@@ -546,7 +782,7 @@ private fun WhatsOn(state: LiveState, now: Long, memory: FocusMemory, active: Bo
                 Text(row.title, style = Look.RowTitle, modifier = Modifier.padding(start = Look.ContentStart, bottom = 8.dp))
                 PivotScroll(Look.ContentStart) {
                     LazyRow(contentPadding = PaddingValues(start = Look.ContentStart, end = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.focusRestorer()) {
-                        items(row.channels, key = { it.id }) { c -> OnNowCard(c, now, Modifier.remembered(memory, "onnow/${row.id}/${c.id}"), onFocus, onPlay) }
+                        items(row.channels, key = { it.id }) { c -> OnNowCard(c, now, Modifier.remembered(memory, "onnow/${row.id}/${c.id}").cardMenuKeys({ onDetails(c) }, { onPlay(c) }), onFocus, onPlay) }
                     }
                 }
             }
@@ -587,7 +823,7 @@ private val OnNowH = 153.dp
 
 /** Channels: the groups and every channel in a list, what it has on and how far along. */
 @Composable
-private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active: Boolean, modifier: Modifier, onFilter: (LiveFilter) -> Unit, onNear: (Int) -> Unit, onFocus: (Channel) -> Unit, onPlay: (Channel) -> Unit) {
+private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active: Boolean, modifier: Modifier, onFilter: (LiveFilter) -> Unit, onNear: (Int) -> Unit, onFocus: (Channel) -> Unit, onPlay: (Channel) -> Unit, onDetails: (Channel) -> Unit, onClear: () -> Unit) {
     Row(modifier.fillMaxSize()) {
         Groups(state, memory, Modifier.padding(start = GuideLook.GroupsStart, top = 18.dp), onPick = onFilter, onRight = {})
         LazyColumn(Modifier.padding(start = 13.dp).fillMaxSize().testTag("channels"), contentPadding = PaddingValues(top = 18.dp, bottom = 60.dp, end = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -596,7 +832,7 @@ private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active
                 val focused by source.collectIsFocusedAsState()
                 val ink = if (focused) Look.Ink else Color.White
                 Row(
-                    Modifier.fillMaxWidth().height(GuideLook.RowHeight).remembered(memory, "channel/${c.id}").clip(RoundedCornerShape(4.dp))
+                    Modifier.fillMaxWidth().height(GuideLook.RowHeight).remembered(memory, "channel/${c.id}").cardMenuKeys({ onDetails(c) }, { onPlay(c) }).clip(RoundedCornerShape(4.dp))
                         .background(if (focused) Color.White else GuideLook.Cell)
                         .onFocusChanged { if (it.isFocused) { onFocus(c); onNear(i) } }
                         .clickable(source, null) { onPlay(c) }
@@ -605,11 +841,19 @@ private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active
                 ) {
                     Text(c.number.toString(), style = Look.Caption.copy(color = ink), modifier = Modifier.width(40.dp))
                     ChannelLogo(c.name, c.logo, Modifier.size(44.dp, 28.dp))
-                    Text(c.name, style = Look.Caption.copy(color = ink, fontSize = 12.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.padding(start = 12.dp).width(170.dp))
+                    Text(c.name, style = Look.Caption.copy(color = ink, fontSize = 12.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.padding(start = 12.dp).width(156.dp))
+                    Box(Modifier.width(14.dp)) { if (state.isFavorite(c)) Image(Icons.Heart, "Favorite", Modifier.size(10.dp), colorFilter = ColorFilter.tint(if (focused) Look.Ink else Look.Accent)) }
                     Text(c.now?.title.orEmpty(), style = Look.Small.copy(color = if (focused) Look.Ink.copy(alpha = 0.75f) else Look.Muted, fontSize = 11.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.weight(1f))
                     c.now?.let { Text(leftOf(epochOf(it.stop), now), style = Look.Small.copy(color = if (focused) Look.Ink.copy(alpha = 0.75f) else Look.Dim)) }
                 }
             }
+        }
+    }
+    if (state.channels.isEmpty() && !state.loading) Box(modifier.fillMaxSize().padding(start = GuideLook.GridStart, top = 30.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(state.error ?: "No channels match", style = Look.Heading, modifier = Modifier.testTag("channels:empty"))
+            Text("Clear the group or search to see every channel, or choose All languages in Options.", style = Look.Body)
+            RoundButton(Icons.Close, "Clear filters", onClear, Modifier.remembered(memory, "channels:clear"), alwaysLabel = true)
         }
     }
     LaunchedEffect(active, state.channels.isNotEmpty()) {
@@ -619,22 +863,3 @@ private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active
     }
 }
 
-/** A programme still to come: what it is, and Record where the server records and this person may schedule. */
-@Composable
-private fun ProgrammeDetails(channel: Channel, cell: GuideCell, canRecord: Boolean, recording: String?, onRecord: () -> Unit, onMore: () -> Unit, onClose: () -> Unit) {
-    val first = remember { FocusRequester() }
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)).testTag("programme-details"), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(440.dp).clip(RoundedCornerShape(14.dp)).background(Look.Panel).padding(22.dp)) {
-            Text(cell.programme.title, style = Look.Heading, maxLines = 2, overflow = Look.Ellipsis)
-            Text("${dayAndTime(cell.programme.start, System.currentTimeMillis())} – ${clockTime(cell.stop)} · ${channel.number} ${channel.name}", style = Look.Info, modifier = Modifier.padding(top = 6.dp))
-            recording?.let { Text(recordingLabel(it), style = Look.Info.copy(color = Color(0xFFFF6B6B)), modifier = Modifier.padding(top = 6.dp).testTag("details:recording")) }
-            cell.programme.description?.let { Text(it, style = Look.Body, maxLines = 5, overflow = Look.Ellipsis, modifier = Modifier.padding(top = 10.dp)) }
-            Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (canRecord && recording == null) RoundButton(Icons.Record, "Record", onRecord, Modifier.focusRequester(first), alwaysLabel = true)
-                if (canRecord) RoundButton(Icons.More, "Recording options", onMore, if (recording != null) Modifier.focusRequester(first) else Modifier, alwaysLabel = true)
-                RoundButton(Icons.Close, "Close", onClose, if (!canRecord) Modifier.focusRequester(first) else Modifier, alwaysLabel = true)
-            }
-        }
-    }
-    LaunchedEffect(recording) { withFrameNanos { }; first.requestFocusSafely() }
-}
