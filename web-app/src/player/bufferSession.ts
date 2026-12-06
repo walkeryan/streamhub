@@ -82,6 +82,11 @@ export class BufferSession {
     return () => { void heartbeat() }
   }
 
+  cancelPendingSeek() {
+    this.seekSequence++
+    this.seekRequest?.abort()
+  }
+
   async seek(at: string | null): Promise<SeekResponse> {
     const body = this.body()
     this.seekRequest?.abort()

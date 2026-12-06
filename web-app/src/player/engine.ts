@@ -9,6 +9,7 @@ export interface TrackInfo { id: number; label: string; active: boolean; languag
 
 export interface PlayerHandle {
   kind: EngineKind
+  livePosition?: () => number | null
   programmeTime?: () => number | undefined
   destroy: () => void
   audioTracks: () => TrackInfo[]
@@ -109,6 +110,7 @@ export async function attachSource(video: HTMLMediaElement, d: PlaybackDescripto
     return {
       kind: 'hls',
       audioReady: () => audioReady,
+      livePosition: () => hls.liveSyncPosition,
       programmeTime: () => hls.playingDate?.getTime(),
       destroy: () => { pictures?.stop(); hls.destroy() },
       audioTracks: () => hls.audioTracks.map((t, i) => ({ id: i, label: t.name || t.lang || `Audio ${i + 1}`, language: t.lang, active: confirmedAudio === i })),

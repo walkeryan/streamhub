@@ -54,12 +54,8 @@ class WatchedTimelineTest {
         assertFalse(optionalBufferUnavailable(failure(409, "source_busy")))
     }
 
-    @Test fun physicalRewindOpensGrantedChannelHistoryAndKeepsRoomMediaCommandsScoped() {
-        fun rewind(granted: Boolean, inRoom: Boolean) = PlayerKeyMap.resolve(
-            KeyEvent.KEYCODE_MEDIA_REWIND, isLive = true, menuOpen = false, controlsVisible = false,
-            inRoom = inRoom, watchedBuffer = granted)
-        assertEquals(PlayerCommand.OpenArchive, rewind(true, false))
-        assertEquals(PlayerCommand.Seek(-30000), rewind(false, false))
-        assertEquals(PlayerCommand.Seek(-30000), rewind(true, true))
+    @Test fun physicalRewindUsesTheSameSeekCommandAsTheFilmPlayer() {
+        assertEquals(PlayerCommand.Seek(-30000), PlayerKeyMap.resolve(
+            KeyEvent.KEYCODE_MEDIA_REWIND, isLive = true, menuOpen = false, controlsVisible = false))
     }
 }

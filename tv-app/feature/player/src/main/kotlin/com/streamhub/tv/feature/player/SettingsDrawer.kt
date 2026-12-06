@@ -105,7 +105,7 @@ internal data class SettingsModel(
     val roomHost: Boolean = false,
     /** A live channel outside a room: buffered rewind / archive and Go Live. */
     val channel: Boolean = false,
-    val hasBufferWindow: Boolean = false,
+    val watchingLive: Boolean = false,
     val bufferedSeconds: Int? = null,
     val rewindError: String? = null,
     val bufferError: String? = null,
@@ -323,7 +323,7 @@ private fun Menu(
         Divider()
     }
     if (m.channel) {
-        GlassRow(if (m.hasBufferWindow) "Rewind this channel" else "Provider archive · unverified", a.onRewind, row.focusRequester(first), icon = GlassIcons.History)
+        GlassRow(if (m.watchingLive) "Playback timeline" else "Provider archive · unverified", a.onRewind, row.focusRequester(first), icon = GlassIcons.History)
         GlassRow("Go Live", a.onGoLive, row, icon = GlassIcons.Live)
         m.rewindError?.let { Note(it, t.danger) }
         m.bufferedSeconds?.let { Note("$it seconds retained · grows while watched") }
@@ -537,7 +537,7 @@ internal fun RemoteShortcutDialog(channel: Boolean, inRoom: Boolean, onClose: ()
             DialogTitle("Controls and shortcuts")
             when {
                 inRoom -> DialogText("Use the playback controls to play or pause together when the room allows it.")
-                channel -> DialogText("Up or Down changes channel. OK opens the channel list. Left opens channel rewind. Use Left or Right to select a time, then OK to play.")
+                channel -> DialogText("Up or Down changes channel. OK brings up the controls, and OK again pauses or resumes. Channels opens the channel list. Left and Right seek ten seconds. Hold to scan. Select Live or seek to the right edge to rejoin the broadcast.")
                 else -> DialogText("Left or Right skips 10 seconds. OK or Down opens the timeline and playback controls.")
             }
             DialogText("Hold OK or press Menu to open settings. Use the arrows to highlight a control and OK to choose it.")

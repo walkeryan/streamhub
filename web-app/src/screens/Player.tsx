@@ -703,7 +703,10 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
         }, 2000)
         return
       }
-      if (a.live && liveSeek.current?.available && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (a.live && liveSeek.current?.available) {
+        if (!inBar && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          handled(); liveSeek.current.step(e.key === 'ArrowLeft' ? -10 : 10); setOverlay('bar', 'pb:scrub'); return
+        }
         if (['j', 'J', 'MediaRewind', 'l', 'L', 'MediaFastForward'].includes(e.key)) {
           handled(); liveSeek.current.step(['j', 'J', 'MediaRewind'].includes(e.key) ? -10 : 10); return
         }
@@ -1051,7 +1054,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
         <div className="bottom" ref={bottomRef} onPointerEnter={(e) => { if (e.pointerType === 'mouse') overChrome.current = true }} onPointerLeave={() => { overChrome.current = false }}>
           {zappable && live && !previewScene && desc?.id === id && !pb.audioBlocked && state !== 'error' &&
             <LocalBufferControls key={desc.url ?? id} window={pb.bufferWindow} media={videoRef} programmeTime={pb.programmeTime}
-              playbackAt={pb.bufferPlaybackAt} seekServer={pb.seekBuffer} resume={pb.resume} control={liveSeek} />}
+              playbackAt={pb.bufferPlaybackAt} seekServer={pb.seekBuffer} resume={pb.resume} control={liveSeek} timeshifted={pb.timeshifted} markLocalSeek={pb.markLocalSeek} livePosition={pb.livePosition} />}
           {!live && (
             <div className="ptimeline">
               <span className="ptime-el" data-testid="player-elapsed">{fmtDuration(position)}</span>
@@ -1106,7 +1109,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
             {(pb.bufferWindow || pb.bufferIssue || zappable) && (
               <div className="pbar-extra">
                 {pb.bufferIssue && <span role="status">{pb.bufferIssue}</span>}
-                {zappable && !pb.bufferWindow && <RewindControls key={id} id={id} archived={!live} onSeek={(at) => {
+                {zappable && !live && !pb.bufferWindow && <RewindControls key={id} id={id} archived={!live} onSeek={(at) => {
                   const next = new URLSearchParams(sp); next.delete("catchup");
                   if (at) next.set("rewind", at); else next.delete("rewind");
                   replacePlay(`/play/${encodeURIComponent(id)}?${next}`);

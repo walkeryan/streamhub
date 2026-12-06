@@ -203,7 +203,7 @@ export const TileRow = memo(function TileRow(p: {
   priority?: boolean
 }) {
   const layout = p.layout ?? 'poster'
-  const now = useNow(30_000) // one clock per row, not per media card
+  const now = useNow(p.presentation === 'wide' ? 30_000 : null) // one clock per row, and only a row whose cards show it
   if (!p.tiles.length) return null
   return (
     <section aria-label={p.title} data-testid="row" data-row={p.id} data-layout={layout} className="tile-row ds-section">
