@@ -259,14 +259,6 @@ internal fun EpisodeSpotlight(e: Tile, modifier: Modifier = Modifier) {
 /** A heading line (20) and three summary lines (3 × 19) with the gap between them. */
 private val SpotlightHeight = 84.dp
 
-/**
- * Whether the page asks the hub for a title's full plot. No page shows one any more (an episode's short
- * summary under the row tells whether it was seen), so none is asked for; the view model's recap loading
- * stays dormant until it is taken out with the rest of that plumbing.
- */
-@Suppress("UNUSED_PARAMETER")
-internal fun hasRecap(kind: MediaKind): Boolean = false
-
 enum class MoreAction { FromStart, MyList, GoToShow, WatchTogether, FullPage }
 
 /** ⋯ More: a near-black panel at the right edge with the title's other actions. Back or Left closes it. */

@@ -24,7 +24,6 @@ import com.streamhub.tv.core.data.model.RowLayout
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
-import com.streamhub.tv.core.data.model.TitleRecap
 import com.streamhub.tv.core.data.model.BrowseJump
 import com.streamhub.tv.core.data.model.BrowseJumps
 import com.streamhub.tv.core.data.model.CatalogFacet
@@ -130,9 +129,6 @@ class FakeSource : BrowseSource {
     override suspend fun title(id: String): TitleDetail { titleCalls += id; return Fixtures.detail(id) }
     override suspend fun similar(id: String) = Fixtures.recentRow.take(6)
     /** Full plots by title id (none by default, so the other pages keep their layout). */
-    val recaps = mutableMapOf<String, TitleRecap>()
-    val recapCalls = mutableListOf<String>()
-    override suspend fun recap(id: String): TitleRecap? { recapCalls += id; return recaps[id] }
     override suspend fun person(id: String?, name: String) = PersonPage(
         name, null, "Acting", "1984-03-02", "Porto", "$name is an actor known for quiet, physical performances in independent drama.",
         Fixtures.recentRow.map { PersonCredit(it.id, it.title, "movie", it.year, it.poster, roles = listOf("Lead")) },
