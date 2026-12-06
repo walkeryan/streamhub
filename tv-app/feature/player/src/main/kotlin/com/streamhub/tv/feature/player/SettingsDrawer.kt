@@ -537,7 +537,7 @@ internal fun RemoteShortcutDialog(channel: Boolean, inRoom: Boolean, onClose: ()
             DialogTitle("Controls and shortcuts")
             when {
                 inRoom -> DialogText("Use the playback controls to play or pause together when the room allows it.")
-                channel -> DialogText("Up or Down changes channel. OK opens the channel list. Left and Right seek ten seconds. Hold to scan. Select Live or seek to the right edge to rejoin the broadcast.")
+                channel -> DialogText("Up or Down changes channel. OK brings up the controls, and OK again pauses or resumes. Channels opens the channel list. Left and Right seek ten seconds. Hold to scan. Select Live or seek to the right edge to rejoin the broadcast.")
                 else -> DialogText("Left or Right skips 10 seconds. OK or Down opens the timeline and playback controls.")
             }
             DialogText("Hold OK or press Menu to open settings. Use the arrows to highlight a control and OK to choose it.")

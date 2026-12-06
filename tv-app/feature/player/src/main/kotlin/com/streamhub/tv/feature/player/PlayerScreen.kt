@@ -156,7 +156,7 @@ private class OkPress {
 
 /**
  * Remote mapping (decided by [PlayerKeyMap], which is unit-tested)
- *  Live:  Up/Down, CH+/CH- = zap · 0-9 = channel number (commits after 2 s or OK) · OK = mini channel list
+ *  Live:  Up/Down, CH+/CH- = zap · 0-9 = channel number (commits after 2 s or OK) · OK = control row (OK again pauses; Channels = mini channel list)
  *         Left/Right = scrub · Back = exit; Back twice within 750 ms = last channel
  *  Film:  OK or Down = control row (scrubber, Play/Pause, −10, +10, Start over, Audio & subtitles), which
  *         hides after 5 s without a key press · Left/Right = seek 10 s, faster while held
@@ -216,9 +216,10 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             PlayerCommand.None, PlayerCommand.Back -> Unit
             is PlayerCommand.Zap -> vm.zap(command.delta)
             is PlayerCommand.Digit -> vm.digit(command.value)
-            PlayerCommand.OpenChannelList -> vm.openMiniList()
             PlayerCommand.OpenMenu -> vm.openMenu()
-            PlayerCommand.ShowControls, PlayerCommand.ShowInfo -> vm.showOsd()
+            // A live channel gets the control row too, on the timeline: OK there pauses and resumes.
+            PlayerCommand.ShowControls -> if (s.live && s.roomCode == null) vm.showControls(ControlsFocus.Timeline) else vm.showOsd()
+            PlayerCommand.ShowInfo -> vm.showOsd()
             // Through the view model: in a watch room these go to the room, not to this player.
             PlayerCommand.TogglePlayPause -> { vm.togglePlayPause(); vm.showOsd() }
             PlayerCommand.Play -> { vm.resumePlayback(); vm.showOsd() }
@@ -505,8 +506,8 @@ private fun Osd(s: PlayerScreenState, ps: PlayerUiState) {
         Text(
             when {
                 s.roomCode != null && s.live -> "OK play/pause for everyone · ▶ menu · Back to leave the room"
-                s.live && !s.bufferTimeshift && (s.bufferWindow != null || ps.seekable && ps.durationMs > 0) -> "◀▶ seek · ▲▼ change channel · OK channel list"
-                s.live && !s.bufferTimeshift -> "▲▼ change channel · OK channel list · Hold OK for settings"
+                s.live && !s.bufferTimeshift && (s.bufferWindow != null || ps.seekable && ps.durationMs > 0) -> "OK pause · ◀▶ seek · ▲▼ change channel"
+                s.live && !s.bufferTimeshift -> "OK pause · ▲▼ change channel · Hold OK for settings"
                 else -> "OK or ▼ for playback controls"
             },
             style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(top = 10.dp),
@@ -579,6 +580,7 @@ private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: (
     onClose = onExit,
     onScrub = vm::scrubBy,
     onLive = vm::goLive.takeIf { s.roomCode == null && s.live },
+    onChannels = vm::openMiniList.takeIf { s.roomCode == null && s.live && s.channels.isNotEmpty() },
     onTogglePlay = vm::togglePlayPause,
     onBack10 = { vm.scrubBy(-PlayerKeyMap.SEEK_STEP_MS) },
     onForward30 = { vm.scrubBy(PlayerKeyMap.MEDIA_SEEK_STEP_MS) },
@@ -678,7 +680,7 @@ private fun TrackPickerDialog(vm: PlayerViewModel, picker: TrackPicker, ps: Play
 
 private const val SUBTITLES_OFF = "off"
 
-/** OK while watching live: compact channel list overlay; focus starts on the playing channel. */
+/** Channels in the live control row: compact channel list overlay; focus starts on the playing channel. */
 @Composable
 private fun MiniList(channels: List<Channel>, currentId: String?, onPick: (Channel) -> Unit) {
     val t = LocalThemeTokens.current

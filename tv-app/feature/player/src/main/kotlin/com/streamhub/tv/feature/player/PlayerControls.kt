@@ -174,6 +174,8 @@ class ControlsActions(
     val onSettings: () -> Unit,
     /** Back to the broadcast, for a live channel outside a room; null hides the button. */
     val onLive: (() -> Unit)? = null,
+    /** The channel list, for a live channel outside a room; null hides the button. */
+    val onChannels: (() -> Unit)? = null,
     /** "About this title": the small card over the picture; null hides the button. */
     val onAbout: (() -> Unit)? = null,
     /** A chapter card chosen: play from there. */
@@ -312,13 +314,14 @@ private fun ButtonRow(model: ControlsModel, actions: ControlsActions, buttonsFoc
         links.above?.let { up = it }
     }
     // Two round buttons, as on the reference: subtitles and settings (episodes add previous / next).
-    // A live channel adds Live, back to the broadcast after scrubbing behind it.
+    // A live channel adds Channels (the channel list) and Live, back to the broadcast after scrubbing behind it.
     // Everything else (watch together, about, mini player) is a row of the settings panel.
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (model.episodeButtons) {
             RoundAction(GlassIcons.Previous, "Previous episode", actions.onPrevious, nav, enabled = model.hasPrevious)
             RoundAction(GlassIcons.Next, "Next episode", actions.onNext, nav, enabled = model.hasNext)
         }
+        actions.onChannels?.let { RoundAction(GlassIcons.Channels, "Channels", it, nav) }
         actions.onLive?.let { RoundAction(GlassIcons.Live, "Live", it, nav) }
         actions.onAbout?.let { RoundAction(GlassIcons.Info, "About this title", it, nav.focusRequester(aboutFocus)) }
         RoundAction(GlassIcons.Subtitles, "Subtitles · ${model.subtitleLabel}", actions.onSubtitles, nav.focusRequester(buttonsFocus))

@@ -90,9 +90,9 @@ class PlayerKeyMapTest {
         assertEquals(PlayerCommand.Zap(-1), live(KeyEvent.KEYCODE_CHANNEL_DOWN))
     }
 
-    @Test fun liveSelectOpensTheChannelListAndHoldingItOpensTheMenu() {
+    @Test fun liveSelectBringsUpTheControlsAndHoldingItOpensTheMenu() {
         for (key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-            assertEquals(PlayerCommand.OpenChannelList, live(key))
+            assertEquals(PlayerCommand.ShowControls, live(key))
             assertEquals(PlayerCommand.OpenMenu, live(key, longPress = true))
         }
     }
