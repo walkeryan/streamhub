@@ -180,6 +180,6 @@ class BrowseFocusTest {
         press(Key.DirectionDown)
         press(Key.DirectionCenter)
         rule.onNodeWithTag("library").assertExists()
-        rule.onNodeWithTag("card:lib:movie:10:p1").assertIsFocused()
+        rule.onNodeWithTag("card:lib:movie:100").assertIsFocused()
     }
 }
