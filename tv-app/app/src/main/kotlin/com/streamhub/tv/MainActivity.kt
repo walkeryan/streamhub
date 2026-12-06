@@ -81,6 +81,10 @@ import com.streamhub.tv.core.ui.components.ScreenBackground
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.onboarding.OnboardingScreen
+import com.streamhub.tv.feature.onboarding.WhoIsWatchingScreen
+import com.streamhub.tv.shell.ThisTvPane
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import com.streamhub.tv.shell.BACK_SCRIPT
 import com.streamhub.tv.shell.BackOutcome
 import com.streamhub.tv.shell.KeepClearReport
@@ -174,6 +178,9 @@ class MainActivity : ComponentActivity() {
     /** Bumped when what native screens show may have changed (the player closed, the web app was in front). */
     private val refreshKey = MutableStateFlow(0)
     private val phoneControlOpen = MutableStateFlow(false)
+    /** The native "Who's watching?" over native browsing (Switch Profile), and how many times it has opened. */
+    private val switchProfileOpen = MutableStateFlow(false)
+    private var switchProfileRun = 0
     /** Token requests that came before the web app could answer; asked once it can. */
     private val pendingTokenAsks = ArrayList<Pair<String, String?>>()
     private var pendingRoute: String? = null
@@ -720,9 +727,36 @@ class MainActivity : ComponentActivity() {
                 voice = { start -> voice(if (start) VoiceCommand.Start else VoiceCommand.Stop) },
                 // A guide preview never plays beside the player, nor while the app is in the background.
                 previewAllowed = { !playerOpen && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) },
+                openSwitchProfile = { switchProfileRun++; switchProfileOpen.value = true },
+                signOut = vm::signOutHere,
+                // Settings changed the profile natively: the hidden web app (which owns the session) reads it again.
+                profileChanged = { vm.session.value?.let(controller::reload) },
+                thisTv = {
+                    val nativeOn by browseVm.enabled.collectAsStateWithLifecycle()
+                    ThisTvPane(
+                        BuildConfig.VERSION_NAME, onChangeServer = vm::changeServer, onSignOut = vm::signOutHere,
+                        nativeBrowse = if (offersNativeBrowseSetting(kind)) nativeOn else null, onNativeBrowse = browseVm::setEnabled,
+                        onPhoneControl = { phoneControlOpen.value = true },
+                    )
+                },
             )
         }
-        BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+        val switching by switchProfileOpen.collectAsStateWithLifecycle()
+        Box(Modifier.fillMaxSize()) {
+            BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+            // Switch Profile: the native picker over browsing. A switch re-seeds the web app itself (see SessionStore.saveUserSwitchTokens).
+            if (switching) Box(
+                Modifier.fillMaxSize()
+                    .focusProperties { onExit = { cancelFocusChange() } }
+                    .focusGroup(),
+            ) {
+                val done: () -> Unit = { switchProfileOpen.value = false; refreshKey.value += 1 }
+                WhoIsWatchingScreen(
+                    gate = false, onDone = done, onAbsent = done, onBack = { switchProfileOpen.value = false },
+                    vm = hiltViewModel(key = "who-$switchProfileRun"),
+                )
+            }
+        }
     }
 
     /** Phone control: a phone asking to connect (Allow / Decline) and the settings, while the TV runs the receiver. */

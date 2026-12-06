@@ -86,13 +86,6 @@ data class PlaybackRecoveryStatus(
     @SerialName("cleanup_failed") val cleanupFailed: Int = 0,
 )
 
-@Serializable
-data class Shelf(val name: String = "")
-
-/** GET /browse/{section}/shelves (only the names are read here). */
-@Serializable
-data class ShelfNames(val shelves: List<Shelf> = emptyList())
-
 /** GET /profiles/{id}/content-policy */
 @Serializable
 data class ContentPolicy(

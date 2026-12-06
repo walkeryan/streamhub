@@ -37,6 +37,8 @@ sealed interface Dest {
     data class Library(val section: String, val label: String) : Dest { override val key = "library:$section" }
     data object Search : Dest { override val key = "search" }
     data object Live : Dest { override val key = "live" }
+    /** Settings, opened at [section] (a [com.streamhub.tv.feature.browse.settings.SettingsSection] key; null: Profile). */
+    data class Settings(val section: String? = null) : Dest { override val key = "settings:${section.orEmpty()}" }
 }
 
 /** What native browsing hands back to the shell. */
@@ -186,6 +188,9 @@ fun BrowseHost(
                     onChannel = { actions.play(it, null) },
                     active = !menuOpen,
                 )
+                is Dest.Settings -> com.streamhub.tv.feature.browse.settings.SettingsScreen(
+                    com.streamhub.tv.feature.browse.settings.SettingsSection.of(current.section), access, actions, memory, active = !menuOpen,
+                )
                 Dest.Live -> {
                     val backend = preview ?: NoPreview
                     LiveScreen(
@@ -215,6 +220,7 @@ fun BrowseHost(
                     is MenuTarget.Web -> actions.openWeb(target.route)
                     MenuTarget.TvSettings -> actions.openTvSettings()
                     MenuTarget.PhoneControl -> actions.openPhoneControl()
+                    MenuTarget.SwitchProfile -> actions.openSwitchProfile?.invoke() ?: actions.openWeb("/?who=1")
                 }
             },
         )

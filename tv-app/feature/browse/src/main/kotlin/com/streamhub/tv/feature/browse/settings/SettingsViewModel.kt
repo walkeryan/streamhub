@@ -139,8 +139,13 @@ fun captionsOf(prefs: JsonObject?): Captions {
 }
 fun homeRowPrefsOf(prefs: JsonObject?): HomeRowPrefs {
     val raw = prefs?.get(PREF_HOME_ROWS) as? JsonObject ?: return HomeRowPrefs()
-    fun list(k: String) = (raw[k] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: return HomeRowPrefs() }
-    return HomeRowPrefs(list("order") ?: return HomeRowPrefs(), list("hidden") ?: return HomeRowPrefs())
+    fun list(k: String): List<String>? {
+        val items = (raw[k] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: return null
+        return if (items.any { it == null }) null else items.filterNotNull()
+    }
+    val order = list("order") ?: return HomeRowPrefs()
+    val hidden = list("hidden") ?: return HomeRowPrefs()
+    return HomeRowPrefs(order, hidden)
 }
 fun Captions.json(): JsonObject = buildJsonObject { put("size", size); put("color", color); put("background", background) }
 fun HomeRowPrefs.json(): JsonObject = JsonObject(mapOf("order" to JsonArray(order.map(::JsonPrimitive)), "hidden" to JsonArray(hidden.map(::JsonPrimitive))))
@@ -180,7 +185,6 @@ private fun messageOf(e: Throwable, fallback: String = "Could not save."): Strin
 class SettingsViewModel @Inject constructor(private val source: AccountSource) : ViewModel() {
     private val _state = MutableStateFlow(SettingsState())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
-    private var started = false
     private var poll: Job? = null
     private var noticeSeq = 0L
     private val prefWrites = Mutex()
@@ -193,8 +197,6 @@ class SettingsViewModel @Inject constructor(private val source: AccountSource) :
 
     /** Who is signed in, what the server offers and the profile's preferences: read once per opening. */
     fun start() {
-        if (started) return
-        started = true
         viewModelScope.launch {
             val profile = source.currentProfile()
             _state.update { it.copy(profile = profile) }

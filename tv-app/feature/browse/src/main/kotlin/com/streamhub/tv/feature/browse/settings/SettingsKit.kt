@@ -1,5 +1,17 @@
 package com.streamhub.tv.feature.browse.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.focus.focusProperties
+import com.streamhub.tv.feature.browse.FocusMemory
+import com.streamhub.tv.feature.browse.PanelNote
+import com.streamhub.tv.feature.browse.PanelRow
+import com.streamhub.tv.feature.browse.SidePanel
+import com.streamhub.tv.feature.browse.remembered
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -126,9 +138,11 @@ fun SettingRow(
     checked: Boolean = false,
     height: Dp = 46.dp,
     trailing: (@Composable () -> Unit)? = null,
+    /** Its key in the screen's focus memory, unique in the pane (the label unless rows share one). */
+    memoryKey: String = label,
 ) {
     CompositionLocalProvider(LocalPillRows provides true) {
-        GlassRow(label, onClick, modifier.fillMaxWidth(), detail = detail, checkable = checkable, checked = checked, enabled = enabled, height = height, trailing = trailing)
+        GlassRow(label, onClick, modifier.fillMaxWidth().remembered(LocalSettingsMemory.current, "row:$memoryKey"), detail = detail, checkable = checkable, checked = checked, enabled = enabled, height = height, trailing = trailing)
     }
 }
 
@@ -228,51 +242,86 @@ fun FocusOnShow(target: FocusRequester, key: Any? = Unit) {
 // ---- Drawers and dialogs -------------------------------------------------------------------------
 
 /**
- * A side drawer: a near-black card on the right over the screen, as the player's settings drawer.
- * Back closes it (and nothing else); focus starts on its first row and returns to the opener, which
- * the caller does in [onDismiss].
+ * Where the open section's drawers and questions are drawn: over the whole Settings screen, last in
+ * its Box, so they cover the list and the pane (and show in screenshots, which a Dialog would not).
+ * One at a time; when it goes, focus returns to the row that opened it (the screen's [FocusMemory]).
+ */
+@Stable
+class SettingsOverlayHost {
+    private var owner: Any? by mutableStateOf(null)
+    internal var content: (@Composable BoxScope.() -> Unit)? by mutableStateOf(null)
+        private set
+    val showing: Boolean get() = content != null
+
+    internal fun show(token: Any, c: @Composable BoxScope.() -> Unit) { owner = token; content = c }
+    internal fun hide(token: Any) { if (owner === token) { owner = null; content = null } }
+}
+
+val LocalSettingsOverlay = staticCompositionLocalOf<SettingsOverlayHost?> { null }
+
+/** The Settings screen's focus memory: rows register in it so focus comes back to them after a drawer. */
+val LocalSettingsMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** Draws [content] over the Settings screen while this is in composition (in a Dialog when there is no screen). */
+@Composable
+fun SettingsOverlay(content: @Composable BoxScope.() -> Unit) {
+    val host = LocalSettingsOverlay.current
+    val latest = rememberUpdatedState(content)
+    if (host == null) {
+        Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Box(Modifier.fillMaxSize()) { latest.value(this) }
+        }
+        return
+    }
+    val token = remember { Any() }
+    DisposableEffect(host, token) {
+        host.show(token) { latest.value(this) }
+        onDispose { host.hide(token) }
+    }
+}
+
+/** The host's layer: put last in the screen's full-size Box. Gives focus back once it closes. */
+@Composable
+fun SettingsOverlayLayer(host: SettingsOverlayHost, memory: FocusMemory?) {
+    val c = host.content
+    if (c != null) Box(Modifier.fillMaxSize()) { c() }
+    var had by remember { mutableStateOf(false) }
+    LaunchedEffect(c == null) {
+        if (c != null) { had = true; return@LaunchedEffect }
+        if (had) { had = false; withFrameNanos { }; memory?.restore() }
+    }
+}
+
+/**
+ * A side drawer at the right edge, as the browsing screens' [SidePanel]: Back (and Left, unless
+ * [leftCloses] is false) closes it; focus stays inside and starts on the row given the requester.
  */
 @Composable
-fun SideDrawer(title: String, onDismiss: () -> Unit, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            DrawerPanel(title, subtitle = subtitle, content = content)
-        }
+fun SideDrawer(
+    title: String,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    width: Dp = 340.dp,
+    leftCloses: Boolean = true,
+    focusKey: Any? = Unit,
+    content: @Composable ColumnScope.(first: FocusRequester) -> Unit,
+) {
+    SettingsOverlay {
+        // The screen behind steps back, so the drawer reads as the only thing in front.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+        SidePanel(
+            title, onDismiss, Modifier.align(Alignment.CenterEnd), tag = "settings:drawer", subtitle = subtitle,
+            width = width, leftCloses = leftCloses, focusKey = focusKey, content = content,
+        )
     }
 }
-
-/** The drawer's card alone (screenshots draw it over the screen without a window of its own). */
-@Composable
-fun DrawerPanel(title: String, modifier: Modifier = Modifier, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    val g = glass
-    CompositionLocalProvider(LocalPillRows provides true) {
-        Column(
-            modifier.fillMaxHeight().width(400.dp).padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(DrawerInk)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-                .testTag("settings:drawer"),
-        ) {
-            Column(Modifier.padding(start = 26.dp, end = 20.dp, top = 22.dp, bottom = 8.dp)) {
-                Text(title, color = g.text, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                subtitle?.let { Text(it, color = g.muted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
-            }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                content()
-            }
-        }
-    }
-}
-
-/** The drawer's card: a little see-through so the screen is still felt behind it. */
-internal val DrawerInk = Color(0xF20D0E12)
 
 /** One option of a picker. */
 data class PickOption<T>(val value: T, val label: String, val detail: String? = null)
 
 /**
  * A choice among a few, in a drawer: the one in force is ticked and takes focus. Choosing closes it
- * unless [multi] (then each row toggles and Done closes).
+ * unless [multi] (then each row toggles, and Back or Done closes).
  */
 @Composable
 fun <T> PickerDrawer(
@@ -284,19 +333,14 @@ fun <T> PickerDrawer(
     subtitle: String? = null,
     multi: Boolean = false,
 ) {
-    SideDrawer(title, onDismiss, subtitle) { PickerRows(options, selected, onPick, onDismiss, multi) }
-}
-
-@Composable
-internal fun <T> PickerRows(options: List<PickOption<T>>, selected: Set<T>, onPick: (T) -> Unit, onDismiss: () -> Unit, multi: Boolean = false) {
-    val first = remember { FocusRequester() }
-    val start = options.indexOfFirst { it.value in selected }.coerceAtLeast(0)
-    options.forEachIndexed { i, o ->
-        SettingRow(o.label, { onPick(o.value); if (!multi) onDismiss() }, if (i == start) Modifier.focusRequester(first) else Modifier,
-            detail = o.detail, checkable = true, checked = o.value in selected)
+    SideDrawer(title, onDismiss, subtitle) { first ->
+        val start = options.indexOfFirst { it.value in selected }.coerceAtLeast(0)
+        options.forEachIndexed { i, o ->
+            PanelRow(o.label, { onPick(o.value); if (!multi) onDismiss() }, if (i == start) Modifier.focusRequester(first) else Modifier,
+                detail = o.detail, checkable = true, checked = o.value in selected)
+        }
+        if (multi) PanelRow("Done", onDismiss)
     }
-    if (multi) SettingsButtons { ShButton("Done", onDismiss, style = ButtonStyle.Primary) }
-    if (options.isNotEmpty()) FocusOnShow(first)
 }
 
 /**
@@ -322,25 +366,27 @@ fun TextEntryDrawer(
 ) {
     var value by remember { mutableStateOf(initial) }
     var shown by remember { mutableStateOf<String?>(null) }
-    val field = remember { FocusRequester() }
     fun submit() {
         val p = problem(value)
         if (p != null) { shown = p; return }
         if (value.isBlank() && !allowEmpty) return
         onSubmit(value)
     }
-    SideDrawer(title, onDismiss, subtitle) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            ShTextField(value, { value = it; shown = null }, label, Modifier.fillMaxWidth().focusRequester(field), placeholder = placeholder,
-                password = password, keyboardType = keyboardType, imeAction = androidx.compose.ui.text.input.ImeAction.Done, onImeAction = ::submit)
-        }
-        (shown ?: error)?.let { SettingsNote(it, error = true) }
-        SettingsButtons {
-            ShButton(if (busy) "Saving…" else confirmLabel, ::submit, enabled = !busy && (allowEmpty || value.isNotBlank()), style = ButtonStyle.Primary)
-            ShButton("Cancel", onDismiss)
-        }
-        FocusOnShow(field)
+    SideDrawer(title, onDismiss, subtitle, width = 380.dp, leftCloses = false) { first ->
+        TextEntryBody(value, { value = it; shown = null }, label, first, placeholder, password, keyboardType, ::submit)
+        (shown ?: error)?.let { PanelNote(it, color = LocalThemeTokens.current.danger) }
+        PanelRow(if (busy) "Saving…" else confirmLabel, ::submit, enabled = !busy && (allowEmpty || value.isNotBlank()))
+        PanelRow("Cancel", onDismiss)
     }
+}
+
+@Composable
+internal fun TextEntryBody(
+    value: String, onValue: (String) -> Unit, label: String, field: FocusRequester,
+    placeholder: String = "", password: Boolean = false, keyboardType: KeyboardType = KeyboardType.Text, onDone: () -> Unit = {},
+) {
+    ShTextField(value, onValue, label, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp).focusRequester(field), placeholder = placeholder,
+        password = password, keyboardType = keyboardType, imeAction = androidx.compose.ui.text.input.ImeAction.Done, onImeAction = onDone)
 }
 
 /** A question that needs an answer before something is changed or removed. Focus starts on the safe choice. */
@@ -356,11 +402,16 @@ fun ConfirmDialog(
     busy: Boolean = false,
     extra: String? = null,
 ) {
-    val keep = remember { FocusRequester() }
-    Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        ConfirmCard(title, text, confirmLabel, onConfirm, onDismiss, danger, cancelLabel, busy, extra, keep)
+    SettingsOverlay {
+        val keep = remember { FocusRequester() }
+        BackHandler { if (!busy) onDismiss() }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()) {
+                ConfirmCard(title, text, confirmLabel, onConfirm, onDismiss, danger, cancelLabel, busy, extra, keep)
+            }
+        }
+        FocusOnShow(keep)
     }
-    FocusOnShow(keep)
 }
 
 @Composable
@@ -387,10 +438,4 @@ fun InitialFace(name: String, size: Dp, modifier: Modifier = Modifier) {
     Box(modifier.size(size).clip(CircleShape).background(t.accent), contentAlignment = Alignment.Center) {
         Text(name.trim().take(1).uppercase().ifEmpty { "?" }, color = t.accentText, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Bold)
     }
-}
-
-/** A leading icon for a row-like header inside a group. */
-@Composable
-internal fun BoxScope.IconMark(icon: ImageVector) {
-    Image(icon, null, Modifier.size(18.dp).align(Alignment.CenterStart), colorFilter = ColorFilter.tint(glass.dim))
 }

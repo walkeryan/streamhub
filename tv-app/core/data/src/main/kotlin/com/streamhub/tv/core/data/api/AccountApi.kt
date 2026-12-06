@@ -17,7 +17,7 @@ import com.streamhub.tv.core.data.model.RequestManagerInfo
 import com.streamhub.tv.core.data.model.RequestManagerTest
 import com.streamhub.tv.core.data.model.ServerSettings
 import com.streamhub.tv.core.data.model.ServiceRegistryEntry
-import com.streamhub.tv.core.data.model.ShelfNames
+import com.streamhub.tv.core.data.model.ShelfList
 import com.streamhub.tv.core.data.model.Source
 import com.streamhub.tv.core.data.model.SourceCreate
 import com.streamhub.tv.core.data.model.TvAppRelease
@@ -134,7 +134,7 @@ class AccountApi @Inject constructor(
     }
     suspend fun hideChannelGroup(groupId: String, hidden: Boolean) =
         client.patch(url("/channels/groups/${id(groupId)}")) { setBody(buildJsonObject { put("hidden", hidden) }) }.unit()
-    suspend fun shelves(section: String): ShelfNames = get("/browse/${id(section)}/shelves") {
+    suspend fun shelves(section: String): ShelfList = get("/browse/${id(section)}/shelves") {
         parameter("limit_rows", 40); parameter("limit_items", 1)
     }
 

@@ -22,6 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -136,6 +138,10 @@ fun SettingsScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.start() }
+    // A change made here to the profile (name, theme, languages, sign-in): the hidden web app reads it again on leaving.
+    val version = rememberUpdatedState(state.profileVersion)
+    val opened = remember { state.profileVersion }
+    DisposableEffect(Unit) { onDispose { if (version.value != opened) actions.profileChanged() } }
     SettingsContent(state, vm, start, access, actions, memory, active)
 }
 
@@ -162,6 +168,7 @@ internal fun SettingsContent(
     var toastSeq by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val overlay = remember { SettingsOverlayHost() }
     val env = remember(access, actions) {
         SettingsEnv(
             access, actions,
@@ -175,8 +182,9 @@ internal fun SettingsContent(
     LaunchedEffect(toastSeq) { if (toast != null) { delay(TOAST_MS); toast = null } }
     LaunchedEffect(selected) { vm.opened(selected) }
     // Back from the pane goes to the section list first; from the list it is the screen's Back.
-    BackHandler(enabled = active && paneFocused) { runCatching { requester(selected).requestFocus() } }
+    BackHandler(enabled = active && paneFocused && !overlay.showing) { runCatching { requester(selected).requestFocus() } }
 
+    CompositionLocalProvider(LocalSettingsOverlay provides overlay, LocalSettingsMemory provides memory) {
     Box(Modifier.fillMaxSize().background(glass.backdrop).testTag("settings")) {
         Row(Modifier.fillMaxSize().padding(start = Look.ContentStart, top = 24.dp, end = 28.dp)) {
             // The list of sections, grouped.
@@ -217,6 +225,8 @@ internal fun SettingsContent(
         AnimatedVisibility(toast != null, Modifier.align(Alignment.BottomEnd).padding(24.dp), enter = fadeIn(), exit = fadeOut()) {
             toast?.let { (m, e) -> Toast(m, e) }
         }
+        SettingsOverlayLayer(overlay, memory)
+    }
     }
 
     // First focus: the open section's name in the list (the web app's useRestoreFocus).
@@ -274,7 +284,7 @@ private fun SectionItem(s: SettingsSection, selected: Boolean, modifier: Modifie
 private fun Toast(message: String, error: Boolean) {
     val t = LocalThemeTokens.current
     Box(
-        Modifier.clip(RoundedCornerShape(14.dp)).background(DrawerInk).padding(PaddingValues(horizontal = 18.dp, vertical = 12.dp)).testTag("settings:toast"),
+        Modifier.clip(RoundedCornerShape(14.dp)).background(ToastInk).padding(PaddingValues(horizontal = 18.dp, vertical = 12.dp)).testTag("settings:toast"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (error) t.danger else t.success))
@@ -285,3 +295,4 @@ private fun Toast(message: String, error: Boolean) {
 }
 
 private const val TOAST_MS = 3_500L
+private val ToastInk = Color(0xF20D0E12)
