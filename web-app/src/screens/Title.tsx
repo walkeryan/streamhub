@@ -26,7 +26,7 @@ import { useAdaptiveAccent } from '../lib/theme'
 import { useSession } from '../store/session'
 import { audioDescription } from '../player/channelAudio'
 import { initialTrack, trackLabel } from '../player/audioTracks'
-import { usePhone } from '../lib/layout'
+import { useLayout, usePhone } from '../lib/layout'
 import { fmtDuration, languageName } from '../lib/util'
 import { isOpenRequest, requestOf, tmdbRef } from '../lib/requests'
 import { RequestStatus } from '../components/RequestStatus'
@@ -34,9 +34,8 @@ import { useUi } from '../store/ui'
 import { ShareSheet } from '../room/ShareSheet'
 import { useCan } from '../api/me'
 import { handOff, inTvShell, prepareNativePlayback } from '../shell'
-import { ActivityLine, ActivityRow, CastMoreRow, CastRow, EpisodeCard, ExtrasRow, ReviewsRow, SimilarRow, StudioRow, personPath } from './title/Sections'
+import { ActivityLine, ActivityRow, CastMoreRow, CastRow, EpisodeCard, EpisodeSpotlight, ExtrasRow, ReviewsRow, SimilarRow, StudioRow, personPath } from './title/Sections'
 import { AfterFirstPaint, TitleFrame, TitlePreviewBody } from './title/Preview'
-import { RecapSection } from './title/Recap'
 import { sizedBackdrop, titleSeed } from './title/seed'
 import { Scores, audioChip, qualitySummary, shownRatings, subtitleChip, videoChip } from './title/Badges'
 
@@ -123,6 +122,12 @@ function TitleDetails({ id }: { id: string }) {
   const fetchSeason = inline || !t ? undefined : t.kind === 'episode' && stripSeason === defaultSeason ? pageSeason?.id : stripSeason ?? undefined
   const seasonQ = useTitle(fetchSeason)
   const episodes: EpisodeTile[] = (inline ? t?.episodes : seasonQ.data?.episodes) ?? NO_EPISODES
+  // The episode whose summary shows under the strip: the one in focus, else this page's own, else the next to watch.
+  const [spotId, setSpotId] = useState<string | null>(null)
+  const spotlit = episodes.find((e) => e.id === spotId) ?? episodes.find((e) => e.id === id)
+    ?? episodes.find((e) => (e.progress_pct ?? 0) < 100) ?? episodes[0]
+  // A touch screen has no focus to follow: each card carries its own two lines instead.
+  const touch = useLayout() !== 'tv'
   // A fast Down press can reach the strip before its cards register. Complete that
   // move on the current episode, unless the viewer has already moved elsewhere.
   useEffect(() => {
@@ -488,15 +493,13 @@ function TitleDetails({ id }: { id: string }) {
               </FocusGroup>
             ) : <SectionHeader title={stripTitle ?? 'Episodes'} meta={episodes.length > 0 && `${episodes.length} episode${episodes.length === 1 ? '' : 's'}`} />}
             <HRow focusKey="title:episodes" preferred={episodes.some((e) => e.id === t.id) ? `episodes::${t.id}` : undefined}>
-              {episodes.map((e) => <EpisodeCard key={e.id} e={e} current={e.id === t.id} onOpen={() => openEpisode(e)} />)}
+              {episodes.map((e) => <EpisodeCard key={e.id} e={e} current={e.id === t.id} onOpen={() => openEpisode(e)} onFocus={() => setSpotId(e.id)} summary={touch} />)}
               {!episodes.length && <p className="muted">{fetchSeason && seasonQ.isPending ? 'Loading episodes…' : 'No episodes listed.'}</p>}
             </HRow>
+            {!touch && episodes.length > 0 && <EpisodeSpotlight e={spotlit} />}
           </Section>
         )}
 
-        {/* The whole story of a film or an episode, spoilers included, only when asked for (loaded after the page).
-            Below the season strip, which Down from the actions reaches first. */}
-        {(t.kind === 'movie' || t.kind === 'vod' || t.kind === 'episode') && <RecapSection id={t.id} overview={t.overview} ready />}
         <CastRow cast={cast} onOpen={(c) => go(personPath(c.name, c.id), { state: { photo: c.photo ?? null, character: c.character || null } })} />
         {/* The rows below the first screen mount after its first paint (only this part renders then). */}
         <AfterFirstPaint>{() => <>

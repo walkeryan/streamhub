@@ -1168,6 +1168,7 @@ components:
             season_number: {type: integer, nullable: true}
             episode_number: {type: integer, nullable: true}
             runtime_min: {type: integer, nullable: true}
+            overview: {type: string, nullable: true, description: "An episode's short summary (the library's own, else TMDB's), cut at a sentence to about 300 characters. Absent for a season."}
 
     TitleParent:
       type: object

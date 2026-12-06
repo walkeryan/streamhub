@@ -7,7 +7,6 @@ import com.streamhub.tv.core.data.model.MediaKind
 import com.streamhub.tv.core.data.model.RowLayout
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
-import com.streamhub.tv.core.data.model.TitleRecap
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -127,8 +126,6 @@ data class TitleState(
     val episodes: List<Tile> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
-    /** The full plot behind "Show full plot", for a film or an episode; null until (and unless) the server has one. */
-    val recap: TitleRecap? = null,
 )
 
 @HiltViewModel
@@ -153,21 +150,12 @@ class TitleViewModel @Inject constructor(private val source: BrowseSource) : Vie
                 val d = source.title(id)
                 _state.update { it.copy(detail = d, episodes = d.episodes.ifEmpty { it.episodes }, loading = false, error = null) }
                 if (d.episodes.isEmpty() && d.seasons.isNotEmpty()) chooseSeason(seasonToOpen(d))
-                if (hasRecap(d.kind) && _state.value.recap?.id != id) loadRecap(id)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _state.update { it.copy(loading = false, error = ApiErrors.describe(e).body) } }
         }
         viewModelScope.launch {
             val similar = runCatching { source.similar(id) }.getOrDefault(emptyList())
             _state.update { it.copy(similar = similar.filter { t -> t.id != id }) }
-        }
-    }
-
-    /** Asked for after the title (the page never waits for it); a failure just leaves the page without it. */
-    private fun loadRecap(id: String) {
-        viewModelScope.launch {
-            val recap = runCatching { source.recap(id) }.getOrNull()
-            if (this@TitleViewModel.id == id && recap != null) _state.update { it.copy(recap = recap) }
         }
     }
 

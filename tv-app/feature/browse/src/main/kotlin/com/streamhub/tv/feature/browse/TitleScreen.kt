@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -39,14 +38,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -60,7 +56,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,7 +66,6 @@ import com.streamhub.tv.core.data.model.MediaQuality
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
-import com.streamhub.tv.core.data.model.TitleRecap
 import java.util.Locale
 
 /**
@@ -196,12 +190,16 @@ internal fun TitleContent(
                 }
             }
             if (state.episodes.isNotEmpty() && d?.kind != MediaKind.EPISODE) item("episodes") {
-                CardRow(d?.seasons?.getOrNull(state.seasonIndex)?.title ?: "Episodes", "episodes", state.episodes.map { e ->
-                    e.copy(subtitle = listOfNotNull(listOfNotNull(e.seasonNumber?.let { "S$it" }, e.episodeNumber?.let { "E$it" }).joinToString(" ").ifBlank { null }, e.runtimeMin?.let(::runtime)).joinToString(" · ").ifBlank { e.subtitle })
-                }, CardLayout.Landscape, memory, onFocus = {}, onOpen = { actions.play(it.id, null) })
+                // The episode whose summary shows under the row: the one in focus, else the one Play would start.
+                var spotId by remember(state.episodes) { mutableStateOf<String?>(null) }
+                val spot = state.episodes.firstOrNull { it.id == spotId } ?: state.episodes.firstOrNull { it.id == target?.id } ?: state.episodes.first()
+                Column {
+                    CardRow(d?.seasons?.getOrNull(state.seasonIndex)?.title ?: "Episodes", "episodes", state.episodes.map { e ->
+                        e.copy(subtitle = listOfNotNull(listOfNotNull(e.seasonNumber?.let { "S$it" }, e.episodeNumber?.let { "E$it" }).joinToString(" ").ifBlank { null }, e.runtimeMin?.let(::runtime)).joinToString(" · ").ifBlank { e.subtitle })
+                    }, CardLayout.Landscape, memory, onFocus = { spotId = it.id }, onOpen = onOpen)
+                    EpisodeSpotlight(spot, Modifier.padding(start = Look.ContentStart, end = 80.dp, top = 12.dp))
+                }
             }
-            val recap = state.recap
-            if (d != null && hasRecap(d.kind) && recapWorthShowing(recap, d.overview)) item("recap") { FullPlot(recap!!, memory) }
             if (d != null && d.cast.isNotEmpty()) item("cast") {
                 Column {
                     Text("Cast & Crew", style = Look.RowTitle, modifier = Modifier.padding(start = Look.ContentStart, bottom = 8.dp))
@@ -238,75 +236,28 @@ internal fun TitleContent(
     }
 }
 
-/** A film or an episode has a full plot of its own; a series or a season does not. */
-internal fun hasRecap(kind: MediaKind): Boolean = kind == MediaKind.MOVIE || kind == MediaKind.VOD || kind == MediaKind.EPISODE
-
-/** Whether the recap adds anything over the synopsis the page already shows. */
-internal fun recapWorthShowing(recap: TitleRecap?, overview: String?): Boolean {
-    if (recap == null || !recap.available || recap.paragraphs.isEmpty()) return false
-    fun flat(s: String) = s.replace(Regex("\\s+"), " ").trim()
-    return flat(recap.paragraphs.joinToString(" ")) != flat(overview.orEmpty())
-}
-
-/** "From Wikipedia · Article · CC BY-SA 4.0": the credit Wikipedia text is shown with (the TV opens no links). */
-internal fun recapCredit(recap: TitleRecap): String? {
-    val label = recap.sourceLabel ?: return null
-    return listOfNotNull(if (recap.source == "wikipedia") "From Wikipedia" else "From $label", recap.sourceTitle, recap.license).joinToString(" · ")
+/** "S1 · E3 · Name": the episode's place and its own name (the hub's tile title is "E3 · Name"). */
+internal fun episodeHeading(e: Tile): String {
+    val name = e.episodeNumber?.let { e.title.removePrefix("E$it · ") } ?: e.title
+    return listOfNotNull(e.seasonNumber?.let { "S$it" }, e.episodeNumber?.let { "E$it" }, name.ifBlank { null }).joinToString(" · ")
 }
 
 /**
- * Full plot: the film's or episode's whole story, spoilers included, behind a button so nobody reads it by
- * accident; nothing of it is composed until the button is pressed. Each paragraph is a stop for the remote,
- * so Down reads on through a long plot and the page scrolls with it; Up goes back to the button.
+ * Under the episode row: the focused episode's place, name and short summary (three lines at most), enough
+ * to tell whether it was seen. Its height is fixed, so moving along the row never moves the page.
  */
 @Composable
-internal fun FullPlot(recap: TitleRecap, memory: FocusMemory) {
-    var open by rememberSaveable(recap.id) { mutableStateOf(false) }
-    Column(Modifier.padding(start = Look.ContentStart, end = 80.dp).testTag("recap")) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("Full plot", style = Look.RowTitle)
-            if (!open) Text("Contains spoilers", style = Look.Small, modifier = Modifier.padding(start = 10.dp, bottom = 1.dp))
-        }
-        RevealButton(open, { open = !open }, Modifier.padding(top = 10.dp).remembered(memory, "recap"))
-        if (open) Column(Modifier.padding(top = 14.dp).widthIn(max = 640.dp).testTag("recap:body"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            recap.paragraphs.forEachIndexed { i, text -> PlotParagraph(text, Modifier.testTag("recap:p$i")) }
-            recapCredit(recap)?.let { Text(it, style = Look.Small, modifier = Modifier.padding(start = 15.dp, top = 2.dp).testTag("recap:credit")) }
+internal fun EpisodeSpotlight(e: Tile, modifier: Modifier = Modifier) {
+    Column(modifier.height(SpotlightHeight).widthIn(max = 640.dp).testTag("episode-spotlight")) {
+        Text(episodeHeading(e), style = Look.Info.copy(color = Look.Text, fontSize = 14.sp, lineHeight = 20.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.testTag("episode-spotlight:heading"))
+        e.overview?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = Look.Body.copy(color = Look.Muted, fontSize = 13.sp, lineHeight = 19.sp), maxLines = 3, overflow = Look.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("episode-spotlight:summary"))
         }
     }
 }
 
-@Composable
-private fun RevealButton(open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val ink = if (focused) Look.Ink else Color.White
-    val label = if (open) "Hide full plot" else "Show full plot (spoilers)"
-    Row(
-        modifier.clip(CircleShape).background(if (focused) Color.White else Color(0x52000000))
-            .border(1.dp, if (focused) Color.Transparent else Color(0x38FFFFFF), CircleShape)
-            .clickable(source, null, onClick = onClick)
-            .semantics { contentDescription = label; stateDescription = if (open) "Shown" else "Hidden" }
-            .testTag("recap:toggle").padding(horizontal = 14.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Image(if (open) Icons.ChevronUp else Icons.Eye, null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(ink))
-        Text(label, style = Look.Tab.copy(color = ink, fontSize = 13.sp))
-    }
-}
-
-/** One paragraph of the plot: focusable so the remote can read down a long one; a white bar marks it. */
-@Composable
-private fun PlotParagraph(text: String, modifier: Modifier = Modifier) {
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    Text(
-        text,
-        style = Look.Body.copy(color = if (focused) Color.White else Look.Muted, fontSize = 14.sp, lineHeight = 21.sp),
-        modifier = modifier.focusable(interactionSource = source)
-            .drawBehind { if (focused) drawRect(Color.White, size = Size(3.dp.toPx(), size.height)) }
-            .padding(start = 15.dp),
-    )
-}
+/** A heading line (20) and three summary lines (3 × 19) with the gap between them. */
+private val SpotlightHeight = 84.dp
 
 enum class MoreAction { FromStart, MyList, GoToShow, WatchTogether, FullPage }
 

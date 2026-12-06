@@ -225,6 +225,8 @@ data class Tile(
     @SerialName("season_number") val seasonNumber: Int? = null,
     @SerialName("episode_number") val episodeNumber: Int? = null,
     @SerialName("runtime_min") val runtimeMin: Int? = null,
+    /** An episode's short summary (a few sentences at most), to tell whether it was seen. */
+    val overview: String? = null,
 ) {
     val playableInApp: Boolean get() = sources.any { it.playableInApp }
 }

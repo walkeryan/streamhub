@@ -9017,6 +9017,8 @@ export interface components {
             season_number?: number | null;
             episode_number?: number | null;
             runtime_min?: number | null;
+            /** @description An episode's short summary (the library's own, else TMDB's), cut at a sentence to about 300 characters. Absent for a season. */
+            overview?: string | null;
         };
         TitleParent: {
             show?: {
