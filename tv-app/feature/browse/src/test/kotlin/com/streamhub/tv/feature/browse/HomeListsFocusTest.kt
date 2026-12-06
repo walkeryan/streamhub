@@ -76,7 +76,7 @@ class HomeListsFocusTest {
         press(Key.DirectionRight)
         rule.onNodeWithTag("action:Pause featured rotation").assertIsFocused()
         press(Key.DirectionCenter)
-        assertEquals(FEATURED_PAUSED_PREF, source.lists.prefSaves.single().first)
+        assertEquals(FEATURED_PAUSED_PREF, source.prefWrites.single().first)
         press(Key.DirectionDown)
         rule.onNodeWithTag("card:lib:movie:1").assertIsFocused()
     }

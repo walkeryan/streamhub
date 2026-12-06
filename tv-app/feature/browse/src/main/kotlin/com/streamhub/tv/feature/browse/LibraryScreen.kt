@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -52,8 +53,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -103,7 +106,7 @@ fun LibraryScreen(
         actions = LibraryActions.of(vm),
         discovering = discovering,
         onDiscover = { discovering = it },
-        discoverContent = { DiscoverPane(discover, section, memory, onOpen, onMenu = it, active = active) },
+        discoverContent = { onMenu, mayFocus -> DiscoverPane(discover, section, memory, onOpen, onMenu = onMenu, active = active, mayFocus = mayFocus) },
         cardMenu = { menu, restore -> CardMenu(menu, source, access, onChange = vm::cardChanged, onClosed = restore) },
     )
 }
@@ -149,7 +152,8 @@ internal fun LibraryContent(
     actions: LibraryActions = LibraryActions(),
     discovering: Boolean = false,
     onDiscover: (Boolean) -> Unit = {},
-    discoverContent: @Composable ((Tile) -> Unit) -> Unit = {},
+    /** Discover's pane: gets the card menu's opener and whether it may take focus (nothing of the screen has it). */
+    discoverContent: @Composable ((Tile) -> Unit, () -> Boolean) -> Unit = { _, _ -> },
     cardMenu: @Composable androidx.compose.foundation.layout.BoxScope.(CardMenuState, () -> Unit) -> Unit = { _, _ -> },
     initialDrawer: LibraryDrawer? = null,
     initialFilterPage: FilterPage = FilterPage.Main,
@@ -168,8 +172,10 @@ internal fun LibraryContent(
         scope.launch { focusSoon(if (was == LibraryDrawer.Sort) sortButton else filterButton) }
     }
     val restore: () -> Unit = { scope.launch { withFrameNanos { }; memory.restore() } }
+    /** Something of this screen has focus (a chip after reversing the order): a new listing leaves it there. */
+    var focusInside by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize().background(Brush2.page).testTag("library")) {
+    Box(Modifier.fillMaxSize().background(Brush2.page).onFocusChanged { focusInside = it.hasFocus }.testTag("library")) {
         Clock()
         Column(Modifier.fillMaxSize()) {
             // Name and tabs.
@@ -180,7 +186,8 @@ internal fun LibraryContent(
             if (!discovering) {
                 // Sort, direction, Filter; the filters in force; the count.
                 Row(
-                    Modifier.fillMaxWidth().padding(start = Look.ContentStart, end = 40.dp, top = 10.dp, bottom = 8.dp).testTag("library:bar"),
+                    Modifier.fillMaxWidth().padding(start = Look.ContentStart, end = 40.dp, top = 10.dp, bottom = 8.dp)
+                        .focusGroup().testTag("library:bar"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -205,11 +212,11 @@ internal fun LibraryContent(
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    discovering -> discoverContent { menu.open(it) }
+                    discovering -> discoverContent({ menu.open(it) }, { !focusInside })
                     !state.ready -> Text(state.prefsError ?: "Loading…", style = Look.Body, modifier = Modifier.padding(start = Look.ContentStart, top = 12.dp))
                     view == LibraryTab.Recommended -> Shelves(state, memory, onOpen, menu::open, actions.seeAll)
                     view == LibraryTab.Categories -> Categories(state, memory, actions.pickGenre, actions.pickCategory)
-                    else -> Grid(state, gridState, memory, onOpen, menu::open, actions)
+                    else -> Grid(state, gridState, memory, onOpen, menu::open, actions, up = sortButton)
                 }
             }
         }
@@ -244,6 +251,7 @@ internal fun LibraryContent(
     LaunchedEffect(hasContent, active, view, state.generation) {
         if (!active || discovering || !hasContent || drawer != null || menu.isOpen) return@LaunchedEffect
         withFrameNanos { }
+        if (focusInside) return@LaunchedEffect
         if (memory.restore()) return@LaunchedEffect
         val target = when (view) {
             LibraryTab.Recommended -> state.shelves?.firstOrNull()?.let { s -> s.items.firstOrNull()?.let { "shelf:${s.name}/${it.id}" } }
@@ -288,7 +296,7 @@ private fun TabPill(label: String, selected: Boolean, onClick: () -> Unit) {
 // ---- Browse: the grid and its rail ----
 
 @Composable
-private fun Grid(state: LibraryUi, gridState: LazyGridState, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, actions: LibraryActions) {
+private fun Grid(state: LibraryUi, gridState: LazyGridState, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, actions: LibraryActions, up: FocusRequester) {
     val total = state.total
     val scope = rememberCoroutineScope()
     // A new listing starts at its top.
@@ -320,7 +328,7 @@ private fun Grid(state: LibraryUi, gridState: LazyGridState, memory: FocusMemory
     val current by remember(state.jumps) { derivedStateOf { state.jumpAt(gridState.firstVisibleItemIndex) } }
     Row(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            GridCells.Adaptive(Look.PosterW + 4.dp),
+            GridCells.Fixed(GRID_COLUMNS),
             state = gridState,
             contentPadding = PaddingValues(start = Look.ContentStart, end = 12.dp, bottom = 60.dp, top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -330,7 +338,8 @@ private fun Grid(state: LibraryUi, gridState: LazyGridState, memory: FocusMemory
             items(count, key = { "${state.generation}:$it" }, contentType = { "poster" }) { i ->
                 LaunchedEffect(state.generation, i) { actions.ensure(i) }
                 val tile = state.tileAt(i)
-                val card = Modifier.remembered(memory, "grid/$i")
+                // Up from the first row is Sort, wherever the poster sits under the bar.
+                val card = Modifier.remembered(memory, "grid/$i").then(if (i < GRID_COLUMNS) Modifier.focusProperties { this.up = up } else Modifier)
                 when {
                     tile == null -> PlaceholderCard(card)
                     tile.id in state.removed -> RemovedCard(tile, card)
@@ -348,6 +357,9 @@ private fun Grid(state: LibraryUi, gridState: LazyGridState, memory: FocusMemory
         }
     }
 }
+
+/** Posters across the grid at 960 dp beside the rail. */
+private const val GRID_COLUMNS = 6
 
 /** At most this many entries on the rail: A-Z and # fit; a long run of years is thinned. */
 private const val MAX_RAIL = 27
@@ -416,7 +428,8 @@ internal fun PosterSkeleton() {
 private fun Shelves(state: LibraryUi, memory: FocusMemory, onOpen: (Tile) -> Unit, onMenu: (Tile) -> Unit, onSeeAll: (String) -> Unit) {
     val shelves = state.shelves ?: run { PosterSkeleton(); return }
     val listState = rememberLazyListState()
-    com.streamhub.tv.core.ui.focus.PivotScroll(20.dp) {
+    // The focused row keeps its title in view under the bar.
+    com.streamhub.tv.core.ui.focus.PivotScroll(36.dp) {
         LazyColumn(state = listState, contentPadding = PaddingValues(top = 6.dp, bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize().testTag("shelves")) {
             items(shelves, key = { it.name }) { s ->
                 CardRow(s.name, "shelf:${s.name}", s.items, CardLayout.Poster, memory, onFocus = {}, onOpen = onOpen, onMenu = onMenu, count = s.count,

@@ -33,7 +33,8 @@ class HomeListsViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     @Test fun homeKeepsTheFeaturedTitlesAndTheWebsRowChoices() = runTest(dispatcher) {
-        source.lists.prefs[HOME_ROWS_PREF] = Json.parseToJsonElement("""{"order":["recent-shows"],"hidden":["recent-movies"]}""")
+        source.savePreference(HOME_ROWS_PREF, Json.parseToJsonElement("""{"order":["recent-shows"],"hidden":["recent-movies"]}"""))
+        source.prefWrites.clear()
         val vm = HomeViewModel(source)
         advanceUntilIdle()
         val s = vm.state.value
@@ -60,7 +61,8 @@ class HomeListsViewModelTest {
     @Test fun extrasReadNoticesRoomsAndThePausedRotation() = runTest(dispatcher) {
         source.lists.notices += listOf(Notice("n1", title = "Ironwood is available"), Notice("n2", title = "Old", readAt = "2026-01-01T00:00:00Z"))
         source.lists.rooms = listOf(Room(code = "R1", hostName = "Sam", maxMembers = 4), Room(code = "R2", isHost = true))
-        source.lists.prefs[FEATURED_PAUSED_PREF] = JsonPrimitive(true)
+        source.savePreference(FEATURED_PAUSED_PREF, JsonPrimitive(true))
+        source.prefWrites.clear()
         val vm = HomeExtrasViewModel(source, source)
         advanceUntilIdle()
         assertEquals(listOf("n1"), vm.state.value.notices.map { it.id })
@@ -71,7 +73,7 @@ class HomeListsViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.state.value.notices.isEmpty())
         assertEquals(listOf("n1"), source.lists.read)
-        assertEquals(listOf(FEATURED_PAUSED_PREF to JsonPrimitive(false)), source.lists.prefSaves)
+        assertEquals(listOf(FEATURED_PAUSED_PREF to JsonPrimitive(false)), source.prefWrites)
     }
 
     @Test fun removeFromContinueWatchingThenUndo() = runTest(dispatcher) {
@@ -142,11 +144,10 @@ class HomeListsViewModelTest {
         vm.rate("up")
         vm.toggleSaved()
         advanceUntilIdle()
-        assertEquals(listOf(first.id to "up"), source.lists.votes)
-        assertEquals(listOf(first.id to true), source.lists.savedIds)
+        assertEquals(listOf("rate:${first.id}:up", "saved:${first.id}:true"), source.cardCalls)
         vm.rate("up")
         advanceUntilIdle()
-        assertEquals(first.id to null, source.lists.votes.last())
+        assertEquals("rate:${first.id}:null", source.cardCalls.last())
         assertFalse(vm.state.value.feedback?.vote == "up")
     }
 

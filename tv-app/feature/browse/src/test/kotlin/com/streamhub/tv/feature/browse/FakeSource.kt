@@ -30,6 +30,16 @@ import com.streamhub.tv.core.data.model.MediaState
 import com.streamhub.tv.core.data.model.Notice
 import com.streamhub.tv.core.data.model.Room
 import com.streamhub.tv.core.data.model.TogetherPicks
+import com.streamhub.tv.core.data.model.BrowseJump
+import com.streamhub.tv.core.data.model.BrowseJumps
+import com.streamhub.tv.core.data.model.CatalogFacet
+import com.streamhub.tv.core.data.model.DiscoveryPage
+import com.streamhub.tv.core.data.model.LanguageCount
+import com.streamhub.tv.core.data.model.NativeDiscoveryFilters
+import com.streamhub.tv.core.data.model.Shelf
+import com.streamhub.tv.core.data.model.SourceBadge
+import com.streamhub.tv.core.data.model.SourceType
+import kotlinx.serialization.json.JsonElement
 
 /** Fictional catalogue for the browsing tests and screenshots: no real titles, people or brands. */
 object Fixtures {
@@ -170,13 +180,7 @@ class FakeSource : BrowseSource, ListsSource {
     override suspend fun canRecord() = recordable
     override suspend fun record(p: Programme): String? { recorded += p.id; return "scheduled" }
 
-    // Profile prefs and a card's state.
     val lists = FakeLists()
-    override suspend fun preference(key: String) = lists.prefs[key]
-    override suspend fun savePreference(key: String, value: kotlinx.serialization.json.JsonElement) { lists.prefSaves += key to value; lists.prefs[key] = value }
-    override suspend fun mediaState(id: String) = lists.states[id] ?: MediaState(id)
-    override suspend fun rate(id: String, vote: String?) { lists.votes += id to vote; lists.states[id] = mediaState(id).copy(vote = vote) }
-    override suspend fun setSaved(id: String, saved: Boolean) { lists.savedIds += id to saved; lists.states[id] = mediaState(id).copy(saved = saved) }
 
     // Home's extras, For You's groups, My List, Requests.
     override suspend fun notices() = lists.notices.filter { it.readAt == null }
@@ -205,13 +209,67 @@ class FakeSource : BrowseSource, ListsSource {
     override suspend fun refreshRequest(id: String): MediaRequest { lists.calls += "refresh:$id"; return (lists.mine + lists.everyone).first { it.id == id } }
     override suspend fun approve(id: String): MediaRequest { lists.calls += "approve:$id"; return (lists.everyone.first { it.id == id }).copy(state = "sent") }
     override suspend fun decline(id: String, note: String?): MediaRequest { lists.calls += "decline:$id:${note.orEmpty()}"; return lists.everyone.first { it.id == id }.copy(state = "declined") }
+
+    // Libraries.
+    private val libraryTitles = listOf("Arrowhead", "Blue Hour", "Cinder Lake", "Copper Sky", "Driftwood", "Echo Valley", "Fernhill", "Glasshouse", "Halfway Home", "Ironwood",
+        "Juniper", "Kestrel", "Lantern Keeper", "Low Tide", "Morning Static", "Northbound", "Orchard Road", "Paper Comets", "Quiet Harbour", "Riverside", "Salt and Ember",
+        "Tidewater", "Umber", "Vantage", "Wild Orchard", "Yellowfield", "Zephyr")
+    var libraryTotal = 150
+    val pageCalls = mutableListOf<Triple<String, LibraryQuery, Int>>()
+    val jumpCalls = mutableListOf<LibraryQuery>()
+    val shelfCalls = mutableListOf<LibraryQuery>()
+    fun libraryTile(i: Int) = Tile(
+        "lib:movie:${100 + i}", MediaKind.MOVIE, "${libraryTitles[i % libraryTitles.size]}${if (i >= libraryTitles.size) " ${i / libraryTitles.size + 1}" else ""}",
+        year = 1990 + i % 35, poster = "art://poster/${i % 40}", backdrop = "art://backdrop/${i % 40}",
+        sources = listOf(SourceBadge("plex-1", SourceType.PLEX, "Plex", playableInApp = true)),
+    )
+    override suspend fun libraryPage(section: String, query: LibraryQuery, page: Int): BrowsePage {
+        pageCalls += Triple(section, query, page)
+        val from = (page - 1) * 60
+        return BrowsePage((from until minOf(libraryTotal, from + 60)).map(::libraryTile), page, libraryTotal, hasMore = from + 60 < libraryTotal, pageSize = 60)
+    }
+    override suspend fun libraryJumps(section: String, query: LibraryQuery): BrowseJumps {
+        jumpCalls += query
+        val letters = listOf("#") + ('A'..'Z').map { it.toString() }
+        return BrowseJumps(query.sort, 60, letters.mapIndexed { i, l -> BrowseJump(l, i * libraryTotal / letters.size) })
+    }
+    override suspend fun libraryShelves(section: String, query: LibraryQuery): List<Shelf> {
+        shelfCalls += query
+        return listOf(Shelf("New Releases", 48, (0..11).map(::libraryTile), "/browse/movies?category=New%20Releases"), Shelf("Drama", 31, (12..23).map(::libraryTile), "/browse/movies?category=Drama"))
+    }
+    override suspend fun libraryGenres(section: String, query: LibraryQuery) = listOf(CatalogFacet("drama", 64), CatalogFacet("comedy", 41), CatalogFacet("thriller", 22), CatalogFacet("documentary", 12), CatalogFacet("animation", 9), CatalogFacet("western", 3))
+    override suspend fun libraryCategories(section: String, query: LibraryQuery) = listOf(CatalogFacet("New Releases", 48), CatalogFacet("Award Winners", 17), CatalogFacet("4K", 25))
+    var catalogLanguages = listOf(LanguageCount("eng", "English", 120), LanguageCount("fra", "French", 20), LanguageCount("spa", "Spanish", 10))
+    override suspend fun libraryLanguages(section: String, sourceId: String?, adult: Boolean) = catalogLanguages
+    override suspend fun librarySources() = listOf("plex-1" to "Living Room Plex", "jf-1" to "Basement Jellyfin")
+    var languages = listOf<String>()
+    override suspend fun profileLanguages() = languages
+    var profile: String? = "p1"
+    override suspend fun profileId() = profile
+    /** Profile prefs, by profile and key, as the hub keeps them. */
+    val prefs = mutableMapOf<String, MutableMap<String, JsonElement>>()
+    val prefWrites = mutableListOf<Pair<String, JsonElement>>()
+    override suspend fun preference(key: String): JsonElement? = prefs[profile]?.get(key)
+    override suspend fun savePreference(key: String, value: JsonElement) { prefWrites += key to value; prefs.getOrPut(profile ?: "") { mutableMapOf() }[key] = value }
+    val discoverCalls = mutableListOf<Pair<NativeDiscoveryFilters, Int>>()
+    override suspend fun discoverPage(section: String, filters: NativeDiscoveryFilters, page: Int): DiscoveryPage {
+        discoverCalls += filters to page
+        return DiscoveryPage((0 until 20).map { libraryTile(page * 20 + it).copy(id = "tmdb:movie:${page * 20 + it}") }, page, 20, 400, hasMore = page < 20)
+    }
+
+    // A card's menu.
+    val media = mutableMapOf<String, MediaState>()
+    val cardCalls = mutableListOf<String>()
+    override suspend fun mediaState(id: String) = media[id] ?: MediaState(id)
+    override suspend fun setSaved(id: String, saved: Boolean) { cardCalls += "saved:$id:$saved"; media[id] = mediaState(id).copy(saved = saved) }
+    override suspend fun rate(id: String, vote: String?) { cardCalls += "rate:$id:$vote"; media[id] = mediaState(id).copy(vote = vote) }
+    override suspend fun removeFromLibrary(id: String) { cardCalls += "remove:$id" }
+    override suspend fun restoreToLibrary(id: String) { cardCalls += "restore:$id" }
 }
+
 
 /** Home's extras, For You's groups, My List and Requests, in memory: what was asked for is kept for the tests. */
 class FakeLists {
-    /** Profile prefs (homeRows.v1, featuredPaused.v1, …) and what was saved. */
-    val prefs = mutableMapOf<String, kotlinx.serialization.json.JsonElement>()
-    val prefSaves = mutableListOf<Pair<String, kotlinx.serialization.json.JsonElement>>()
     var notices = mutableListOf<Notice>()
     val read = mutableListOf<String>()
     var rooms = listOf<Room>()
@@ -220,12 +278,9 @@ class FakeLists {
     var saved: String? = null
     val joined = mutableListOf<String>()
     var left = 0
-    val states = mutableMapOf<String, MediaState>()
     var favorites = Fixtures.recentRow.take(5)
     var watchlist = Fixtures.showsRow.take(3)
     var history = Fixtures.continueRow
-    val votes = mutableListOf<Pair<String, String?>>()
-    val savedIds = mutableListOf<Pair<String, Boolean>>()
     var mine = listOf<MediaRequest>()
     var everyone = listOf<MediaRequest>()
     var canApprove = false
