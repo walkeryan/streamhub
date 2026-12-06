@@ -51,6 +51,7 @@ import com.streamhub.tv.core.ui.components.ChoiceListDialog
 import com.streamhub.tv.core.ui.components.ListChoice
 import com.streamhub.tv.core.player.TrackOption
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,6 +121,27 @@ private fun fmt(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+/**
+ * What the screen itself reads of the player's state: everything but the clock. The position, the
+ * loaded span and the duration change several times a second, and a screen that read them would be
+ * composed again on every tick, with the remote's key handler rebuilt each time. Only what draws the
+ * timeline (the controls, the OSD, the pickers) reads the whole state, and only while it is on screen.
+ */
+internal data class PlaybackIndicators(
+    val error: String?,
+    val reconnectAttempt: Int,
+    val buffering: Boolean,
+    val audioBlocked: Boolean,
+    val audioNotice: String?,
+    val audioTracks: List<TrackOption>,
+    val textTracks: List<TrackOption>,
+    val subtitlesOff: Boolean,
+)
+
+internal fun PlayerUiState.indicators() = PlaybackIndicators(
+    error, reconnectAttempt, buffering, audioBlocked, audioNotice, audioTracks, textTracks, subtitlesOff,
+)
+
 /** Hold time after which OK counts as a long press (Android's default long-press timeout). */
 private const val LONG_PRESS_MS = 500L
 
@@ -154,7 +176,8 @@ private class OkPress {
 @Composable
 fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false) {
     val s by vm.state.collectAsStateWithLifecycle()
-    val ps by vm.player.state.collectAsStateWithLifecycle()
+    val playback = vm.player.state.collectAsStateWithLifecycle()
+    val ps by remember(playback) { derivedStateOf { playback.value.indicators() } }
     val together by vm.watchTogether.collectAsStateWithLifecycle()
     if (inPip) {
         // Picture-in-picture: the picture alone; the web app's bar carries the controls.
@@ -321,7 +344,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     ) {
         PostPlayPicture(s.postPlay != null) { m -> VideoSurface(vm.player, m, s.aspect, s.captions) }
         if(s.overlay == Overlay.Rewind && s.audioChoice == null) ProviderRewindDialog(vm, s)
-        if(s.overlay == Overlay.Buffer && s.audioChoice == null) BufferPlaybackDialog(vm,s,ps)
+        if(s.overlay == Overlay.Buffer && s.audioChoice == null) BufferPlaybackDialog(vm,s,playback.value)
         s.audioChoice?.let { choice -> AudioSourceDialog(choice.options, vm::cancelAudioChoice, onChoose=vm::confirmAudioChoice) }
 
         // A stopped stream asks for a decision instead of leaving a badge over a black screen. Live
@@ -361,7 +384,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 StillWatchingPanel(s.upNext.next, onContinue = vm::stillWatchingContinue, onBack = vm::stillWatchingBack)
             }
         }
-        s.picker?.let { TrackPickerDialog(vm, it, ps) }
+        s.picker?.let { TrackPickerDialog(vm, it, playback.value) }
         if (s.leaveAsk) LeaveRoomDialog(isHost = room?.isHost == true, onLeave = vm::leaveRoom, onEnd = vm::endRoom, onStay = vm::stayInRoom)
         // The room is over: say why, then back to the title it was opened from.
         s.roomEnded?.let { ErrorDialog(it, onRetry = onExit, onDismiss = onExit, dismissLabel = "Back") }
@@ -377,12 +400,12 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         }
 
         AnimatedVisibility(s.overlay == Overlay.Osd || s.numberEntry.isNotEmpty(), enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Osd(s, ps)
+            Osd(s, playback.value)
         }
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
         }
         // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
         val origin = s.scrubOriginMs
@@ -736,7 +759,7 @@ internal fun StreamInfoCard(lines: List<StreamInfoLine>, noDetails: Boolean, onD
 
 /** Menu: audio track · subtitles · quality · aspect ratio · sleep timer · about this title · stream info. Every track is listed; undecodable ones are disabled. */
 @Composable
-private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean, back: DrawerBack, onMinimise: (() -> Unit)? = null) {
+private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIndicators, canMinimise: Boolean, back: DrawerBack, onMinimise: (() -> Unit)? = null) {
     val t = LocalThemeTokens.current
     val first = remember { FocusRequester() }
     val menuScope=rememberCoroutineScope()
@@ -836,7 +859,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             onMiniPlayer = { vm.hideOverlay(); onMinimise?.invoke() },
             onAbout = { vm.openAbout(AboutOpener.Menu) },
             onStreamInfo = { streamInfo = true },
-            onSaveScene = { sceneAt = s.titlePositionMs(ps.positionMs) },
+            onSaveScene = { sceneAt = s.titlePositionMs(vm.player.state.value.positionMs) },
             onReport = {
                 reportError = null
                 reportAt = s.titlePositionMs(vm.player.exoPlayer.currentPosition).coerceAtLeast(0)
