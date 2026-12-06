@@ -604,6 +604,8 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
     pause: () => { wantsPlayback.current = false; pausedByViewer.current = true; videoRef.current?.pause() },
     resume: () => { wantsPlayback.current = true; pausedByViewer.current = false; checkAudio.current() },
     consentToCurrentAudio: () => { consent.current = audioSelection(handle.current?.audioTracks() ?? []); wantsPlayback.current = true; pausedByViewer.current = false; checkAudio.current() },
+    markLocalSeek: (behind: boolean) => { buffer.current?.cancelPendingSeek(); setTimeshifted(behind) },
+    livePosition: () => handle.current?.livePosition?.() ?? null,
     programmeTime: () => handle.current?.programmeTime?.(),
     bufferWindow, bufferIssue, bufferPlaybackAt, seekBuffer: (at: string | null) => seekBufferRef.current?.(at),
     setAudio: (i: number) => {

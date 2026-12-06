@@ -149,6 +149,8 @@ data class ControlsModel(
     val endsAt: String? = null,
     /** The Chapters row Down opens; empty: Down does nothing and there is no chevron. */
     val chapters: List<ChapterItem> = emptyList(),
+    /** A live channel: the timeline is what has been watched since tuning, and times read as "behind live". */
+    val watched: Boolean = false,
 )
 
 class ControlsActions(
@@ -170,7 +172,8 @@ class ControlsActions(
     /** Picture-in-picture; null where the TV has none. */
     val onMinimise: (() -> Unit)?,
     val onSettings: () -> Unit,
-    val onChannelRewind: (() -> Unit)? = null,
+    /** Back to the broadcast, for a live channel outside a room; null hides the button. */
+    val onLive: (() -> Unit)? = null,
     /** "About this title": the small card over the picture; null hides the button. */
     val onAbout: (() -> Unit)? = null,
     /** A chapter card chosen: play from there. */
@@ -264,7 +267,7 @@ fun VodControls(
                         if (model.playing) GlassIcons.Pause else GlassIcons.Play, null,
                         Modifier.padding(bottom = 3.dp).size(17.dp), colorFilter = ColorFilter.tint(Color.White),
                     )
-                    Text(clock(model.positionMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 40.dp, end = 12.dp, bottom = 3.dp))
+                    Text(if (model.watched) watchedTime(model) else clock(model.positionMs), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 40.dp, end = 12.dp, bottom = 3.dp))
                     Timeline(
                         model, onScrub = actions.onScrub, onToggle = actions.onTogglePlay,
                         modifier = Modifier.weight(1f).focusRequester(timelineFocus).focusProperties {
@@ -275,7 +278,7 @@ fun VodControls(
                         },
                     )
                     Text(
-                        if (model.durationMs > 0) "−" + clock(model.durationMs - model.positionMs) else "",
+                        if (!model.watched && model.durationMs > 0) "−" + clock(model.durationMs - model.positionMs) else "",
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
                         modifier = Modifier.padding(start = 24.dp, bottom = 3.dp),
                     )
@@ -309,12 +312,14 @@ private fun ButtonRow(model: ControlsModel, actions: ControlsActions, buttonsFoc
         links.above?.let { up = it }
     }
     // Two round buttons, as on the reference: subtitles and settings (episodes add previous / next).
-    // Everything else (watch together, about, mini player, channel rewind) is a row of the settings panel.
+    // A live channel adds Live, back to the broadcast after scrubbing behind it.
+    // Everything else (watch together, about, mini player) is a row of the settings panel.
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (model.episodeButtons) {
             RoundAction(GlassIcons.Previous, "Previous episode", actions.onPrevious, nav, enabled = model.hasPrevious)
             RoundAction(GlassIcons.Next, "Next episode", actions.onNext, nav, enabled = model.hasNext)
         }
+        actions.onLive?.let { RoundAction(GlassIcons.Live, "Live", it, nav) }
         actions.onAbout?.let { RoundAction(GlassIcons.Info, "About this title", it, nav.focusRequester(aboutFocus)) }
         RoundAction(GlassIcons.Subtitles, "Subtitles · ${model.subtitleLabel}", actions.onSubtitles, nav.focusRequester(buttonsFocus))
         RoundAction(GlassIcons.Settings, "Settings", actions.onSettings, nav)
@@ -425,7 +430,7 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, onToggle: ()
                     true
                 }
             }
-            .semantics { contentDescription = "Timeline, ${clock(model.positionMs)} of ${clock(duration)}" }
+            .semantics { contentDescription = if (model.watched) "Timeline, ${watchedTime(model)}" else "Timeline, ${clock(model.positionMs)} of ${clock(duration)}" }
             .clickable(interactionSource = source, indication = null, onClick = onToggle),
     ) {
         val width = maxWidth
@@ -460,7 +465,7 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, onToggle: ()
                             .background(Color.Black).border(2.dp, Color.White, RoundedCornerShape(8.dp)),
                     )
                 }
-                Text(clock(model.positionMs), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                Text(if (model.watched) watchedTime(model) else clock(model.positionMs), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -624,4 +629,9 @@ fun StillWatchingPanel(next: UpNext?, onContinue: () -> Unit, onBack: () -> Unit
             }
         }
     }
+}
+
+private fun watchedTime(model: ControlsModel): String {
+    val behind = model.durationMs - model.positionMs
+    return if (behind < 1000) "Live" else "${clock(behind)} behind live"
 }

@@ -45,7 +45,7 @@ test.beforeEach(async ({ page }) => {
   await signIn(page)
 })
 
-test('local window scrubs with arrows and Select, Go Live retains lease, exit releases', async ({ page }) => {
+test('local window scrubs with arrows alone, Go Live retains lease, exit releases', async ({ page }) => {
   await page.evaluate(() => { history.pushState({}, '', '/play/ch%3Aiptv%3A1'); window.dispatchEvent(new PopStateEvent('popstate')) })
   const controls = page.getByTestId('local-buffer-controls')
   await expect(controls).toContainText('1:00 available')
@@ -53,7 +53,6 @@ test('local window scrubs with arrows and Select, Go Live retains lease, exit re
   await slider.hover()
   await expect(slider).toHaveAttribute('data-focused', 'true')
   await page.keyboard.press('ArrowLeft')
-  await page.keyboard.press('Enter')
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/seek')).at(-1)?.body.at)).toBe('2026-11-01T10:00:50.000Z')
   const bar = controls.getByTestId('scrub-track')
   const rect = (await bar.boundingBox())!
@@ -63,7 +62,11 @@ test('local window scrubs with arrows and Select, Go Live retains lease, exit re
   await expect(controls.getByTestId('scrub-bubble')).toContainText('behind live')
   await page.mouse.up()
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/seek')).at(-1)?.body.at)).toMatch(/^2026-11-01T10:00:1[45]/)
-  await page.getByRole('button', { name: 'Go Live', exact: true }).click()
+  await page.mouse.click(rect.x + rect.width - 1, rect.y + rect.height / 2)
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/seek')).at(-1)?.body.at)).toBeNull()
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/seek')).at(-1)?.body.at)).toMatch(/^2026-11-01T10:00:/)
+  await page.getByRole('button', { name: 'Live', exact: true }).click()
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/seek')).at(-1)?.body.at)).toBeNull()
   await page.getByRole('button', { name: 'Close player', exact: true }).click()
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('buffer.calls') ?? '[]').filter((x: {path: string}) => x.path.endsWith('/release')).length)).toBe(1)
@@ -143,7 +146,7 @@ test('an authorized live tune rewinds decoded browser media immediately without 
   await expect(slider).toHaveAttribute('aria-valuemax', '6')
   await page.mouse.click(box.x + box.width * .25, box.y + box.height / 2)
   await expect.poll(() => media.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeCloseTo(1.5, 0)
-  await timeline.getByRole('button', { name:'Go Live' }).click()
+  await timeline.getByRole('button', { name:'Live' }).click()
   await expect.poll(() => media.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(5)
   await page.evaluate(() => { history.pushState({}, '', '/play/ch%3Aiptv%3A2'); window.dispatchEvent(new PopStateEvent('popstate')) })
   await expect(page.getByRole('heading', {name:'ch:iptv:2', exact:true})).toBeAttached()

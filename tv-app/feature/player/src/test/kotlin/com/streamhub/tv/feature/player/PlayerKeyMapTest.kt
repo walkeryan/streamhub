@@ -97,9 +97,9 @@ class PlayerKeyMapTest {
         }
     }
 
-    @Test fun liveLeftIsArchiveAndRightIsMenu() {
-        assertEquals(PlayerCommand.OpenArchive, live(KeyEvent.KEYCODE_DPAD_LEFT))
-        assertEquals(PlayerCommand.OpenMenu, live(KeyEvent.KEYCODE_DPAD_RIGHT))
+    @Test fun liveArrowsSeekWithoutOpeningAMenu() {
+        assertEquals(PlayerCommand.Seek(-10000), live(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(PlayerCommand.Seek(10000), live(KeyEvent.KEYCODE_DPAD_RIGHT))
     }
 
     @Test fun digitsTypeAChannelNumberOnlyInLive() {
