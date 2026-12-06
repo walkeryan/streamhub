@@ -32,6 +32,8 @@ WATCHED_SEGMENTS = 43200
 # A segment may start this much before the one before it ends and still be the next one: the
 # producer's printed clock is rounded. Anything more is the feed's clock going back.
 CLOCK_ROUNDING = timedelta(milliseconds=50)
+# Keep a delayed playlist reload inside the window even when the TV plays eight seconds behind live.
+LIVE_PLAYLIST_SEGMENTS = 12
 
 
 @dataclass(frozen=True)
@@ -276,7 +278,8 @@ class DvrManager:
             raise Gone("Position precedes this channel tune.", code="buffer_expired")
         segments = self.segments if since is None else [s for s in self.segments if s.end > since]
         if self.watched_session and at is None:
-            segments = segments[-6:]  # Start at the live edge without transferring the whole history.
+            # Start at the live edge without transferring the whole history.
+            segments = segments[-LIVE_PLAYLIST_SEGMENTS:]
         offset = None
         if at is not None:
             if at.tzinfo is None:

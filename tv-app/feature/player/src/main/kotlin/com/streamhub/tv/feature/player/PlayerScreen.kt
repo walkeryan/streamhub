@@ -51,6 +51,7 @@ import com.streamhub.tv.core.ui.components.ChoiceListDialog
 import com.streamhub.tv.core.ui.components.ListChoice
 import com.streamhub.tv.core.player.TrackOption
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,6 +121,27 @@ private fun fmt(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+/**
+ * What the screen itself reads of the player's state: everything but the clock. The position, the
+ * loaded span and the duration change several times a second, and a screen that read them would be
+ * composed again on every tick, with the remote's key handler rebuilt each time. Only what draws the
+ * timeline (the controls, the OSD, the pickers) reads the whole state, and only while it is on screen.
+ */
+internal data class PlaybackIndicators(
+    val error: String?,
+    val reconnectAttempt: Int,
+    val buffering: Boolean,
+    val audioBlocked: Boolean,
+    val audioNotice: String?,
+    val audioTracks: List<TrackOption>,
+    val textTracks: List<TrackOption>,
+    val subtitlesOff: Boolean,
+)
+
+internal fun PlayerUiState.indicators() = PlaybackIndicators(
+    error, reconnectAttempt, buffering, audioBlocked, audioNotice, audioTracks, textTracks, subtitlesOff,
+)
+
 /** Hold time after which OK counts as a long press (Android's default long-press timeout). */
 private const val LONG_PRESS_MS = 500L
 
@@ -135,7 +157,7 @@ private class OkPress {
 /**
  * Remote mapping (decided by [PlayerKeyMap], which is unit-tested)
  *  Live:  Up/Down, CH+/CH- = zap · 0-9 = channel number (commits after 2 s or OK) · OK = mini channel list
- *         Left = archive · Right = menu · Back = exit; Back twice within 750 ms = last channel
+ *         Left/Right = scrub · Back = exit; Back twice within 750 ms = last channel
  *  Film:  OK or Down = control row (scrubber, Play/Pause, −10, +10, Start over, Audio & subtitles), which
  *         hides after 5 s without a key press · Left/Right = seek 10 s, faster while held
  *  Hold OK (or Menu) opens the audio/subtitle/picture menu. Google TV remotes have no Menu key, so the
@@ -154,7 +176,8 @@ private class OkPress {
 @Composable
 fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false) {
     val s by vm.state.collectAsStateWithLifecycle()
-    val ps by vm.player.state.collectAsStateWithLifecycle()
+    val playback = vm.player.state.collectAsStateWithLifecycle()
+    val ps by remember(playback) { derivedStateOf { playback.value.indicators() } }
     val together by vm.watchTogether.collectAsStateWithLifecycle()
     if (inPip) {
         // Picture-in-picture: the picture alone; the web app's bar carries the controls.
@@ -195,14 +218,13 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             is PlayerCommand.Digit -> vm.digit(command.value)
             PlayerCommand.OpenChannelList -> vm.openMiniList()
             PlayerCommand.OpenMenu -> vm.openMenu()
-            PlayerCommand.OpenArchive -> vm.openRewind()
             PlayerCommand.ShowControls, PlayerCommand.ShowInfo -> vm.showOsd()
             // Through the view model: in a watch room these go to the room, not to this player.
             PlayerCommand.TogglePlayPause -> { vm.togglePlayPause(); vm.showOsd() }
             PlayerCommand.Play -> { vm.resumePlayback(); vm.showOsd() }
             PlayerCommand.Pause -> { vm.pausePlayback(); vm.showOsd() }
             // Seeking from the remote puts focus on the timeline, so the next Left/Right keeps seeking.
-            is PlayerCommand.Seek -> { vm.scrubBy(command.deltaMs); vm.showOsd(ControlsFocus.Timeline) }
+            is PlayerCommand.Seek -> { vm.scrubBy(command.deltaMs); vm.showControls(ControlsFocus.Timeline) }
             PlayerCommand.LastChannel -> vm.lastChannel()
             PlayerCommand.NextItem -> vm.playNextEpisode()
             PlayerCommand.PreviousItem -> vm.playPreviousEpisode()
@@ -217,10 +239,10 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             .focusRequester(rootFocus)
             .onPreviewKeyEvent { e ->
                 val code = e.key.nativeKeyCode
-                val menuOpen = s.overlay == Overlay.MiniList || s.overlay == Overlay.Menu || s.overlay == Overlay.Rewind || s.overlay == Overlay.Buffer
+                val menuOpen = s.overlay == Overlay.MiniList || s.overlay == Overlay.Menu || s.overlay == Overlay.Rewind
                 val controls = s.overlay == Overlay.Controls
                 val about = s.overlay == Overlay.About
-                val live = s.live && !s.bufferTimeshift
+                val live = s.live
                 if (!menuOpen && !s.stillWatching && s.picker == null && e.nativeKeyEvent.unicodeChar == '?'.code) {
                     if (e.type == KeyEventType.KeyDown) shortcutsOpen = true
                     return@onPreviewKeyEvent true
@@ -237,7 +259,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                         else -> { if (e.type == KeyEventType.KeyDown && PostPlayKeys.movesFocus(code)) vm.postPlayInteracted(); return@onPreviewKeyEvent false }
                     }
                 }
-                fun resolve(longPress: Boolean = false) = PlayerKeyMap.resolve(code, live, menuOpen, controls, longPress, inRoom, s.bufferWindow != null || vm.localRewindRange() != null, aboutOpen = about)
+                fun resolve(longPress: Boolean = false) = PlayerKeyMap.resolve(code, live, menuOpen, controls, longPress, inRoom, aboutOpen = about)
                 if (resolve() == PlayerCommand.Back) {
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                     val action = PlayerKeyMap.back(BackContext(
@@ -321,7 +343,6 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
     ) {
         PostPlayPicture(s.postPlay != null) { m -> VideoSurface(vm.player, m, s.aspect, s.captions) }
         if(s.overlay == Overlay.Rewind && s.audioChoice == null) ProviderRewindDialog(vm, s)
-        if(s.overlay == Overlay.Buffer && s.audioChoice == null) BufferPlaybackDialog(vm,s,ps)
         s.audioChoice?.let { choice -> AudioSourceDialog(choice.options, vm::cancelAudioChoice, onChoose=vm::confirmAudioChoice) }
 
         // A stopped stream asks for a decision instead of leaving a badge over a black screen. Live
@@ -341,7 +362,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             ps.error != null -> ps.error
             s.message != null -> s.message
             room?.connection == RoomConnection.Reconnecting -> "Reconnecting to the room…"
-            s.bufferBusy -> "Preparing buffer…"
+            s.bufferBusy && s.descriptor == null -> "Preparing buffer…"
             ps.buffering -> "Buffering…"
             else -> null
         }
@@ -361,7 +382,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
                 StillWatchingPanel(s.upNext.next, onContinue = vm::stillWatchingContinue, onBack = vm::stillWatchingBack)
             }
         }
-        s.picker?.let { TrackPickerDialog(vm, it, ps) }
+        s.picker?.let { TrackPickerDialog(vm, it, playback.value) }
         if (s.leaveAsk) LeaveRoomDialog(isHost = room?.isHost == true, onLeave = vm::leaveRoom, onEnd = vm::endRoom, onStay = vm::stayInRoom)
         // The room is over: say why, then back to the title it was opened from.
         s.roomEnded?.let { ErrorDialog(it, onRetry = onExit, onDismiss = onExit, dismissLabel = "Back") }
@@ -377,12 +398,12 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         }
 
         AnimatedVisibility(s.overlay == Overlay.Osd || s.numberEntry.isNotEmpty(), enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Osd(s, ps)
+            Osd(s, playback.value)
         }
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, ps, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
         }
         // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
         val origin = s.scrubOriginMs
@@ -484,8 +505,8 @@ private fun Osd(s: PlayerScreenState, ps: PlayerUiState) {
         Text(
             when {
                 s.roomCode != null && s.live -> "OK play/pause for everyone · ▶ menu · Back to leave the room"
-                s.live && !s.bufferTimeshift && (s.bufferWindow != null || ps.seekable && ps.durationMs > 0) -> "◀ Rewind this channel · ▲▼ change channel · OK channel list"
-                s.live && !s.bufferTimeshift -> "▲▼ zap · OK list · ◀ archive · ▶ menu · Back×2 last channel"
+                s.live && !s.bufferTimeshift && (s.bufferWindow != null || ps.seekable && ps.durationMs > 0) -> "◀▶ seek · ▲▼ change channel · OK channel list"
+                s.live && !s.bufferTimeshift -> "▲▼ change channel · OK channel list · Hold OK for settings"
                 else -> "OK or ▼ for playback controls"
             },
             style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(top = 10.dp),
@@ -503,16 +524,19 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
     val d = s.descriptor
     val (kicker, title) = d?.let(::titleBlock) ?: (null to "")
     val room = s.room
-    val position = s.scrubTargetMs ?: s.titlePositionMs(ps.positionMs)
-    val duration = s.titleDurationMs(ps.durationMs)
-    val seekable = s.canSeek(ps.seekable)
+    val watched = s.live && s.roomCode == null
+    val range = if (watched) vm.watchedRange() else null
+    val position = if (watched) range?.let { vm.watchedPosition(it).toEpochMilli() - it.start.toEpochMilli() } ?: 0
+        else s.scrubTargetMs ?: s.titlePositionMs(ps.positionMs)
+    val duration = if (watched) range?.durationMs ?: 0 else s.titleDurationMs(ps.durationMs)
+    val seekable = if (watched) range != null else s.canSeek(ps.seekable)
     val plan = s.upNext
-    val seeking = s.scrubTargetMs != null
+    val seeking = s.scrubTargetMs != null || s.watchedTarget != null
     val notes = listOfNotNull(
         when {
             room != null && room.controlsLocked && !room.isHost -> "Only the host can control playback"
             room != null -> "Play, pause and seek move everyone in the room"
-            s.bufferTimeshift -> "Watching behind live · Open channel rewind to scan or go live"
+            watched -> s.bufferError ?: if (range == null) "Waiting for seekable video…" else null
             d?.archiveStart != null -> "Provider archive · Go Live is in Settings"
             !seekable -> "This stream can't be seeked"
             else -> null
@@ -526,7 +550,8 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
         kicker = kicker,
         title = title,
         positionMs = position,
-        bufferedMs = s.titlePositionMs(ps.bufferedMs),
+        watched = watched,
+        bufferedMs = if (watched) duration else s.titlePositionMs(ps.bufferedMs),
         durationMs = duration,
         seeking = seeking,
         thumbnailUrl = if (seeking) thumbnailUrl(d?.thumbnails, position, vm.serverUrl) else null,
@@ -553,7 +578,7 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
 private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: () -> Unit, onMinimise: (() -> Unit)?) = ControlsActions(
     onClose = onExit,
     onScrub = vm::scrubBy,
-    onChannelRewind = vm::openBuffer.takeIf { s.roomCode == null && s.bufferWindow != null },
+    onLive = vm::goLive.takeIf { s.roomCode == null && s.live },
     onTogglePlay = vm::togglePlayPause,
     onBack10 = { vm.scrubBy(-PlayerKeyMap.SEEK_STEP_MS) },
     onForward30 = { vm.scrubBy(PlayerKeyMap.MEDIA_SEEK_STEP_MS) },
@@ -736,7 +761,7 @@ internal fun StreamInfoCard(lines: List<StreamInfoLine>, noDetails: Boolean, onD
 
 /** Menu: audio track · subtitles · quality · aspect ratio · sleep timer · about this title · stream info. Every track is listed; undecodable ones are disabled. */
 @Composable
-private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiState, canMinimise: Boolean, back: DrawerBack, onMinimise: (() -> Unit)? = null) {
+private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIndicators, canMinimise: Boolean, back: DrawerBack, onMinimise: (() -> Unit)? = null) {
     val t = LocalThemeTokens.current
     val first = remember { FocusRequester() }
     val menuScope=rememberCoroutineScope()
@@ -787,9 +812,9 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             roomLocked = room?.controlsLocked == true,
             roomHost = room?.isHost == true,
             channel = isChannel,
+            watchingLive = s.live,
             canSaveScene = !inRoom && s.descriptor?.progressSessionId != null,
             recording = !inRoom && s.descriptor?.id?.startsWith("rec:") == true,
-            hasBufferWindow = s.bufferWindow != null || vm.localRewindRange() != null,
             bufferedSeconds = s.bufferWindow?.bufferedSeconds?.toInt(),
             rewindError = s.rewindError,
             bufferError = s.bufferError,
@@ -836,7 +861,7 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlayerUiSt
             onMiniPlayer = { vm.hideOverlay(); onMinimise?.invoke() },
             onAbout = { vm.openAbout(AboutOpener.Menu) },
             onStreamInfo = { streamInfo = true },
-            onSaveScene = { sceneAt = s.titlePositionMs(ps.positionMs) },
+            onSaveScene = { sceneAt = s.titlePositionMs(vm.player.state.value.positionMs) },
             onReport = {
                 reportError = null
                 reportAt = s.titlePositionMs(vm.player.exoPlayer.currentPosition).coerceAtLeast(0)

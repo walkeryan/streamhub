@@ -3,11 +3,12 @@ from datetime import UTC, datetime, timedelta
 from app.proxy.dvr import MAX_VOLUME, PARENT_RESERVE, DvrManager, VolumeProof
 
 
-def fixture_manager(tmp_path, offsets):
+def fixture_manager(tmp_path, offsets, *, watched_session=False):
     now = datetime(2026, 11, 1, 18, 0, tzinfo=UTC)
     manager = DvrManager(
         tmp_path,
         enabled=True,
+        watched_session=watched_session,
         now=lambda: now,
         verify=lambda _: VolumeProof(MAX_VOLUME, MAX_VOLUME, PARENT_RESERVE * 2),
     )
@@ -85,4 +86,20 @@ def test_watched_session_keeps_a_long_tune_and_clips_a_later_viewer(tmp_path):
     assert manager.window("fixture", joined)["buffered_seconds"] == 91
     assert manager.window("fixture", joined)["start"] == joined
     assert "TIME-OFFSET=1.000" in manager.manifest("fixture", joined, joined)
-    assert manager.manifest("fixture").count("#EXTINF:") == 6
+    assert manager.manifest("fixture").count("#EXTINF:") == 12
+
+
+def test_live_playlist_keeps_tv_playhead_across_a_delayed_reload(tmp_path):
+    manager, end = fixture_manager(tmp_path, range(-60, 0, 2), watched_session=True)
+    first = end - timedelta(seconds=12)
+    manager.now = lambda: first
+    before = manager.manifest("fixture")
+    # The TV's normal target is eight seconds behind the last sealed segment.
+    playhead = first - timedelta(seconds=8)
+    name = next(s.name for s in manager.segments if s.start <= playhead < s.end)
+    assert name in before
+    manager.now = lambda: end
+    after = manager.manifest("fixture")
+    assert name in after
+    assert len([line for line in after.splitlines() if line.endswith(".ts")]) == 12
+    assert name not in manager.manifest("fixture", since=end - timedelta(seconds=4))

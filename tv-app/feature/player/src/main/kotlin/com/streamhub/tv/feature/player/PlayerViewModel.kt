@@ -107,7 +107,7 @@ import javax.inject.Inject
  * [Controls] is the focusable film control row; [Osd] is the passive live banner; [About] is the
  * "About this title" card, which holds no focus and gives way to whatever opens next.
  */
-enum class Overlay { None, Osd, Controls, MiniList, Menu, Rewind, Buffer, About }
+enum class Overlay { None, Osd, Controls, MiniList, Menu, Rewind, About }
 
 /** The audio or subtitle list opened from the control row. */
 enum class TrackPicker { Audio, Subtitles }
@@ -122,6 +122,7 @@ data class PlayerScreenState(
     val bufferBusy: Boolean = false,
     val bufferError: String? = null,
     val bufferTimeshift: Boolean = false,
+    val watchedTarget: Instant? = null,
 
     val live: Boolean = false,
     val overlay: Overlay = Overlay.Osd,
@@ -307,6 +308,8 @@ class PlayerViewModel @Inject constructor(
     private var attachJob: Job? = null
     private var tunedAtElapsedMs: Long? = null
     private var lastBufferSeek: Instant? = null
+    private var historyManifest = false
+    private var pausedWatchedAt: Instant? = null
     private var bufferHeartbeat: Job? = null
     private var bufferSeekJob: Job? = null
     private var scrubJob: Job? = null
@@ -581,10 +584,13 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun releaseCurrentBuffer() {
+        scrubJob?.cancel()
+        historyManifest = false
+        pausedWatchedAt = null
         lastBufferSeek = null
         tunedAtElapsedMs = null
-        _state.update { it.copy(bufferWindow = null, bufferTimeshift = false, bufferError = null,
-            overlay = if (it.overlay == Overlay.Buffer) Overlay.None else it.overlay) }
+        _state.update { it.copy(bufferWindow = null, bufferTimeshift = false, bufferError = null, watchedTarget = null,
+        ) }
         bufferHeartbeat?.cancel(); bufferHeartbeat=null
         bufferSeekJob?.cancel(); bufferSeekJob=null
         player.stop(); currentStopped=true
@@ -651,6 +657,7 @@ class PlayerViewModel @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 check(sessions.current().catalogScope() == owner) { "Playback scope changed." }
                 player.play(d.copy(url = result.url), reportOwner)
+                historyManifest = true
                 lastBufferSeek = requested
                 _state.update { it.copy(bufferWindow = result.window, bufferTimeshift = true) }
             } else {
@@ -663,7 +670,7 @@ class PlayerViewModel @Inject constructor(
             if(lease != null) bufferHeartbeat=viewModelScope.launch {
                 try {
                     while(true) {
-                        delay(30_000)
+                        delay(if (WatchedTimeline.from(buffer.window) == null) 3_000 else 15_000)
                         if(sessions.current().catalogScope()!=owner) throw CancellationException("Playback scope changed")
                         val exo = player.exoPlayer
                         val at = bufferPlayhead()
@@ -678,7 +685,7 @@ class PlayerViewModel @Inject constructor(
                         bufferHeartbeat=null
                         player.stop(); currentStopped=true
                         withContext(NonCancellable) { buffer.close(lease.leaseId) }
-                        if(buffer.leaseId==null && _state.value.descriptor==d) _state.update { it.copy(bufferWindow=null,bufferBusy=false,bufferTimeshift=false,bufferError="Buffer lease expired or could not renew. Playback stopped. Choose Play/Retry to start again.",overlay=Overlay.Buffer) }
+                        if(buffer.leaseId==null && _state.value.descriptor==d) _state.update { it.copy(bufferWindow=null,bufferBusy=false,bufferTimeshift=false,failure = UserError("Playback stopped", "The rewind session expired.", canRetry = true), overlay = Overlay.None) }
                     }
                 }
             }
@@ -692,37 +699,97 @@ class PlayerViewModel @Inject constructor(
                 _state.update { it.copy(bufferBusy = false) }
                 streamRefused(error)
             }
-            else _state.update { it.copy(bufferBusy=false, bufferError="Could not open the selected playback position. Retry playback.", overlay=Overlay.Buffer) }
+            else _state.update { it.copy(bufferBusy=false, failure = UserError("Playback stopped", "Could not open the selected playback position.", canRetry = true), overlay = Overlay.None) }
         }
     }
 
     internal fun localRewindRange(): WatchedTimeline? {
         val tune = tunedAtElapsedMs ?: return null
         val shown = _state.value
-        if (seat != null || !shown.live || shown.bufferTimeshift || shown.failure != null || shown.audioChoice != null ||
+        if (seat != null || !shown.live || shown.failure != null || shown.audioChoice != null ||
             player.state.value.audioBlocked || currentStopped) return null
         val exo = player.exoPlayer
         if (!exo.isCurrentMediaItemSeekable || exo.currentTimeline.isEmpty) return null
         val window = exo.currentTimeline.getWindow(exo.currentMediaItemIndex, androidx.media3.common.Timeline.Window())
-        return localTuneWindow(window.positionInFirstPeriodMs, exo.duration, SystemClock.elapsedRealtime() - tune)
+        val origin = window.windowStartTimeMs.takeUnless { it == androidx.media3.common.C.TIME_UNSET } ?: window.positionInFirstPeriodMs
+        return localTuneWindow(origin, exo.duration, SystemClock.elapsedRealtime() - tune)
     }
 
     internal fun localPlayhead(range: WatchedTimeline): Instant =
         range.clamp(range.end.minusMillis((player.exoPlayer.duration - player.exoPlayer.currentPosition).coerceAtLeast(0)))
 
-    internal fun seekLocal(tune: String?, at: Instant?) {
-        if (tune == null || tune != _state.value.descriptor?.url) return
-        val range = localRewindRange() ?: return
-        if (at == null) player.exoPlayer.seekToDefaultPosition()
-        else player.seekTo(player.exoPlayer.duration - java.time.Duration.between(range.clamp(at), range.end).toMillis())
-        hideOverlay()
-        showOsd()
+    internal fun watchedRange(): WatchedTimeline? {
+        val advertised = WatchedTimeline.from(_state.value.bufferWindow)
+        val range = advertised ?: localRewindRange() ?: return null
+        val media = currentUtcWindow()
+        val exo = player.exoPlayer
+        val latest = maxOf(range.end, media?.end ?: range.end)
+        // The player's broadcast position already includes its safety margin. Ten seconds back
+        // starts at the picture on screen, not at the last packet the producer sealed.
+        val cushion = if (exo.isCurrentMediaItemLive && !exo.currentTimeline.isEmpty && exo.duration > 0) {
+            val window = exo.currentTimeline.getWindow(exo.currentMediaItemIndex, androidx.media3.common.Timeline.Window())
+            if (historyManifest) com.streamhub.tv.core.player.MediaItemMapper.LIVE_TARGET_OFFSET_MS
+            else (exo.duration - window.defaultPositionMs).coerceIn(0, exo.duration)
+        } else 0
+        val edge = latest.minusMillis(cushion)
+        return if (edge > range.start) WatchedTimeline(range.start, edge) else null
+    }
+
+    private fun currentUtcWindow(): WatchedTimeline? {
+        val exo = player.exoPlayer
+        if (!exo.isCurrentMediaItemSeekable || exo.currentTimeline.isEmpty || exo.duration <= 0) return null
+        val start = exo.currentTimeline.getWindow(exo.currentMediaItemIndex, androidx.media3.common.Timeline.Window()).windowStartTimeMs
+        if (start == androidx.media3.common.C.TIME_UNSET) return null
+        return WatchedTimeline(Instant.ofEpochMilli(start), Instant.ofEpochMilli(start).plusMillis(exo.duration))
+    }
+
+    internal fun watchedPosition(range: WatchedTimeline): Instant {
+        val s = _state.value
+        s.watchedTarget?.let { return range.clamp(it) }
+        if (!s.bufferTimeshift && player.exoPlayer.playWhenReady) return range.end
+        pausedWatchedAt?.let { return range.clamp(it) }
+        val stamp = currentUtcWindow()?.start?.plusMillis(player.exoPlayer.currentPosition)
+        return range.clamp(stamp ?: localRewindRange()?.let(::localPlayhead) ?: lastBufferSeek ?: range.end)
+    }
+
+    private fun scrubWatched(deltaMs: Long) {
+        val range = watchedRange() ?: return
+        val target = range.move(watchedPosition(range), deltaMs)
+        val at = range.seekAt(target)
+        val serverClock = WatchedTimeline.from(_state.value.bufferWindow) != null || currentUtcWindow() != null
+        _state.update { it.copy(watchedTarget = target) }
+        scrubJob?.cancel()
+        scrubJob = viewModelScope.launch {
+            delay(SCRUB_SETTLE_MS)
+            seekWatched(at, serverClock)
+        }
+    }
+
+    private fun seekWatched(at: Instant?, serverClock: Boolean = true) {
+        val exo = player.exoPlayer
+        val media = if (buffer.leaseId != null && serverClock) currentUtcWindow() else localRewindRange()
+        if (buffer.leaseId != null && serverClock && (at == null && historyManifest ||
+                at != null && (media == null || at < media.start || at >= media.end))) {
+            seekBuffer(at)
+            return
+        }
+        bufferSeekJob?.cancel()
+        if (at == null) {
+            exo.seekToDefaultPosition()
+            player.resume()
+        } else if (media != null) {
+            player.seekTo(exo.duration - java.time.Duration.between(media.clamp(at), media.end).toMillis())
+        }
+        pausedWatchedAt = at.takeUnless { exo.playWhenReady }
+        lastBufferSeek = at
+        _state.update { it.copy(watchedTarget = null, bufferTimeshift = at != null, bufferBusy = false, bufferError = null) }
     }
 
     /** A timestamp on this tune's media timeline. A playing live edge follows the growing buffer. */
     internal fun bufferPlayhead(): Instant? {
         val exo = player.exoPlayer
         if (buffer.leaseId == null || (!_state.value.bufferTimeshift && exo.playWhenReady)) return null
+        pausedWatchedAt?.let { return it }
         val timeline = exo.currentTimeline
         val start = if (!timeline.isEmpty) timeline.getWindow(exo.currentMediaItemIndex,
             androidx.media3.common.Timeline.Window()).windowStartTimeMs else androidx.media3.common.C.TIME_UNSET
@@ -730,23 +797,8 @@ class PlayerViewModel @Inject constructor(
             else lastBufferSeek
     }
 
-    fun openBuffer() { _state.update { it.copy(overlay=Overlay.Buffer) }; refreshBuffer() }
-    fun refreshBuffer() {
-        if(buffer.leaseId==null) return
-        bufferSeekJob?.cancel()
-        val lease=buffer.leaseId
-        bufferSeekJob=viewModelScope.launch {
-            val owner=sessions.current().catalogScope()
-            try {
-                val window=buffer.heartbeat(paused=!player.exoPlayer.playWhenReady, positionAt=bufferPlayhead())
-                currentCoroutineContext().ensureActive()
-                if(buffer.leaseId==lease && sessions.current().catalogScope()==owner) _state.update { it.copy(bufferWindow=window,bufferError=null) }
-            } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { currentCoroutineContext().ensureActive(); if(buffer.leaseId==lease) _state.update { it.copy(bufferError="Could not refresh the retained window. Go Live or retry.") } }
-        }
-    }
-
-    fun seekBuffer(at: Instant?) {
+    fun openBuffer() { _state.update { it.copy(overlay = Overlay.None) }; showControls(ControlsFocus.Timeline) }
+    private fun seekBuffer(at: Instant?, resumeAfter: Boolean = false) {
         if(buffer.leaseId==null) return
         bufferSeekJob?.cancel()
         val descriptor=_state.value.descriptor ?: return
@@ -759,12 +811,15 @@ class PlayerViewModel @Inject constructor(
                 val result=buffer.seek(at)
                 currentCoroutineContext().ensureActive()
                 if(buffer.leaseId!=lease || sessions.current().catalogScope()!=owner) return@launch
+                val resume = resumeAfter || at == null || player.exoPlayer.playWhenReady
+                pausedWatchedAt = at.takeUnless { resume }
+                historyManifest = at != null
                 lastBufferSeek = at
                 player.play(descriptor.copy(url=result.url),reportOwner)
-                _state.update { it.copy(bufferWindow=result.window,bufferBusy=false,bufferTimeshift=at!=null,overlay=Overlay.Osd) }
-                showOsd()
+                if (!resume) player.pause()
+                _state.update { it.copy(bufferWindow = result.window, bufferBusy = false, bufferTimeshift = at != null, watchedTarget = null) }
             } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { currentCoroutineContext().ensureActive(); if(buffer.leaseId==lease) _state.update { it.copy(bufferBusy=false,bufferError="That position expired or could not be loaded. Choose Go Live or refresh the retained window.") } }
+            catch(_:Exception) { currentCoroutineContext().ensureActive(); if(buffer.leaseId==lease) _state.update { it.copy(bufferBusy = false, watchedTarget = null, bufferError = "That position is no longer available.") } }
         }
     }
 
@@ -782,7 +837,7 @@ class PlayerViewModel @Inject constructor(
     private fun usesControls(s: PlayerScreenState = _state.value) = !s.live || s.bufferTimeshift
 
     fun showOsd(focus: ControlsFocus = ControlsFocus.PlayPause) {
-        if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind, Overlay.Buffer)) return
+        if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind)) return
         // The post-play screen holds focus; the control row stays away while it is up.
         if (PostPlayFlow.showing(postFlow)) return
         if (usesControls()) { showControls(focus); return }
@@ -797,7 +852,7 @@ class PlayerViewModel @Inject constructor(
     // ---- Film controls ------------------------------------------------------------------------
 
     fun showControls(focus: ControlsFocus = ControlsFocus.PlayPause) {
-        if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind, Overlay.Buffer)) return
+        if (_state.value.overlay in listOf(Overlay.MiniList, Overlay.Menu, Overlay.Rewind)) return
         // Focus is placed when the row appears; a row already up keeps where the viewer is.
         _state.update { if (it.overlay == Overlay.Controls) it else it.copy(overlay = Overlay.Controls, controlsFocus = focus, controlsShown = it.controlsShown + 1) }
         armControlsHide()
@@ -822,6 +877,7 @@ class PlayerViewModel @Inject constructor(
      * the remote; the seek itself waits for the presses to settle, so a held key is one seek, not twenty.
      */
     fun scrubBy(deltaMs: Long) {
+        if (_state.value.live && seat == null) { scrubWatched(deltaMs); return }
         val ps = player.state.value
         val client = roomClient
         if (seat != null) {
@@ -1203,15 +1259,33 @@ class PlayerViewModel @Inject constructor(
     // ---- Play / pause (the room's, when in one) -------------------------------------------------
 
     fun togglePlayPause() {
-        if (seat == null) { player.togglePlayPause(); return }
+        if (seat == null) { if (player.exoPlayer.playWhenReady) pausePlayback() else resumePlayback(); return }
         if (liveRoom()) { flash(roomRefusalText("live_no_pause").orEmpty()); return }
         val playing = roomClient?.state?.value?.clock?.playing ?: player.exoPlayer.playWhenReady
         roomControl { if (playing) it.pause() else it.play() }
     }
-    fun resumePlayback() { if (seat == null) player.resume() else roomControl { it.play() } }
+    fun resumePlayback() {
+        if (seat != null) { roomControl { it.play() }; return }
+        val paused = pausedWatchedAt
+        if (paused != null && buffer.leaseId != null) {
+            val media = currentUtcWindow()
+            if (media == null || paused < media.start) {
+                seekBuffer(paused, resumeAfter = true)
+                return
+            }
+        }
+        pausedWatchedAt = null
+        player.resume()
+    }
     fun pausePlayback() {
         when {
-            seat == null -> player.pause()
+            seat == null -> {
+                player.pause()
+                if (_state.value.live && watchedRange() != null) {
+                    pausedWatchedAt = currentUtcWindow()?.start?.plusMillis(player.exoPlayer.currentPosition)
+                    _state.update { it.copy(bufferTimeshift = true) }
+                }
+            }
             liveRoom() -> flash(roomRefusalText("live_no_pause").orEmpty())
             else -> roomControl { it.pause() }
         }
@@ -1565,7 +1639,7 @@ class PlayerViewModel @Inject constructor(
         messageJob = viewModelScope.launch { delay(forMs); _state.update { if (it.message == text) it.copy(message = null) else it } }
     }
 
-    fun hideOverlay() { rewindJob?.cancel(); bufferSeekJob?.cancel(); _state.update { it.copy(overlay = Overlay.None, rewindLoading = false, bufferBusy=false, audioChoice=null) } }
+    fun hideOverlay() { rewindJob?.cancel(); _state.update { it.copy(overlay = Overlay.None, rewindLoading = false, audioChoice=null) } }
     fun openMiniList() { if (seat == null && _state.value.live && _state.value.channels.isNotEmpty()) _state.update { it.copy(overlay = Overlay.MiniList) } }
     suspend fun saveScene(token: String, name: String, position: Long) = api.saveScene(token, name, position)
 
@@ -1574,7 +1648,7 @@ class PlayerViewModel @Inject constructor(
 
     fun openRewind() {
         if(seat != null) return
-        if(buffer.leaseId != null || localRewindRange() != null) { openBuffer(); return }
+        if (_state.value.live) { openBuffer(); return }
         val id = _state.value.descriptor?.id?.takeIf { it.startsWith("ch:") } ?: return
         rewindJob?.cancel()
         _state.update { it.copy(overlay = Overlay.Rewind, rewind = null, rewindLoading = true, rewindError = null) }
@@ -1591,7 +1665,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playArchive(at: Instant) = resolveChannelTime(at)
-    fun goLive() { if(buffer.leaseId!=null) seekBuffer(null) else resolveChannelTime(null) }
+    fun goLive() {
+        if (!_state.value.live) { resolveChannelTime(null); return }
+        scrubJob?.cancel()
+        seekWatched(null)
+    }
 
     private fun resolveChannelTime(at: Instant?) {
         if(seat != null) return
