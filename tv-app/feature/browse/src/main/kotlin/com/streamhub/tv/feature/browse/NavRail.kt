@@ -65,6 +65,8 @@ sealed interface MenuTarget {
     data class Web(val route: String) : MenuTarget
     data object TvSettings : MenuTarget
     data object PhoneControl : MenuTarget
+    /** "Who's watching?": the native picker when the shell offers one, else the web app's. */
+    data object SwitchProfile : MenuTarget
 }
 
 @Immutable
@@ -90,13 +92,13 @@ fun menuEntries(access: BrowseAccess): List<MenuEntry> = buildList {
 
 /** The profile row's submenu: who is watching, the household's settings, and this TV's own. */
 fun profileEntries(access: BrowseAccess): List<MenuEntry> = buildList {
-    if (access.shared) add(MenuEntry("switch", "Switch Profile", Icons.Users, MenuTarget.Web("/?who=1")))
-    add(MenuEntry("profile", "Profile", Icons.People, MenuTarget.Web("/settings?tab=profiles")))
-    if (access.can("sources.manage")) add(MenuEntry("sources", "Sources", Icons.Source, MenuTarget.Web("/sources")))
-    if (access.can("users.manage")) add(MenuEntry("users", "Users", Icons.Users, MenuTarget.Web("/users")))
-    add(MenuEntry("settings", "Settings", Icons.Settings, MenuTarget.Web("/settings")))
+    if (access.shared) add(MenuEntry("switch", "Switch Profile", Icons.Users, MenuTarget.SwitchProfile))
+    add(MenuEntry("profile", "Profile", Icons.People, MenuTarget.Native(Dest.Settings("profiles"))))
+    if (access.can("sources.manage")) add(MenuEntry("sources", "Sources", Icons.Source, MenuTarget.Native(Dest.Settings("sources"))))
+    if (access.can("users.manage")) add(MenuEntry("users", "Users", Icons.Users, MenuTarget.Native(Dest.Settings("users"))))
+    add(MenuEntry("settings", "Settings", Icons.Settings, MenuTarget.Native(Dest.Settings())))
     add(MenuEntry("phone", "Phone control", Icons.Phone, MenuTarget.PhoneControl))
-    add(MenuEntry("tv-settings", "TV settings", Icons.Tv, MenuTarget.TvSettings))
+    add(MenuEntry("tv-settings", "TV settings", Icons.Tv, MenuTarget.Native(Dest.Settings("tv"))))
 }
 
 /** The entry for where the person is: the menu opens with focus on it. */
@@ -105,6 +107,7 @@ internal fun currentEntryId(d: Dest): String = when (d) {
     is Dest.Library -> d.section
     Dest.Search -> "search"
     Dest.Live -> "live"
+    is Dest.Settings -> when (d.section) { "profiles" -> "profile"; "sources" -> "sources"; "users" -> "users"; "tv" -> "tv-settings"; else -> "settings" }
     else -> "home"
 }
 
