@@ -265,6 +265,8 @@ data class Row(
     val title: String,
     val layout: RowLayout = RowLayout.POSTER,
     val tiles: List<Tile> = emptyList(),
+    /** The web route of the row's "See all" (a shelf: /browse/{section}?category=…); null when the row has no fuller listing. */
+    @SerialName("browse_path") val browsePath: String? = null,
 )
 
 @Serializable
@@ -349,6 +351,12 @@ data class ForYouFeed(
     val movies: List<Tile> = emptyList(),
     val series: List<Tile> = emptyList(),
     val reason: String = "",
+    /** Episodes of followed series that air soon (newest servers). */
+    @SerialName("coming_up") val comingUp: List<UpcomingEpisode> = emptyList(),
+    /** This profile's thumbs by title id: "up" or "down". A title voted down is left out of the rows. */
+    val feedback: Map<String, String> = emptyMap(),
+    /** The picks follow this profile's viewing history. */
+    @SerialName("history_used") val historyUsed: Boolean = false,
 )
 
 /** TitleDetail = Tile + detail fields (allOf in the contract, flattened here). */

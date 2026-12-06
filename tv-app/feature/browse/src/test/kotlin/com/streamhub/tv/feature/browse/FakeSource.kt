@@ -25,12 +25,16 @@ import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
 import com.streamhub.tv.core.data.model.TitleRecap
+import com.streamhub.tv.core.data.model.MediaRequest
+import com.streamhub.tv.core.data.model.MediaState
+import com.streamhub.tv.core.data.model.Notice
+import com.streamhub.tv.core.data.model.Room
+import com.streamhub.tv.core.data.model.TogetherPicks
 import com.streamhub.tv.core.data.model.BrowseJump
 import com.streamhub.tv.core.data.model.BrowseJumps
 import com.streamhub.tv.core.data.model.CatalogFacet
 import com.streamhub.tv.core.data.model.DiscoveryPage
 import com.streamhub.tv.core.data.model.LanguageCount
-import com.streamhub.tv.core.data.model.MediaState
 import com.streamhub.tv.core.data.model.NativeDiscoveryFilters
 import com.streamhub.tv.core.data.model.Shelf
 import com.streamhub.tv.core.data.model.SourceBadge
@@ -51,8 +55,8 @@ object Fixtures {
     val home = HomeResponse(
         hero = continueRow.take(3),
         rows = listOf(
-            Row("continue", "Continue Watching", RowLayout.POSTER, continueRow),
-            Row("recent-movies", "Recently Added in Movies", RowLayout.POSTER, recentRow),
+            Row("continue_watching", "Continue Watching", RowLayout.POSTER, continueRow),
+            Row("recent-movies", "Recently Added in Movies", RowLayout.POSTER, recentRow, browsePath = "/browse/movies?category=Recently%20Added"),
             Row("recent-shows", "Recently Added in TV Shows", RowLayout.POSTER, showsRow),
         ),
     )
@@ -122,10 +126,12 @@ class FakePreview : LivePreviewBackend {
     @Composable override fun Surface(modifier: Modifier) {}
 }
 
-class FakeSource : BrowseSource {
+class FakeSource : BrowseSource, ListsSource {
     val titleCalls = mutableListOf<String>()
-    override suspend fun home() = Fixtures.home
-    override suspend fun forYou() = ForYouFeed(movies = Fixtures.recentRow)
+    var homeResponse = Fixtures.home
+    override suspend fun home() = homeResponse
+    var feed = ForYouFeed(movies = Fixtures.recentRow)
+    override suspend fun forYou() = feed
     override suspend fun popular() = listOf("Popular movies" to Fixtures.recentRow)
     override suspend fun title(id: String): TitleDetail { titleCalls += id; return Fixtures.detail(id) }
     override suspend fun similar(id: String) = Fixtures.recentRow.take(6)
@@ -173,6 +179,36 @@ class FakeSource : BrowseSource {
     val recorded = mutableListOf<String>()
     override suspend fun canRecord() = recordable
     override suspend fun record(p: Programme): String? { recorded += p.id; return "scheduled" }
+
+    val lists = FakeLists()
+
+    // Home's extras, For You's groups, My List, Requests.
+    override suspend fun notices() = lists.notices.filter { it.readAt == null }
+    override suspend fun readNotice(id: String) { lists.read += id; lists.notices.removeAll { it.id == id } }
+    override suspend fun publicRooms() = lists.rooms
+    override suspend fun setContinueHidden(id: String, hidden: Boolean) {
+        lists.hidden += id to hidden
+        val cw = Fixtures.continueRow.filter { t -> lists.hidden.lastOrNull { it.first == t.id }?.second != true }
+        homeResponse = homeResponse.copy(rows = homeResponse.rows.map { if (it.id == "continue_watching") it.copy(tiles = cw) else it })
+    }
+    override suspend fun createTogether(): TogetherPicks { lists.calls += "create"; return (lists.group ?: TogetherPicks("K7Q2PZ", 1)).also { lists.group = it } }
+    override suspend fun joinTogether(code: String): TogetherPicks {
+        lists.joined += code
+        if (code != "AB12CD") throw com.streamhub.tv.core.data.api.ApiException(404, null, "not found")
+        return TogetherPicks(code, 2, tiles = Fixtures.recentRow.take(4)).also { lists.group = it }
+    }
+    override suspend fun together(code: String) = lists.group ?: throw com.streamhub.tv.core.data.api.ApiException(404, null, "gone")
+    override suspend fun leaveTogether(code: String) { lists.left++; lists.group = null }
+    override suspend fun savedTogether() = lists.saved
+    override suspend fun saveTogether(code: String?) { lists.saved = code }
+    override suspend fun favorites() = lists.favorites
+    override suspend fun watchlist() = lists.watchlist
+    override suspend fun history() = lists.history
+    override suspend fun requests(all: Boolean) = com.streamhub.tv.core.data.repo.RequestList(if (all) lists.everyone else lists.mine, lists.canApprove)
+    override suspend fun request(titleId: String, seasons: List<Int>?): MediaRequest { lists.calls += "request:$titleId"; return MediaRequest("new", titleId = titleId, title = titleId, state = "pending_approval") }
+    override suspend fun refreshRequest(id: String): MediaRequest { lists.calls += "refresh:$id"; return (lists.mine + lists.everyone).first { it.id == id } }
+    override suspend fun approve(id: String): MediaRequest { lists.calls += "approve:$id"; return (lists.everyone.first { it.id == id }).copy(state = "sent") }
+    override suspend fun decline(id: String, note: String?): MediaRequest { lists.calls += "decline:$id:${note.orEmpty()}"; return lists.everyone.first { it.id == id }.copy(state = "declined") }
 
     // Libraries.
     private val libraryTitles = listOf("Arrowhead", "Blue Hour", "Cinder Lake", "Copper Sky", "Driftwood", "Echo Valley", "Fernhill", "Glasshouse", "Halfway Home", "Ironwood",
@@ -229,4 +265,24 @@ class FakeSource : BrowseSource {
     override suspend fun rate(id: String, vote: String?) { cardCalls += "rate:$id:$vote"; media[id] = mediaState(id).copy(vote = vote) }
     override suspend fun removeFromLibrary(id: String) { cardCalls += "remove:$id" }
     override suspend fun restoreToLibrary(id: String) { cardCalls += "restore:$id" }
+}
+
+
+/** Home's extras, For You's groups, My List and Requests, in memory: what was asked for is kept for the tests. */
+class FakeLists {
+    var notices = mutableListOf<Notice>()
+    val read = mutableListOf<String>()
+    var rooms = listOf<Room>()
+    val hidden = mutableListOf<Pair<String, Boolean>>()
+    var group: TogetherPicks? = null
+    var saved: String? = null
+    val joined = mutableListOf<String>()
+    var left = 0
+    var favorites = Fixtures.recentRow.take(5)
+    var watchlist = Fixtures.showsRow.take(3)
+    var history = Fixtures.continueRow
+    var mine = listOf<MediaRequest>()
+    var everyone = listOf<MediaRequest>()
+    var canApprove = false
+    val calls = mutableListOf<String>()
 }

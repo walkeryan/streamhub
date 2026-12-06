@@ -37,6 +37,8 @@ sealed interface Dest {
     data class Library(val section: String, val label: String) : Dest { override val key = "library:$section" }
     data object Search : Dest { override val key = "search" }
     data object Live : Dest { override val key = "live" }
+    data class MyList(val tab: MyListTab = MyListTab.Favorites) : Dest { override val key = "my-list" }
+    data class Requests(val all: Boolean = false) : Dest { override val key = "requests" }
 }
 
 /** What native browsing hands back to the shell. */
@@ -142,6 +144,8 @@ fun BrowseHost(
     val openTile: (Tile) -> Unit = { t ->
         if (t.kind == MediaKind.CHANNEL) actions.play(t.id, null) else navigator.push(Dest.Title(t.id, t))
     }
+    // A web route the hub hands out ("See all", Add a source): its native screen when there is one.
+    val openRoute: (String) -> Unit = { path -> routeDest(path)?.let { navigator.push(it) } ?: actions.openWeb(path) }
     val closeMenu: () -> Unit = {
         menuOpen = false
         memoryOf(navigator.current).restore()
@@ -157,7 +161,24 @@ fun BrowseHost(
         Box(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }) { saveable.SaveableStateProvider(current.key) {
             val memory = memoryOf(current)
             when (current) {
-                is Dest.Home -> HomeScreen(vm("home", source) { HomeViewModel(it) }, memory, current.tab, onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, refreshKey = refreshKey, active = !menuOpen)
+                is Dest.Home -> HomeScreen(
+                    vm("home", source) { HomeViewModel(it) }, vm("home-extras", source) { HomeExtrasViewModel(it, listsOf(it)) }, browseSource, access, memory, current.tab,
+                    HomeCallbacks(
+                        onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, onPlay = { actions.play(it.id, null) }, onRoute = openRoute,
+                        onJoinRoom = { actions.openWeb("/room/$it?start=1") }, canRequest = access.can("requests.create"),
+                    ),
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
+                is Dest.MyList -> MyListScreen(
+                    vm(current.key, source) { MyListViewModel(it, listsOf(it)) }, current.tab, browseSource, access, memory, onOpen = openTile,
+                    onTab = { navigator.stack[navigator.stack.lastIndex] = Dest.MyList(it) }, onBrowse = { navigator.push(Dest.Library("movies", "Movies")) },
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
+                is Dest.Requests -> RequestsScreen(
+                    vm(current.key, source) { RequestsViewModel(listsOf(it)) }, current.all, memory, onTitle = { navigator.push(Dest.Title(it)) },
+                    onScope = { navigator.stack[navigator.stack.lastIndex] = Dest.Requests(it) }, onSearch = { navigator.push(Dest.Search) },
+                    mayRequest = access.can("requests.create"), active = !menuOpen,
+                )
                 is Dest.Title -> TitleScreen(
                     vm(current.key, source) { TitleViewModel(it) }, current.id, current.seed, memory, actions,
                     onOpen = openTile,
