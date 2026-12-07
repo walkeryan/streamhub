@@ -42,6 +42,8 @@ class PlayerEngine(context: Context, handleAudioFocus: Boolean = true) {
             SoftwareAudioRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
         )
         .setMediaSourceFactory(mediaSources)
+        // A live channel keeps its distance behind live however short the channel's list gets.
+        .setLivePlaybackSpeedControl(SteadyLiveOffset())
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(LoadingPolicy.BUFFER_MS, LoadingPolicy.BUFFER_MS, LoadingPolicy.START_AFTER_MS, LoadingPolicy.START_AFTER_STALL_MS)
