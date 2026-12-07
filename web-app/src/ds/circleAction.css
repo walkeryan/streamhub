@@ -51,6 +51,17 @@
 
 .ds-ring { width: 1.3rem; height: 1.3rem; }
 
+/* A finger (html[data-input='touch'], lib/layout.ts): focus stays on what was tapped, so the white pill would sit
+   on the last action touched until another is. A tapped action goes back to its resting disc, nothing slides
+   aside, and Play / Resume is the white pill all the time instead of only until something else is tapped. */
+html[data-input='touch'] .ds-circle.fx[data-focused='true']:not(.ds-circle-pill) { color: var(--circle-ink); }
+html[data-input='touch'] .ds-circle.fx[data-focused='true'] .ds-circle-fill > i { opacity: 0; }
+html[data-input='touch'] .ds-circle.fx[data-focused='true']:not(.ds-circle-pill) .ds-circle-label { opacity: 0; transform: translateX(-0.5rem); }
+html[data-input='touch'] .ds-circle.fx[data-focused='true'][aria-pressed='true'] .ds-circle-icon { color: var(--circle-on, currentColor); }
+html[data-input='touch'] .ds-circle-row > .ds-circle[data-focused='true'] ~ * { transform: none; }
+html[data-input='touch'] .ds-circle:not(.ds-circle-pill):not([aria-disabled='true']):active { background: rgb(255 255 255 / 0.3); }
+html[data-input='touch'] .ds-circle-pill:not([aria-disabled='true']) { background: #f2f2f3; color: #16161a; }
+
 @media (max-width: 720px) {
   .ds-circle:not(.ds-circle-pill) .ds-circle-label, .ds-circle:not(.ds-circle-pill) .ds-circle-fill > i:nth-child(2), .ds-circle:not(.ds-circle-pill) .ds-circle-fill > i:nth-child(3) { display: none; }
   .ds-circle-row > .ds-circle[data-focused='true'] ~ * { transform: none; }

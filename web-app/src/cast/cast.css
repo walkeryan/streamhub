@@ -23,13 +23,13 @@
 }
 .cast-sheet .btn-primary { background: rgb(255 255 255 / .18); }
 .cast-sheet .chip[aria-pressed='true'] { background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 .1rem rgb(255 255 255 / .55); color: #fff; }
-.cast-sheet :is(.btn, .chip)[data-focused='true'],
-.cast-sheet :is(.btn, .chip)[data-focused='true'][aria-pressed='true'] { background: #fff; color: #101216; box-shadow: none; outline: 0; transform: none; }
+:where(html:not([data-input='touch'])) .cast-sheet :is(.btn, .chip)[data-focused='true'],
+:where(html:not([data-input='touch'])) .cast-sheet :is(.btn, .chip)[data-focused='true'][aria-pressed='true'] { background: #fff; color: #101216; box-shadow: none; outline: 0; transform: none; }
 @media (hover: hover) { .cast-sheet :is(.btn, .chip):not([data-focused='true']):hover { background: rgb(255 255 255 / .16); } }
 .cast-sheet .btn[disabled], .cast-sheet .btn[aria-disabled='true'] { opacity: .45; }
 .cast-sheet .cast-targets { gap: .25rem; }
 .cast-sheet .cast-targets .secret-choice { min-height: 2.9rem; border-radius: .7rem; background: transparent; font-size: 1.05rem; }
-.cast-sheet .cast-targets .secret-choice[data-focused='true'] { background: #fff; color: #101216; }
+:where(html:not([data-input='touch'])) .cast-sheet .cast-targets .secret-choice[data-focused='true'] { background: #fff; color: #101216; }
 .cast-sheet .cast-targets .secret-choice svg { width: 1.3rem; height: 1.3rem; opacity: .8; }
 .cast-sheet .cast-now { gap: 1rem; }
 .cast-sheet .cast-now img { width: 4.2rem; border-radius: .4rem; }
