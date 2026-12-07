@@ -392,6 +392,10 @@
 .player[data-compact] > .seek-hint .seek-ring svg { width: 2.5rem; height: 2.5rem; }
 .player[data-compact] > .player-flash { top: calc(var(--shell-inset-top, env(safe-area-inset-top)) + 4.25rem); }
 .player[data-compact] > .osd { left: 0.75rem; right: 0.75rem; }
+/* A phone on its side has no room between the top line and the bar: the channel banner lay over play, the channel
+   buttons and the rewind bar and took their taps. While the controls are up it stays away (the top line names the
+   channel); zapping with the controls hidden still shows it. */
+@media (max-height: 30rem) { .player[data-compact] > .player-ui[data-show='true'] ~ .osd { opacity: 0; pointer-events: none; } }
 .player[data-compact] > .numpad { right: 0.75rem; }
 /* On its side a phone has little height: the bars give up most of their padding. */
 @media (max-height: 500px) {
