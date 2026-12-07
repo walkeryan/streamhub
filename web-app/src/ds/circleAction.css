@@ -1,7 +1,9 @@
 /* CircleAction (ds/CircleAction.tsx): a disc that opens into a labelled pill while focused.
    Sizes after the reference TV title page at 1920: a 66 px disc, a 28 px glyph, 35 px between discs.
    Only transform and opacity animate (a TV WebView composites them): the white pill is a left cap, a middle
-   that stretches by the label's width (--lwn, unitless px) and a right cap that slides by it (--lw). */
+   as wide as the label (--lw) that grows from nothing to its own size, and a right cap that slides by --lw.
+   The middle ends at scale 1: a 1 px sliver stretched to the label's width kept its soft edges on screens
+   that do not redraw it at the new size, and the pill showed a notch before its right cap. */
 .ds-circle {
   --circle-h: max(2.75rem, 40px);
   --circle-ink: #fff;
@@ -21,7 +23,7 @@
 .ds-circle-fill { position: absolute; inset: 0; pointer-events: none; }
 .ds-circle-fill > i { position: absolute; top: 0; height: 100%; background: #f2f2f3; opacity: 0; transition: opacity 140ms ease-out, transform 260ms var(--circle-ease); }
 .ds-circle-fill > i:nth-child(1), .ds-circle-fill > i:nth-child(3) { left: 0; width: var(--circle-h); border-radius: 50%; }
-.ds-circle-fill > i:nth-child(2) { left: calc(var(--circle-h) / 2); width: 1px; transform-origin: 0 50%; transform: scaleX(0); }
+.ds-circle-fill > i:nth-child(2) { left: calc(var(--circle-h) / 2 - 1px); width: calc(var(--lw, 0px) + 2px); transform-origin: 0 50%; transform: scaleX(0); }
 /* The words: beside the glyph, faded out at rest. */
 .ds-circle-label {
   position: absolute; z-index: 1; top: 0; left: calc(var(--circle-h) - 0.1rem); height: 100%; display: flex; align-items: center; padding-right: 1.15rem;
@@ -31,7 +33,7 @@
 
 .ds-circle.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; z-index: 5; color: var(--circle-on-ink); }
 .ds-circle.fx[data-focused='true'] .ds-circle-fill > i { opacity: 1; }
-.ds-circle.fx[data-focused='true'] .ds-circle-fill > i:nth-child(2) { transform: scaleX(calc(var(--lwn, 0) + 1)); }
+.ds-circle.fx[data-focused='true'] .ds-circle-fill > i:nth-child(2) { transform: none; }
 .ds-circle.fx[data-focused='true'] .ds-circle-fill > i:nth-child(3) { transform: translateX(var(--lw, 0px)); }
 .ds-circle.fx[data-focused='true'] .ds-circle-label { opacity: 1; transform: none; transition: opacity 200ms 60ms ease-out, transform 260ms var(--circle-ease); }
 .ds-circle.fx[data-focused='true'][aria-pressed='true'] .ds-circle-icon { color: var(--circle-on-ink); }

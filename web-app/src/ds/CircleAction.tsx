@@ -11,7 +11,7 @@ import './circleAction.css'
  * glide aside. `label` is also what assistive tech reads.
  *
  * Only transform and opacity move, so a TV's compositor does the work and nothing is laid out again: the
- * white pill is two caps and a middle that stretches (scaleX), the words fade in, and the row's later
+ * white pill is two caps and a middle that grows to the label's width (scaleX), the words fade in, and the row's later
  * actions slide by the label's width (put the actions in a `.ds-circle-row`). The label's width is
  * measured once, after the font is in.
  *
@@ -35,7 +35,6 @@ function labels(): ResizeObserver {
       ref.current = w
       const host = entry.target.parentElement
       host?.style.setProperty('--lw', `${w}px`)
-      host?.style.setProperty('--lwn', String(w))
     }
   })
 }
