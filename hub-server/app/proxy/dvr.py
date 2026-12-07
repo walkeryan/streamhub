@@ -304,10 +304,14 @@ class DvrManager:
                 raise Gone("Buffered position expired or is unavailable. Go Live.", code="buffer_expired")
             segments = segments[index:]
             offset = (at - segments[0].start).total_seconds()
+        # The longest piece of the whole buffer, not of the pieces listed: a player gives up on a list
+        # that has not changed for 3.5 target durations, and a list of one-frame pieces would promise
+        # a new piece every second on a feed whose next piece takes four.
+        longest = max(((s.end - s.start).total_seconds() for s in self.segments), default=2)
         lines = [
             "#EXTM3U",
             "#EXT-X-VERSION:6",
-            f"#EXT-X-TARGETDURATION:{math.ceil(max(((s.end - s.start).total_seconds() for s in segments), default=2))}",
+            f"#EXT-X-TARGETDURATION:{math.ceil(longest)}",
             f"#EXT-X-MEDIA-SEQUENCE:{segments[0].sequence if segments else 0}",
         ]
         if offset is not None:
