@@ -12,6 +12,8 @@
 .lib-head { justify-content: flex-start; flex-wrap: wrap; column-gap: var(--gap-lg); }
 .lib-head > .ds-section-action { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .lib-head .ds-page-title small { font-variant-numeric: tabular-nums; }
+/* For You opens with focus on its round button: its words go beside it, not over the line that explains the picks. */
+[data-testid='for-you'] .lib-head .ds-glass-tip { top: 50%; left: calc(100% + 0.5rem); transform: translateY(-50%); }
 /* A row of chips (tabs, choices) that wraps; .chip-scroll is the one that scrolls sideways. */
 .lib-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-sm); min-width: 0; }
 /* A line of controls: pickers, a field, a glass button. */

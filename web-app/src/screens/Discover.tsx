@@ -91,11 +91,11 @@ export function Discover() {
         {tiles.length ? <FocusGroup focusKey="discover:grid" className="grid-tiles">{tiles.map(tile => <MediaTile key={tile.id} tile={tile} scope="discover" titleAlways />)}</FocusGroup>
           : !reaching && !isFetchingNextPage && <Empty icon="film" title="Nothing to show yet" hint={hasNextPage ? 'This profile’s restrictions hide everything found so far.' : 'This profile’s restrictions can hide every title. Try other filters.'} />}
         {reaching && <div ref={bottom} className="browse-sentinel" aria-hidden="true" />}
-        <FocusGroup focusKey="discover:more" className="browse-more browse-more-error" label="More titles">
+        {/* An empty group would still be a stop for the arrows: Down from the last row put focus on nothing. */}
+        {isFetchNextPageError || (hasNextPage && !reaching && !isFetchingNextPage) ? <FocusGroup focusKey="discover:more" className="browse-more browse-more-error" label="More titles">
           {isFetchNextPageError ? <><span className="label" role="alert">More titles could not be loaded.</span><Button focusKey="discover:retry-more" className="btn-chip" icon="refresh" onEnter={() => void fetchNextPage()}>Try again</Button></>
-            : isFetchingNextPage ? <p className="label" role="status">Loading more titles…</p>
-            : hasNextPage && !reaching ? <Button focusKey="discover:further" className="btn-chip" icon="down" onEnter={() => void fetchNextPage()}>Look further</Button> : null}
-        </FocusGroup>
+            : <Button focusKey="discover:further" className="btn-chip" icon="down" onEnter={() => void fetchNextPage()}>Look further</Button>}
+        </FocusGroup> : isFetchingNextPage && <div className="browse-more browse-more-error"><p className="label" role="status">Loading more titles…</p></div>}
         {pages[0]?.coverage_note && <p className="label lib-note-line" role="status">{pages[0].coverage_note}</p>}
       </>}
     </>}
