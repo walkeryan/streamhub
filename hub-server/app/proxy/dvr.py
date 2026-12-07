@@ -34,6 +34,21 @@ WATCHED_SEGMENTS = 43200
 CLOCK_ROUNDING = timedelta(milliseconds=50)
 # Keep a delayed playlist reload inside the window even when the TV plays eight seconds behind live.
 LIVE_PLAYLIST_SEGMENTS = 12
+# The live list also spans at least this long. The producer cuts at the feed's own keyframes, so a
+# piece can be one frame long, and twelve of those cover a few seconds: a player takes a list shorter
+# than the distance it keeps behind live (16 s on the TV) as an order to play closer, and stalls.
+LIVE_PLAYLIST_SECONDS = 40.0
+
+
+def live_tail(segments: list[Any]) -> list[Any]:
+    """The newest segments: at least LIVE_PLAYLIST_SEGMENTS of them, and LIVE_PLAYLIST_SECONDS long."""
+    count, covered = 0, 0.0
+    for segment in reversed(segments):
+        if count >= LIVE_PLAYLIST_SEGMENTS and covered >= LIVE_PLAYLIST_SECONDS:
+            break
+        count += 1
+        covered += (segment.end - segment.start).total_seconds()
+    return segments[len(segments) - count :]
 
 
 @dataclass(frozen=True)
@@ -279,7 +294,7 @@ class DvrManager:
         segments = self.segments if since is None else [s for s in self.segments if s.end > since]
         if self.watched_session and at is None:
             # Start at the live edge without transferring the whole history.
-            segments = segments[-LIVE_PLAYLIST_SEGMENTS:]
+            segments = live_tail(segments)
         offset = None
         if at is not None:
             if at.tzinfo is None:
