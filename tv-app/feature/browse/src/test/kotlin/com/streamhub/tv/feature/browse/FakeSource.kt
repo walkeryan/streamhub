@@ -22,6 +22,7 @@ import com.streamhub.tv.core.data.model.PersonCredit
 import com.streamhub.tv.core.data.model.Row
 import com.streamhub.tv.core.data.model.RowLayout
 import com.streamhub.tv.core.data.model.Tile
+import com.streamhub.tv.core.data.model.TileRequestProgress
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
 import com.streamhub.tv.core.data.model.TitleRecap
@@ -68,8 +69,17 @@ object Fixtures {
             ratings = listOf(TitleRating("imdb", 7.4, 10.0), TitleRating("rt_critics", 91.0, 100.0), TitleRating("rt_audience", 84.0, 100.0)),
             mediaQuality = MediaQuality("4k", "dolby_vision", 6, true),
             resumePositionMs = if (tile.progressPct != null) 1_800_000 else 0,
-        )
+        ).let { d ->
+            // Catalogue titles no source has: one that can be asked for, one already asked for.
+            when (id) {
+                MISSING -> d.copy(id = id, title = "Far Meridian", requestable = true, mediaQuality = null)
+                REQUESTED -> d.copy(id = id, title = "Far Meridian", requestable = true, requestState = "sent", requestProgress = TileRequestProgress("downloading", 42), mediaQuality = null)
+                else -> d
+            }
+        }
     }
+    const val MISSING = "tmdb:movie:900"
+    const val REQUESTED = "tmdb:movie:901"
 
     val groups = listOf("News", "Sport", "Movies", "Kids", "Music").mapIndexed { i, n -> ChannelGroup("g$i", "src", n, 6, false) }
     private val channelNames = listOf("Harbour One", "Northline News", "Field Sport", "Cinema Nine", "Little Lantern", "Tempo Music", "Atlas Docs", "Riverside", "Summit Sport 2", "Kitchen Table", "Night Owl", "Coastline")
