@@ -112,4 +112,47 @@ class FeedFailoverTest {
     @Test fun theNoticeNamesBothChannels() {
         assertEquals("Harbor Sports 1 stopped — switched to Ridge Sports", FeedFailover.notice("Harbor Sports 1", "Ridge Sports"))
     }
+
+    // ---- The early move at the live edge, and a player that gave up ----
+
+    private fun played(now: Long = 0L) = FeedFailover.observe(FeedFailover.watchChannel("a", now), now, progressing = true, paused = false, arriving = true, atLiveEdge = true)
+
+    @Test fun noNewVideoAtTheLiveEdgeSwitchesWhileThePictureStillPlays() {
+        var w = played()
+        // The picture keeps moving on the seconds in hand; nothing new arrives.
+        for (t in 1_000L..6_000L step 1_000L) { w = FeedFailover.observe(w, t, progressing = true, paused = false, arriving = false, atLiveEdge = true); assertFalse(FeedFailover.shouldSwitch(w, t)) }
+        w = FeedFailover.observe(w, 7_100, progressing = true, paused = false, arriving = false, atLiveEdge = true)
+        assertTrue(FeedFailover.shouldSwitch(w, 7_100))
+    }
+
+    @Test fun piecesFiveSecondsApartNeverCountAsNoNewVideo() {
+        var w = played()
+        for (t in 1_000L..60_000L step 1_000L) {
+            w = FeedFailover.observe(w, t, progressing = true, paused = false, arriving = t % 5_000L == 0L, atLiveEdge = true)
+            assertFalse(FeedFailover.shouldSwitch(w, t))
+        }
+    }
+
+    @Test fun behindLiveOrPausedThereIsNoEarlyMove() {
+        var behind = played()
+        var paused = played()
+        for (t in 1_000L..30_000L step 1_000L) {
+            behind = FeedFailover.observe(behind, t, progressing = true, paused = false, arriving = false, atLiveEdge = false)
+            paused = FeedFailover.observe(paused, t, progressing = false, paused = true, arriving = false, atLiveEdge = true)
+            assertFalse(FeedFailover.shouldSwitch(behind, t))
+            assertFalse(FeedFailover.shouldSwitch(paused, t))
+        }
+    }
+
+    @Test fun aPlayerThatGaveUpSwitchesAtOnceButNotOnceEveryFeedWasTried() {
+        val w = FeedFailover.observe(played(), 1_000, progressing = false, paused = false, arriving = false, atLiveEdge = true)
+        assertFalse(FeedFailover.shouldSwitch(w, 1_000))
+        assertTrue(FeedFailover.shouldSwitch(w, 1_000, gaveUp = true))
+        assertFalse(FeedFailover.shouldSwitch(FeedFailover.giveUp(w), 1_000, gaveUp = true))
+    }
+
+    @Test fun aChannelTheViewerChoseThatFailsBeforeItPlaysIsNotSwitched() {
+        val w = FeedFailover.observe(FeedFailover.watchChannel("a", 0), 20_000, progressing = false, paused = false, arriving = false, atLiveEdge = true)
+        assertFalse(FeedFailover.shouldSwitch(w, 20_000, gaveUp = true))
+    }
 }

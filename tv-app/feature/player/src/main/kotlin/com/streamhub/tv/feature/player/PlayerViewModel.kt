@@ -140,6 +140,11 @@ data class PlayerScreenState(
     /** The failure came from a channel change that left the previous stream running: dismissing keeps watching. */
     val failureKeepsPlaying: Boolean = false,
     val retrying: Boolean = false,
+    /**
+     * A live channel whose player stopped still has a recovery of its own to try (another feed of the
+     * game, or the same channel asked for again): the stop is not put to the viewer yet.
+     */
+    val liveRecovery: Boolean = false,
     /** Where the scrubber is heading while Left/Right is still being pressed; null once the seek has landed. */
     val scrubTargetMs: Long? = null,
     /** Where the current run of skips started, and how many presses it has had (the skip indicator's total and spin). */
@@ -428,7 +433,7 @@ class PlayerViewModel @Inject constructor(
         // The same read without the wait: a choice that arrives after the first start is applied then.
         viewModelScope.launch { loadQualityChoice(); applyRememberedCap() }
         showOsd()
-        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null) streamRefused(refusal) } }
+        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null && !leavingFeed) streamRefused(refusal) } }
         if (seat == null) viewModelScope.launch {
             player.state.map { it.incompatibleVariant }.distinctUntilChanged().collect { variant ->
                 val descriptor = _state.value.descriptor
@@ -1744,17 +1749,30 @@ class PlayerViewModel @Inject constructor(
 
     /** The channel being watched for stalls, and the failover run it is part of; null when nothing is. */
     private var feedWatch: FeedFailover.Watch? = null
+    /**
+     * A switch away from a feed is being fetched while that feed's last seconds still play. The server
+     * has already let the feed go, so what its stream answers now is expected and says nothing.
+     */
+    private var leavingFeed = false
     /** Said once the feed a switch moved to is on screen (start() clears any message before that). */
     private var feedNotice: Pair<String, String>? = null
 
     /**
-     * Looks at the picture once a second. Live at its edge only: not catch-up, a rewind, the local
-     * buffer's past, nor a room. A stall of a channel that has played (or a feed switched to that does
-     * not start) asks the server for the other feeds of its game and tunes to the next untried one.
+     * Looks at the picture once a second. A live channel only: not catch-up, a rewind, nor a room. A
+     * stall of a channel that has played (or a feed switched to that does not start) asks the server for
+     * the other feeds of its game and tunes to the next untried one. At the live edge it does not wait
+     * for the stall: video that stops arriving is enough, while the seconds in hand still play.
+     *
+     * A player that stopped with an error is handled here too, before the viewer is asked: another
+     * feed at once, and when there is none (left), the same channel again, [MAX_LIVE_RETRIES] times
+     * until it has played steadily. Only then is "Playback stopped" shown.
      */
     private suspend fun watchFeeds() {
         var last: Long? = null
         var lastBuffered: Long? = null
+        var retries = 0
+        var retriedChannel: String? = null
+        fun recovery(left: Boolean) { if (_state.value.liveRecovery != left) _state.update { it.copy(liveRecovery = left) } }
         while (true) {
             delay(FEED_SAMPLE_MS)
             // A channel change is on its way: judge what it brings, not the stream it is replacing.
@@ -1765,8 +1783,9 @@ class PlayerViewModel @Inject constructor(
             val watching = feedWatch
             // A switch this run made whose resolve failed: the dialog is up for a channel that never started.
             val failedSwitch = watching != null && watching.tried.isNotEmpty() && failedRequest?.id == watching.channel && d?.id != watching.channel
-            val eligible = seat == null && (failedSwitch || (d != null && d.live && s.live && d.id.startsWith("ch:") && !s.bufferTimeshift && !currentStopped))
-            if (!eligible || d == null) { feedWatch = null; last = null; lastBuffered = null; continue }
+            val eligible = seat == null && (failedSwitch || (d != null && d.live && s.live && d.id.startsWith("ch:") && !currentStopped))
+            if (!eligible || d == null) { feedWatch = null; last = null; lastBuffered = null; recovery(false); continue }
+            if (retriedChannel != d.id) { retriedChannel = d.id; retries = 0 }
             var w = if (failedSwitch) checkNotNull(watching) else watching?.takeIf { it.channel == d.id } ?: FeedFailover.watchChannel(d.id, now).also { last = null; lastBuffered = null }
             if (!failedSwitch && w.tried.isNotEmpty() && w.channel == d.id) feedNotice?.let { (from, to) -> feedNotice = null; flash(FeedFailover.notice(from, to)) }
             val exo = player.exoPlayer
@@ -1781,9 +1800,24 @@ class PlayerViewModel @Inject constructor(
             val arriving = !failedSwitch && grew && player.state.value.error == null
             // Paused by the viewer, held for an audio choice, or a refusal no other feed would get past.
             val paused = !failedSwitch && (!player.wantsToPlay || player.state.value.audioBlocked || s.failure != null || s.audioChoice != null)
-            w = FeedFailover.observe(w, now, progressing, paused, arriving)
+            w = FeedFailover.observe(w, now, progressing, paused, arriving, atLiveEdge = !s.bufferTimeshift)
             feedWatch = w
-            if (!FeedFailover.shouldSwitch(w, now)) continue
+            // Played steadily since the last stop: a later one starts from the beginning again.
+            if (w.steadySince?.let { now - it >= FeedFailover.STEADY_RESET_MS } == true) retries = 0
+            // Nothing is tried for a viewer's own pause or a stop that is already being put to the viewer.
+            recovery(retries < MAX_LIVE_RETRIES && !paused)
+            // The player stopped with an error and is not reconnecting by itself (a refusal has its own answer).
+            val ps = player.state.value
+            val gaveUp = !failedSwitch && !paused && ps.error != null && ps.refusal == null && ps.reconnectAttempt == 0
+            if (!FeedFailover.shouldSwitch(w, now, gaveUp)) {
+                // No other feed (left) to move to: the same channel again, a few times, before the viewer is asked.
+                if (gaveUp && !s.retrying && retries < MAX_LIVE_RETRIES && (w.exhausted || (!w.played && w.tried.isEmpty()))) {
+                    retries++
+                    last = null; lastBuffered = null
+                    retry()
+                }
+                continue
+            }
             val alternates = try { api.playbackAlternates(w.channel).alternates } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
             if (feedWatch != w) continue  // the viewer moved on while the server was asked
             val nextId = FeedFailover.nextFeed(w, alternates.map { it.channelId })
@@ -1796,7 +1830,9 @@ class PlayerViewModel @Inject constructor(
             lastBuffered = null
             failedRequest = null
             _state.update { it.copy(failure = null, failureKeepsPlaying = false) }
+            leavingFeed = true
             submitChannel(PlaybackRequest(next.channelId, replaces = w.channel))
+            rewindJob?.invokeOnCompletion { leavingFeed = false }
         }
     }
 
@@ -2433,6 +2469,8 @@ class PlayerViewModel @Inject constructor(
         const val POST_PLAY_FETCH_LEAD_MS = 120_000L
         /** How often feed failover looks at the picture. */
         const val FEED_SAMPLE_MS = 1_000L
+        /** How often a live channel whose player stopped is asked for again before the viewer is. */
+        const val MAX_LIVE_RETRIES = 2
         /** A step of the position larger than this in one look is a jump (a new stream), not play. */
         const val MAX_FEED_STEP_MS = 3_000L
         const val ROOM_HOST_ONLY = "Only the host can control playback"

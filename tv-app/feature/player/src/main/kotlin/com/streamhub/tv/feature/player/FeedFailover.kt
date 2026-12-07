@@ -15,14 +15,26 @@ package com.streamhub.tv.feature.player
  * buffered position grow (or the stream failed). A frozen picture while video still arrives (a
  * hold for the reserve, a slow start) is the feed recovering, not failing, and never counts.
  *
+ * At the live edge the player does not wait for the picture to stop. A channel plays some seconds
+ * behind live (LoadingPolicy.LIVE_BEHIND_MS), and those seconds go on playing after the feed has
+ * died: no new video for [STARVED_SWITCH_MS] moves on while they last, so the next feed is being
+ * fetched under a picture that still moves. A player that gave up with an error moves on at once.
+ *
  * Start-up is not a stall: a channel the viewer chose is watched only once it has played. A feed
  * this run switched to gets [STARTUP_GRACE_MS] to start; one that has not played by then failed too.
  *
- * The same rules and numbers as the web player's feedFailover.ts. Times are any monotonic clock in ms.
+ * The rules and numbers of the web player's feedFailover.ts, plus the early move at the live edge
+ * and on a player error. Times are any monotonic clock in ms.
  */
 internal object FeedFailover {
     /** No picture progress and no new video for longer than this, while the viewer wants to play, is a stall. */
     const val STALL_SWITCH_MS = 5_000L
+    /**
+     * No new video for longer than this at the live edge, while the picture still plays what it has, is a
+     * dead feed. Pieces of a live channel arrive at most about 5 s apart (the longest piece plus a look
+     * at the list), so a healthy feed never reaches it.
+     */
+    const val STARVED_SWITCH_MS = 6_000L
     /** How long a feed switched to automatically has to start before it counts as failed too. */
     const val STARTUP_GRACE_MS = 10_000L
     /** A feed that plays this long without a stall ends the failover run. */
@@ -37,6 +49,8 @@ internal object FeedFailover {
         val troubleSince: Long? = null,
         /** Since when it has played without a break. */
         val steadySince: Long? = null,
+        /** Since when no new video has arrived at the live edge while meant to play; null while it arrives, is paused or is behind live. */
+        val starvedSince: Long? = null,
         /** The failover run: the channels tried in it, the one that first failed first. Empty: no run. */
         val tried: List<String> = emptyList(),
         /** Every feed of this run was tried, or there was none: the player's own recovery is in charge. */
@@ -56,8 +70,13 @@ internal object FeedFailover {
      * One look at the picture. [progressing]: it moved since the last look. [arriving]: new video came
      * in since then (the buffered position grew; false once the stream failed). [paused]: not meant to
      * play (paused by the viewer, held for an audio choice, an error no other feed would get past).
+     * [atLiveEdge]: playing the live moment, not the buffer's past, where video is fetched as it is needed.
      */
-    fun observe(watch: Watch, now: Long, progressing: Boolean, paused: Boolean, arriving: Boolean = false): Watch = when {
+    fun observe(watch: Watch, now: Long, progressing: Boolean, paused: Boolean, arriving: Boolean = false, atLiveEdge: Boolean = false): Watch =
+        looked(watch, now, progressing, paused, arriving)
+            .copy(starvedSince = if (arriving || paused || !atLiveEdge) null else watch.starvedSince ?: now)
+
+    private fun looked(watch: Watch, now: Long, progressing: Boolean, paused: Boolean, arriving: Boolean): Watch = when {
         progressing -> {
             val steadySince = watch.steadySince ?: now
             // Long enough on one feed: a later stall is a new run, which may visit every feed again.
@@ -70,12 +89,14 @@ internal object FeedFailover {
         else -> watch.copy(steadySince = null, troubleSince = watch.troubleSince ?: now)
     }
 
-    /** Is it time to move on to another feed? */
-    fun shouldSwitch(watch: Watch, now: Long): Boolean {
-        val since = watch.troubleSince ?: return false
+    /** Is it time to move on to another feed? [gaveUp]: the player stopped with an error and is not reconnecting. */
+    fun shouldSwitch(watch: Watch, now: Long, gaveUp: Boolean = false): Boolean {
         if (watch.exhausted) return false
         // A channel the viewer just chose is starting, not stalling; one this run moved to has a grace to start.
-        if (!watch.played) return watch.tried.isNotEmpty() && now - watch.startedAt > STARTUP_GRACE_MS
+        if (!watch.played) return watch.tried.isNotEmpty() && (watch.troubleSince != null || gaveUp) && now - watch.startedAt > STARTUP_GRACE_MS
+        if (gaveUp) return true
+        if (watch.starvedSince?.let { now - it > STARVED_SWITCH_MS } == true) return true
+        val since = watch.troubleSince ?: return false
         return now - since > STALL_SWITCH_MS
     }
 

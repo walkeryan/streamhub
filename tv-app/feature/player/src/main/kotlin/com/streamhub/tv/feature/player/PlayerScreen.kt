@@ -348,7 +348,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
 
         // A stopped stream asks for a decision instead of leaving a badge over a black screen. Live
         // reconnect attempts (reconnectAttempt > 0) are still in progress and stay a badge.
-        val failure = s.failure ?: ps.error?.takeIf { ps.reconnectAttempt == 0 && !s.retrying && !ps.audioBlocked }
+        // A live channel that still has a recovery of its own to try (another feed, the same one again) is not a decision yet.
+        val failure = s.failure ?: ps.error?.takeIf { ps.reconnectAttempt == 0 && !s.retrying && !ps.audioBlocked && !s.liveRecovery }
             ?.let { UserError("Playback stopped", it, canRetry = true) }
         val status = when {
             s.retrying -> when {
@@ -360,7 +361,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
             failure != null -> null
             // The post-play screen says what it is doing itself; a wait for the credits is not news.
             s.postPlay != null -> null
-            ps.error != null -> ps.error
+            ps.error != null -> if (s.liveRecovery && ps.reconnectAttempt == 0) "Reconnecting…" else ps.error
             s.message != null -> s.message
             room?.connection == RoomConnection.Reconnecting -> "Reconnecting to the room…"
             s.bufferBusy && s.descriptor == null -> "Preparing buffer…"
