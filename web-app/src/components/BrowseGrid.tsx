@@ -60,6 +60,8 @@ export function BrowseGrid(p: {
   onTotal?: (total: number | null, fetching: boolean) => void
   /** Titles and years under the posters (the TV look), and the poster grid's skeleton while it loads. */
   captions?: boolean
+  /** Without captions under them: each poster's name over its foot, always (the phone's grid). */
+  titles?: boolean
   skeleton?: ReactNode
 }) {
   const phone = usePhone()
@@ -148,7 +150,7 @@ export function BrowseGrid(p: {
     <div className="browse-grid-main" ref={main}>
       {hasPreviousPage && <div ref={top} className="browse-sentinel" aria-hidden="true" />}
       {isFetchingPreviousPage && <p className="label browse-more" role="status">Loading earlier titles…</p>}
-      <FocusGroup focusKey="browse:grid" className={p.captions ? 'grid-tiles px-grid' : 'grid-tiles'}>{tiles.map((t) => <MediaTile key={t.id} tile={t} scope="browse" captionBelow={p.captions} />)}</FocusGroup>
+      <FocusGroup focusKey="browse:grid" className={p.captions ? 'grid-tiles px-grid' : 'grid-tiles'}>{tiles.map((t) => <MediaTile key={t.id} tile={t} scope="browse" captionBelow={p.captions} titleAlways={p.titles} />)}</FocusGroup>
       {hasNextPage && <div ref={bottom} className="browse-sentinel" aria-hidden="true" />}
       <div className="browse-more" aria-live="polite">
         {isFetchNextPageError ? <FocusGroup className="browse-more-error"><span className="label">More titles could not be loaded.</span><Button focusKey="browse:retry-more" className="btn-chip" icon="refresh" onEnter={() => void fetchNextPage()}>Try again</Button></FocusGroup>
