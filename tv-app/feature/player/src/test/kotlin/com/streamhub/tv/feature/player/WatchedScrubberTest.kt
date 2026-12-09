@@ -54,7 +54,7 @@ class WatchedScrubberTest {
         root.performKeyInput { pressKey(Key.DirectionLeft) }
         rule.onNodeWithContentDescription("Timeline, 0:10 behind live").assertIsFocused()
         root.performKeyInput { pressKey(Key.DirectionRight) }
-        // By its action, as OK on the remote does: the tall timeline lies over the buttons for a touch.
+        // By its action, as OK on the remote does (a touch on it is PlayerControlsTouchTest's).
         rule.onNode(hasContentDescription("Live") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(listOf(range.end.minusSeconds(10), null, null), committed) }
     }

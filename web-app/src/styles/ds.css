@@ -64,7 +64,7 @@
 @media (prefers-contrast: more) {
   :root { --surface-edge: var(--t-text-muted); }
   :root, .ds-on-media, .player, .mini-bar { --glass-line: color-mix(in srgb, var(--glass-ink) 55%, transparent); }
-  .fx[data-focused='true'] { outline-width: 0.25rem; }
+  :where(html:not([data-input='touch'])) .fx[data-focused='true'] { outline-width: 0.25rem; }
 }
 
 /* ---------- type ---------- */
@@ -88,13 +88,13 @@
   font-size: var(--text-body); font-weight: 600; white-space: nowrap; user-select: none;
 }
 .btn > svg { flex: none; }
-.btn.fx[data-focused='true'] { transform: scale(1.04); }
+:where(html:not([data-input='touch'])) .btn.fx[data-focused='true'] { transform: scale(1.04); }
 @media (hover: hover) { .btn:not(.btn-primary):hover { background: var(--glass-fill-hi); } }
 .btn-primary {
   background: linear-gradient(180deg, color-mix(in srgb, var(--t-accent) 62%, #fff 38%), var(--t-accent)); color: var(--t-accent-text);
   border-color: transparent; font-weight: 750; box-shadow: var(--shadow-accent);
 }
-.btn-primary.fx[data-focused='true'] { outline-color: var(--t-focus-ring); box-shadow: var(--shadow-accent), 0 0 var(--focus-glow-blur) color-mix(in srgb, var(--t-focus-glow) var(--focus-glow-alpha), transparent); }
+:where(html:not([data-input='touch'])) .btn-primary.fx[data-focused='true'] { outline-color: var(--t-focus-ring); box-shadow: var(--shadow-accent), 0 0 var(--focus-glow-blur) color-mix(in srgb, var(--t-focus-glow) var(--focus-glow-alpha), transparent); }
 .btn-lg { min-height: var(--ctl-md); padding: 0 1.4rem; font-size: 0.95rem; }
 .btn-lg svg { width: 1.1rem; height: 1.1rem; }
 .btn-ghost { background: color-mix(in srgb, var(--t-text) 8%, transparent); border-color: transparent; box-shadow: none; }
@@ -115,7 +115,7 @@
 }
 .ds-glass svg { width: 1.3rem; height: 1.3rem; }
 .ds-glass[aria-pressed='true'] { color: var(--t-accent); }
-.ds-glass.fx[data-focused='true'] { transform: scale(1.06); outline-color: var(--t-accent); box-shadow: var(--glow-accent); }
+:where(html:not([data-input='touch'])) .ds-glass.fx[data-focused='true'] { transform: scale(1.06); outline-color: var(--t-accent); box-shadow: var(--glow-accent); }
 @media (hover: hover) { .ds-glass:not([aria-disabled='true']):hover { background: var(--glass-fill-hi); } }
 .ds-glass[aria-disabled='true'] { opacity: 0.35; cursor: default; transform: none; box-shadow: none; }
 /* xs is a pointer's target only (a card's corner): no remote or finger is asked to hit it. */
@@ -135,7 +135,7 @@
   border: 1px solid color-mix(in srgb, var(--t-text) 14%, transparent);
 }
 .ds-glass-wrap[data-tip='above'] .ds-glass-tip { top: auto; bottom: calc(100% + 0.45rem); }
-.ds-glass-wrap:has(> .fx[data-focused='true']) .ds-glass-tip { opacity: 1; }
+:where(html:not([data-input='touch'])) .ds-glass-wrap:has(> .fx[data-focused='true']) .ds-glass-tip { opacity: 1; }
 @media (hover: hover) { .ds-glass-wrap:hover .ds-glass-tip { opacity: 1; } }
 @media (max-width: 720px) { .ds-glass-tip { display: none; } }
 
@@ -154,7 +154,7 @@
   display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.6rem; border-radius: var(--r-pill); color: var(--t-text);
   background: var(--glass-tint); border: 1px solid var(--glass-line); white-space: nowrap;
 }
-.ds-pill.fx[data-focused='true'] { transform: scale(1.04); }
+:where(html:not([data-input='touch'])) .ds-pill.fx[data-focused='true'] { transform: scale(1.04); }
 .ds-pill-accent { background: color-mix(in srgb, var(--t-accent) 22%, transparent); border-color: color-mix(in srgb, var(--t-accent) 55%, transparent); }
 .ds-pill-live { background: var(--t-danger); border-color: transparent; color: #fff; font-weight: 700; letter-spacing: 0.04em; }
 /* The content rating in a meta line: an outlined box. */
@@ -209,7 +209,7 @@
 @keyframes ds-fan-out { from { opacity: 0; transform: translateX(-0.6rem) scale(.8); } }
 @media (prefers-reduced-motion: reduce) { .ds-fan-list > * { animation: none; } }
 /* In a list the ring is drawn inside the entry (the list clips what leaves it), over an accent tint. */
-.chip-menu-item.fx[data-focused='true'], .ds-menu-item.fx[data-focused='true'] {
+:where(html:not([data-input='touch'])) .chip-menu-item.fx[data-focused='true'], :where(html:not([data-input='touch'])) .ds-menu-item.fx[data-focused='true'] {
   transform: none; outline-offset: calc(-1 * var(--focus-border)); outline-color: var(--t-accent); box-shadow: none;
   background: color-mix(in srgb, var(--t-accent) 16%, transparent);
 }
@@ -375,7 +375,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .tile-progress { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.45rem; }
 /* A caption that is always shown stands clear of the progress line under it. */
 .tile:has(> .tile-progress) > .cap { padding-bottom: 1.1rem; }
-.tile.fx[data-focused='true'] { outline-offset: 0.15rem; }
+:where(html:not([data-input='touch'])) .tile.fx[data-focused='true'] { outline-offset: 0.15rem; }
 /* Every piece of box art is one real link plus one sibling menu button: valid native-link
    semantics, and no button nested inside the link. The button stays out of the picture until the card
    has the pointer or the focus. A remote never steps onto it and a finger never sees it: holding OK, or
@@ -426,7 +426,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .ds-still-cap { margin-top: 0.4rem; font-size: var(--fs-small); color: color-mix(in srgb, var(--t-text) 88%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-still-cap small { color: var(--t-text-muted); font-size: inherit; }
 .ds-still-cap small::before { content: ' · '; }
-.ds-still.fx[data-focused='true'] { transform: scale(1.04); outline-offset: 0.15rem; }
+:where(html:not([data-input='touch'])) .ds-still.fx[data-focused='true'] { transform: scale(1.04); outline-offset: 0.15rem; }
 .ds-art-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 0.5rem; text-align: center; font-weight: 700; font-size: var(--fs-meta); color: #fff; }
 /* A tile with its name under it (Captioned). */
 .ds-captioned { flex: none; display: flex; flex-direction: column; min-width: 0; width: min-content; }
@@ -455,7 +455,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
 .feature-copy { padding: .75rem .875rem 1rem; display: flex; flex-direction: column; gap: .35rem; min-height: 6.5rem; }
 .feature-copy .heading { overflow-wrap: anywhere; }
 .feature-copy > .badge { align-self: flex-start; }
-.feature-card[data-focused='true'] { outline-offset: .2rem; outline-width: .2rem; }
+:where(html:not([data-input='touch'])) .feature-card[data-focused='true'] { outline-offset: .2rem; outline-width: .2rem; }
 .feature-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem; padding: .5rem .25rem; }
 .feature-grid article { min-width: 0; }
 .feature-grid .feature-card { height: 100%; }
@@ -463,7 +463,7 @@ html[data-shell] .badge { -webkit-backdrop-filter: none; backdrop-filter: none; 
   .feature-row .feature-card { flex-basis: min(19rem, 82vw); }
   .feature-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 }
-@media (prefers-reduced-motion: reduce) { .feature-card[data-focused='true'] { transform: none; } }
+@media (prefers-reduced-motion: reduce) { :where(html:not([data-input='touch'])) .feature-card[data-focused='true'] { transform: none; } }
 /* A grid of posters (Browse, Discover, My List, Search). */
 .grid-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--tile-poster-w) * var(--box-art-scale, 1))), 1fr)); gap: 1.25rem var(--tile-gap); padding: 1rem 0.5rem; }
 .grid-tiles .tile { width: auto; aspect-ratio: 2/3; height: auto; }

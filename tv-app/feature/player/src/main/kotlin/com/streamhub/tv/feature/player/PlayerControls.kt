@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -260,10 +261,6 @@ fun VodControls(
             )
         } else {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = MarginX, end = MarginX, bottom = MarginBottom + if (hasChapters) 14.dp else 0.dp)) {
-                ButtonRow(
-                    model, actions, buttonsFocus, aboutFocus, timelineFocus, links,
-                    Modifier.align(Alignment.BottomEnd).padding(bottom = 30.dp),
-                )
                 Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Image(
                         if (model.playing) GlassIcons.Pause else GlassIcons.Play, null,
@@ -285,6 +282,12 @@ fun VodControls(
                         modifier = Modifier.padding(start = 24.dp, bottom = 3.dp),
                     )
                 }
+                // After the timeline, so it lies over it: the timeline is tall (it holds the scrub preview) and
+                // takes a tap anywhere in its box, which would otherwise swallow a touch meant for a button.
+                ButtonRow(
+                    model, actions, buttonsFocus, aboutFocus, timelineFocus, links,
+                    Modifier.align(Alignment.BottomEnd).padding(bottom = 30.dp),
+                )
             }
             if (hasChapters) {
                 Image(
@@ -316,7 +319,14 @@ private fun ButtonRow(model: ControlsModel, actions: ControlsActions, buttonsFoc
     // Two round buttons, as on the reference: subtitles and settings (episodes add previous / next).
     // A live channel adds Channels (the channel list) and Live, back to the broadcast after scrubbing behind it.
     // Everything else (watch together, about, mini player) is a row of the settings panel.
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    // While a seek is under way from the timeline the row steps aside: the scrub preview and its time
+    // ride above the knob, and in the last third of the timeline that is where these buttons are.
+    var held by remember { mutableStateOf(false) }
+    val alpha by animateFloatAsState(if (model.seeking && !held) 0f else 1f, tween(Tokens.Focus.DURATION_MS), label = "buttons")
+    Row(
+        modifier.onFocusChanged { held = it.hasFocus }.graphicsLayer { this.alpha = alpha },
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (model.episodeButtons) {
             RoundAction(GlassIcons.Previous, "Previous episode", actions.onPrevious, nav, enabled = model.hasPrevious)
             RoundAction(GlassIcons.Next, "Next episode", actions.onNext, nav, enabled = model.hasNext)
@@ -458,7 +468,8 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, onToggle: ()
             if (k > 0f) drawCircle(Color.White, radius = k / 2, center = Offset(size.width * fraction, size.height / 2))
         }
         if (model.seeking && duration > 0) {
-            val bubble = if (model.thumbnailUrl != null) 176.dp else 72.dp
+            // Wide enough for its one line: "1:02:25 behind live" on a channel, a clock on a title.
+            val bubble = when { model.thumbnailUrl != null -> 176.dp; model.watched -> 150.dp; else -> 72.dp }
             val x = (width * fraction - bubble / 2).coerceIn(0.dp, (width - bubble).coerceAtLeast(0.dp))
             Column(Modifier.align(Alignment.BottomStart).offset(x = x, y = (-26).dp).width(bubble), horizontalAlignment = Alignment.CenterHorizontally) {
                 model.thumbnailUrl?.let { url ->
@@ -468,7 +479,7 @@ private fun Timeline(model: ControlsModel, onScrub: (Long) -> Unit, onToggle: ()
                             .background(Color.Black).border(2.dp, Color.White, RoundedCornerShape(8.dp)),
                     )
                 }
-                Text(if (model.watched) watchedTime(model) else clock(model.positionMs), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                Text(if (model.watched) watchedTime(model) else clock(model.positionMs), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }

@@ -1232,8 +1232,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
       {/* OK on live: mini channel list */}
       {overlay === 'list' && (
         <div className="scrim" style={{ justifyItems: 'start', alignItems: 'stretch', padding: 0, background: 'rgba(0,0,0,.35)' }} onMouseDown={(e) => e.target === e.currentTarget && closeOverlay()}>
-          <FocusGroup focusKey="pl" boundary className="dialog" role="dialog" label="Channels" data-testid="player-list" style={{ borderRadius: 0, width: 'min(26rem, 100%)', maxHeight: '100dvh', background: 'var(--t-surface)', color: 'var(--t-text)' }}>
-            <h2 className="title-xl">Channels</h2>
+          <FocusGroup focusKey="pl" boundary className="dialog player-list" role="dialog" label="Channels" data-testid="player-list" style={{ borderRadius: 0, width: 'min(26rem, 100%)', maxHeight: '100dvh', background: 'var(--t-surface)', color: 'var(--t-text)' }}>
+            {/* On a phone the list is as wide as the screen: nothing of the player is left to tap, so it has a close button. */}
+            <div className="player-list-head">
+              <h2 className="title-xl">Channels</h2>
+              {lockable && <Focusable focusKey="pl:close" className="pm-close" label="Close" onEnter={closeOverlay} data-testid="player-list-close"><Icon name="x" size={20} /></Focusable>}
+            </div>
             <div className="flex flex-col gap-2">
               {list.map((c) => (
                 <ChannelRow key={c.id} focusKey={c.id === id ? 'pl:current' : `pl::${c.id}`} channel={c} compact onEnter={() => { closeOverlay(); zapTo(c.id) }} />
