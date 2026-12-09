@@ -126,6 +126,23 @@ def test_adult_from_panel_flag_or_configured_category() -> None:
     assert not present("Some Title", "EN - DRAMA", adult_categories=["EN - LATE NIGHT"]).adult
 
 
+def test_adult_titles_are_hidden_by_text_in_their_name_and_ordinary_titles_never_are() -> None:
+    cfg = PresentationConfig.from_config({"adult_hidden_text": ["Ferry", "  ", 5, "ferry"]})
+    assert cfg.adult_hidden_text == ("ferry",) and cfg.summary()["adult_hidden_text"] == ["ferry"]
+
+    def hidden(name: str, *, adult: bool) -> bool:
+        return cfg.hides(name, cfg.title(name, "EN - LATE NIGHT", year=None, is_adult=adult))
+
+    # Anywhere in the name, in any case, also inside a longer word.
+    assert hidden("XXX - Night FERRY", adult=True) and hidden("XXX - Ferryman's Wife #3", adult=True)
+    assert not hidden("XXX - Night Train", adult=True)
+    # The same words in an ordinary film's name are nobody's business.
+    assert not hidden("EN - Night Ferry (2023)", adult=False)
+    nothing = PresentationConfig.from_config({"adult_hidden_text": "ferry"})
+    assert nothing.adult_hidden_text == ()
+    assert not nothing.hides("XXX - Night Ferry", nothing.title("XXX - Night Ferry", "", year=None, is_adult=True))
+
+
 @pytest.mark.parametrize(
     "raw,group",
     [

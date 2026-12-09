@@ -5,7 +5,7 @@ Panels decorate everything: titles carry a provider or language tag and a year
 quality marks, often in superscript (``EN - KIDS ⁴ᴷ ³⁸⁴⁰ᴾ``). The rules here are
 generic and total; anything specific to one deployment comes from the source
 config (``shelf_map``, ``group_map``, ``default_language``, ``hidden_groups``,
-``adult_categories``). Results are stored on the catalog rows at sync, so browse
+``adult_categories``, ``adult_hidden_text``). Results are stored on the catalog rows at sync, so browse
 queries never re-derive them.
 """
 
@@ -42,6 +42,12 @@ def _str_map(value: Any) -> dict[str, str]:
     return {str(k): str(v).strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
 
 
+def _text_list(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return ()
+    return tuple(sorted({v.strip().casefold() for v in value if isinstance(v, str) and v.strip()}))
+
+
 def _str_set(value: Any) -> frozenset[str]:
     if not isinstance(value, (list, tuple, set, frozenset)):
         return frozenset()
@@ -57,6 +63,8 @@ class PresentationConfig:
     default_language: str | None = None
     hidden_groups: frozenset[str] = frozenset()
     adult_categories: frozenset[str] = frozenset()
+    # Adult titles with any of these in their name are left out of the catalog (any case, anywhere in the name).
+    adult_hidden_text: tuple[str, ...] = ()
     # A panel has a few hundred groups and tens of thousands of channels: each group is worked out once.
     _groups: dict[str, str | None] = field(default_factory=dict, compare=False, repr=False)
 
@@ -69,6 +77,7 @@ class PresentationConfig:
             default_language=normalise_code(default) if isinstance(default, str) else None,
             hidden_groups=_str_set(config.get("hidden_groups")),
             adult_categories=_str_set(config.get("adult_categories")),
+            adult_hidden_text=_text_list(config.get("adult_hidden_text")),
         )
 
     def title(self, name: str, raw_category: str, *, year: int | None, is_adult: bool) -> Presented:
@@ -81,6 +90,16 @@ class PresentationConfig:
             shelf_map=self.shelf_map,
             adult_categories=self.adult_categories,
         )
+
+    def hides(self, name: str, shown: Presented) -> bool:
+        """An adult title this deployment keeps out of its catalog by what its name says.
+
+        Only adult titles: a fragment such as ``trans`` is in the names of ordinary films too.
+        """
+        if not shown.adult or not self.adult_hidden_text:
+            return False
+        said = f"{name} {shown.title}".casefold()
+        return any(text in said for text in self.adult_hidden_text)
 
     def group(self, raw_group: str) -> str | None:
         if raw_group not in self._groups:
@@ -96,6 +115,7 @@ class PresentationConfig:
             "group_map": dict(self.group_map),
             "hidden_groups": sorted(self.hidden_groups),
             "adult_categories": sorted(self.adult_categories),
+            "adult_hidden_text": list(self.adult_hidden_text),
         }
 
 

@@ -258,6 +258,8 @@ def map_vod(
         year=year,
         is_adult=F.as_bool(row.get("is_adult") or 0),
     )
+    if presentation.hides(name, shown):
+        return None
     return CatalogItem(
         ext_id=sid,
         kind=MediaKind.VOD,
@@ -300,6 +302,8 @@ def map_series(
         year=year,
         is_adult=F.as_bool(row.get("is_adult") or 0),
     )
+    if presentation.hides(name, shown):
+        return None
     return CatalogItem(
         ext_id=series_ext_id(sid),
         kind=MediaKind.SERIES,
