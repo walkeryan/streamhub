@@ -5,6 +5,7 @@ import { titlePlay } from '../shellProtocol'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
 import type { CastCommand, CastPlayback } from '../player/castNative'
+import { CHROMECAST_ID, chromecastLoad } from './chromecast'
 
 export type CastSession = {
   id: string; target_id: string; target_name: string; status: 'connected' | 'pending'
@@ -121,6 +122,10 @@ export function dispatchCastPlay(to: string): boolean {
     const play = titlePlay(to, () => false)
     if (!play || play.kind !== 'title') return false
     const { id, source_id, variant_id, audio_track, start_position_ms, catchup_programme_id, rewind_at, buffer_at } = play
+    if (target.id === CHROMECAST_ID) {
+      void chromecastLoad({ id, sourceId: source_id, variantId: variant_id, audioTrack: audio_track, positionMs: start_position_ms, catchupProgrammeId: catchup_programme_id, rewindAt: rewind_at })
+      return true
+    }
     void startPlayOn(target, { id, source_id, variant_id, audio_track, position_ms: start_position_ms, catchup_programme_id, rewind_at, buffer_at })
     return true
   }

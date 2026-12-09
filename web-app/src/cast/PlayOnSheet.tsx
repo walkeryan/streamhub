@@ -3,6 +3,7 @@ import { Icon, type IconName } from '../components/Icon'
 import { Modal } from '../components/ui'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { useSession } from '../store/session'
+import { CHROMECAST_ID, chromecastConnect, loadChromecast, useChromecast } from './chromecast'
 import { armPlayOn, castRequest, disarmPlayOn } from './controller'
 import { guessDevice, type DeviceKind } from './deviceName'
 import { canPlayOn, usePlayOnHold, usePlayOnUi, type PlayOnRequest } from './usePlayOn'
@@ -54,6 +55,17 @@ export function PlayOnSheet() {
   const close = usePlayOnUi((s) => s.close)
   const profileName = useSession((s) => s.profile?.name)
   const { targets, error } = useTargets(!!request)
+  // Chromecast and Google TV devices: the browser finds them, and its own picker chooses one.
+  const cast = useChromecast()
+  useEffect(() => { if (request) void loadChromecast() }, [request])
+  const showCast = cast.ready && (cast.devices || cast.connected)
+  const chooseCast = async () => {
+    const r = request
+    if (!r || !(await chromecastConnect())) return
+    close()
+    armPlayOn({ id: CHROMECAST_ID, name: useChromecast.getState().device ?? 'Chromecast' })
+    r.start()
+  }
   const here = guessDevice(navigator.userAgent, profileName, navigator.maxTouchPoints)
   const first = targets?.find((t) => t.online !== false)
   const choose = (target: PlayOnTargetInfo | null) => {
@@ -80,9 +92,17 @@ export function PlayOnSheet() {
             <span className="play-on-dot" data-online={t.online !== false} aria-hidden="true" />
           </Focusable>
         ))}
+        {showCast && (
+          <Focusable focusKey="playon:chromecast" className="play-on-row fx-flat" role="listitem" label={cast.connected ? `${cast.device ?? 'Chromecast'}, connected` : 'Chromecast, choose a device'}
+            onEnter={() => void chooseCast()} data-testid="play-on-chromecast">
+            <span className="play-on-icon" aria-hidden="true"><Icon name="cast" size={22} /></span>
+            <span className="play-on-copy"><strong>{cast.connected ? cast.device ?? 'Chromecast' : 'Chromecast'}</strong><span className="play-on-meta">{cast.connected ? 'Connected' : 'Choose a Chromecast or Google TV'}</span></span>
+            {cast.connected && <span className="play-on-dot" data-online="true" aria-hidden="true" />}
+          </Focusable>
+        )}
       </FocusGroup>
       {targets === null && !error && <p role="status" className="play-on-note">Looking for your devices…</p>}
-      {targets?.length === 0 && <p role="status" className="play-on-note" data-testid="play-on-empty">No other devices are open. Open StreamHub on your TV, phone or Xbox while signed in as you, and it shows up here.</p>}
+      {targets?.length === 0 && !showCast && <p role="status" className="play-on-note" data-testid="play-on-empty">No other devices are open. Open StreamHub on your TV, phone or Xbox while signed in as you, and it shows up here.</p>}
       {error && <p role="alert" className="play-on-note play-on-error">{error}</p>}
     </Modal>
   )
