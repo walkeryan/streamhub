@@ -4,6 +4,7 @@ import { closeRoom } from '../api/hooks'
 import { Button, Modal } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { FocusGroup } from '../nav/Focusable'
+import { GlassButton } from '../player/MiniBar'
 import { setFocus } from '../nav/spatial'
 import { usePhone } from '../lib/layout'
 import type { PlayState } from '../player/usePlayback'
@@ -262,6 +263,7 @@ export function useRoomPlayer(room: RoomSession | undefined, videoRef: RefObject
       </Button>
     </FocusGroup>
   ) : (
+    // As the title beside it: plain type on the scrim, no boxes. The names are the room; nothing here takes focus.
     <div className="room-strip" data-testid="room-members" role="group" aria-label={`In the room: ${names}`}>
       <Icon name="people" size={18} />
       {snapshot.members.map((m) => (
@@ -270,18 +272,17 @@ export function useRoomPlayer(room: RoomSession | undefined, videoRef: RefObject
           {m.buffering && <span className="room-buffering"><i aria-hidden="true" />buffering</span>}
         </span>
       ))}
-      {lockedOut && <span className="room-member" data-testid="room-locked"><Icon name="lock" size={14} />Host controls playback</span>}
-      {snapshot.status === 'reconnecting' && <span className="room-member" role="status">Reconnecting…</span>}
+      {lockedOut && <span className="room-member room-note" data-testid="room-locked"><Icon name="lock" size={14} />Host controls playback</span>}
+      {snapshot.status === 'reconnecting' && <span className="room-member room-note" role="status">Reconnecting…</span>}
     </div>
   )
-  // The bar's left third has room for icons only, on any screen: with words, the host's four buttons ran under
-  // Play and the skip buttons in the middle. The names stay as labels.
-  const named = (text: string) => ({ iconOnly: true, label: text, title: text })
+  // The room's own actions, as the player's other icons and where its Watch together button stands (before
+  // Full screen): invite, the queue, and for the host the lock. Leaving is the top bar's first button.
   const bar: ReactNode = <>
-    {isHost && <Button focusKey="pb:lock" ghost icon="lock" pressed={snapshot.controlsLocked} onEnter={() => { if (!room.socket.lock(!snapshot.controlsLocked)) notice('Reconnecting to the room…') }} testId="room-lock" {...named('Only I can control')} />}
-    <Button focusKey="pb:queue" ghost icon="list" onEnter={() => setTools(true)} {...named('Room queue and host')} />
-    <Button focusKey="pb:invite" ghost icon="link" onEnter={() => setSharing(true)} testId="room-invite" {...named('Invite')} />
-    <Button focusKey="pb:leave" ghost icon="exit" onEnter={() => setLeaving(true)} testId="room-leave" {...named('Leave room')} />
+    <GlassButton focusKey="pb:invite" icon="people" label="Invite" onEnter={() => setSharing(true)} testId="room-invite" className="pbtn" />
+    <GlassButton focusKey="pb:queue" icon="list" label="Room queue and host" onEnter={() => setTools(true)} testId="room-queue" className="pbtn" />
+    {isHost && <GlassButton focusKey="pb:lock" icon="lock" pressed={snapshot.controlsLocked} label="Only I can control" title={snapshot.controlsLocked ? 'Only you control playback. Select to let everyone' : 'Everyone controls playback. Select so only you can'}
+      onEnter={() => { if (!room.socket.lock(!snapshot.controlsLocked)) notice('Reconnecting to the room…') }} testId="room-lock" className="pbtn" />}
   </>
   const ended = closed ? CLOSED[closed] ?? { text: 'The room has closed.' } : null
   const layers: ReactNode = <>

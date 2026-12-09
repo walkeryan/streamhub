@@ -1099,11 +1099,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
                 {!compact && <>
                   {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" className="pbtn" />}
                   {mayPlayOn && <GlassButton focusKey="pb:playon" icon="tv" label="Play on…" title="Play on another of your devices" onEnter={playOnElsewhere} testId="player-play-on" className="pbtn" />}
+                  {roomCtl?.bar}
                   {!tv && !touchApp && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
                 </>}
                 {compact && <OverflowMenu focusKey="pb:more" menuKey="pmore" items={moreItems} title={title} label="More playback actions" tip={false}
                   testId="player-more" menuTestId="player-more-menu" onOpenChange={setMoreOpen} />}
-                {roomCtl?.bar}
+                {compact && roomCtl?.bar}
               </div>
             </div>
             {(pb.bufferWindow || pb.bufferIssue || zappable) && (

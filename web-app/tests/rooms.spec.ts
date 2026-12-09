@@ -214,7 +214,7 @@ test('a room is joined by its code, from More', async ({ browser }) => {
   await expect(guest.getByTestId('room-lock')).toHaveCount(0)
 
   // Leaving asks first; the others see the seat empty.
-  await guest.getByTestId('room-leave').click()
+  await guest.getByTestId('player-close').click()
   await guest.getByTestId('room-leave-go').click()
   await expect(guest).toHaveURL(new RegExp(`${encodeURIComponent(FILM)}$`))
   await expect(host.getByTestId('room-member')).toHaveText(['Guest (host)'])
@@ -589,7 +589,7 @@ test('on a phone the room player keeps back and title on one row; the members ar
   const buttons = await page.locator('[data-testid="player-bar"] .pbar-row .fx').evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top + r.height / 2), width: r.width, height: r.height, right: r.right } }))
   expect(new Set(buttons.map((b) => b.top)).size).toBe(2)
   expect(buttons.every((b) => b.width >= 44 && b.height >= 44 && b.right <= 390)).toBe(true)
-  await expect(page.getByTestId('room-leave')).toHaveAttribute('aria-label', 'Leave room')
+  await expect(page.getByTestId('player-close')).toHaveAttribute('aria-label', 'Leave room')
   // What the room's buttons crowded out of the bar is in the settings menu; speed and quality are not a member's to choose.
   await expect(page.getByTestId('player-pip')).toHaveCount(0)
   await page.getByTestId('player-menu-btn').tap()
