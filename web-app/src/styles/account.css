@@ -254,17 +254,17 @@
 .secret-choice > span { min-width: 0; }
 
 /* ---------- watch rooms ---------- */
-/* The join screen wears the title page's look (title.css .tp-*): the backdrop under a veil, the picture, the
-   title, Join as the one orange button, the rest round glass. It is drawn without the shell's top bar. */
-.room-join { position: relative; min-height: 100dvh; }
-.room-join .tp-page { padding-top: max(var(--page-y), 2rem); }
-.room-kicker { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--t-text-muted); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0.02em; margin-bottom: 0.5rem; }
+/* The join screen is laid out as the title page (title.css .tp-*): the page tinted from the art, the art top
+   right, the name in heavy type, Join as the pill and the other actions as discs. It is drawn without the
+   shell's top bar or rail, so it keeps the title page's 130 px left edge itself. */
+.room-join { min-height: 100dvh; --tp-left: 5.4rem; --tp-top: 4.5rem; }
+.room-join .tp-bg { top: 0; }
+.room-kicker { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--t-text-muted); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0.02em; margin-bottom: 0.7rem; }
 .room-kicker svg { color: var(--t-accent); }
 .room-members { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 1.2rem; max-width: 38rem; }
 .room-host { margin-top: 1rem; max-width: 38rem; color: color-mix(in srgb, var(--t-text) 88%, transparent); }
 .room-refusal { margin-top: 1.2rem; max-width: 38rem; display: flex; flex-direction: column; gap: 0.4rem; }
-.room-skel-pic { width: 23.5rem; max-width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-lg); }
-@media (max-width: 720px) { .room-join .tp-page { padding-top: 1rem; } .room-skel-pic { width: 100%; } }
+@media (max-width: 720px) { .room-join { --tp-left: 1rem; } }
 /* Share sheet: the QR code beside the code and link; stacked on a phone. */
 .room-share { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.25rem; align-items: center; }
 .room-qr { width: 9rem; height: 9rem; border-radius: var(--r-md); background: #fff; padding: 0.375rem; flex: none; }
