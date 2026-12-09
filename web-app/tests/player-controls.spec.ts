@@ -307,9 +307,17 @@ test('a remote: OK pauses onto the scrubber, the arrows reach every control, and
   // The film was paused when it was moved, so the new stream waits paused too.
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'paused')
   await expect.poll(() => video(page, (v) => v.paused && v.readyState >= 2)).toBe(true)
-  // Down to the buttons, along them, into a menu and back; Up to the scrubber, Up again to the picture.
+  // The TV layout. Down from the timeline: the transport beside it. Up from that line: the round buttons, along
+  // them, into a menu and back. Down returns to the timeline; Up from the round buttons is the picture.
   await page.keyboard.press('ArrowDown')
   await expect.poll(() => focusLabel(page)).toMatch(/^(Play|Pause)$/)
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => focusLabel(page)).toBe('Forward 30 seconds')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(() => focusLabel(page)).toBe('Back 10 seconds')
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(() => focusLabel(page)).toBe('Audio and subtitles')
   const seen: string[] = []
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('ArrowRight')
@@ -317,8 +325,8 @@ test('a remote: OK pauses onto the scrubber, the arrows reach every control, and
     if (seen.at(-1) === label) break
     seen.push(label)
   }
-  // Transport in the middle, then audio and subtitles, settings, Watch together (where it may start rooms), Play on… and full screen.
-  expect(seen.slice(0, 3)).toEqual(['Forward 30 seconds', 'Audio and subtitles', 'Settings'])
+  // Audio and subtitles, settings, Watch together (where it may start rooms), Play on… and full screen.
+  expect(seen[0]).toBe('Settings')
   expect(seen.at(-1)).toBe('Full screen')
   // The one volume control is at the row's left end.
   for (let i = 0; i < 12 && (await focusLabel(page)) !== 'Mute'; i++) await page.keyboard.press('ArrowLeft')
@@ -336,8 +344,10 @@ test('a remote: OK pauses onto the scrubber, the arrows reach every control, and
   await expect(speedRow).toHaveAttribute('data-focused', 'true')
   await page.keyboard.press('Escape')
   await expect.poll(() => focusLabel(page)).toBe('Settings')
-  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowDown')
   await expect.poll(() => focusLabel(page)).toMatch(/^Seek\. /)
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(() => focusLabel(page)).toBe('Audio and subtitles')
   await page.keyboard.press('ArrowUp')
   await expect.poll(() => inBar(page)).toBe(false)
   // OK on the picture plays again; with focus out of the bar and nothing pending the controls hide.
@@ -347,10 +357,8 @@ test('a remote: OK pauses onto the scrubber, the arrows reach every control, and
   // Pausing from the picture and resuming with OK on Play does not leave the remote stuck in a bar that cannot hide.
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'paused')
-  // Down returns to the button that was used last; Play is a few to the left.
+  // Down from the picture stands on Play, on the timeline's line.
   await page.keyboard.press('ArrowDown')
-  await expect.poll(() => focusLabel(page)).toBe('Settings')
-  for (let i = 0; i < 10 && (await focusLabel(page)) !== 'Play'; i++) await page.keyboard.press('ArrowLeft')
   await expect.poll(() => focusLabel(page)).toBe('Play')
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('player')).toHaveAttribute('data-state', 'playing')
