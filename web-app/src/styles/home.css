@@ -44,7 +44,7 @@
 .home .tile-row > .ds-section-head .ds-section-title { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.005em; text-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
 .home .tile-row > .ds-row { padding-block: 0.65rem 0.9rem; }
 .home .tile { border-radius: 0.55rem; box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 0.3); }
-.home .tile.fx[data-focused='true'], .home .media-card .fx[data-focused='true'] > .tile {
+:where(html:not([data-input='touch'])) .home .tile.fx[data-focused='true'], :where(html:not([data-input='touch'])) .home .media-card .fx[data-focused='true'] > .tile {
   transform: scale(1.04); outline: 0.2rem solid #fff; outline-offset: 0.18rem; box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 0.45);
 }
 /* thin progress along the foot of a poster */
@@ -69,11 +69,19 @@
 .home-notices { position: relative; z-index: 4; display: flex; flex-direction: column; gap: .5rem; padding: 0.4rem var(--page-x) 0.6rem; }
 .notice { display: flex; align-items: center; gap: .75rem; padding: .4rem .5rem .4rem .75rem; border-radius: var(--r-lg); }
 .notice-open { flex: 1; min-width: 0; padding: .5rem .625rem; border-radius: var(--r-md); }
-.notice-open.fx[data-focused='true'] { transform: none; }
+:where(html:not([data-input='touch'])) .notice-open.fx[data-focused='true'] { transform: none; }
 .notice-icon { display: inline-block; vertical-align: -0.2em; margin-right: 0.5rem; color: var(--t-accent); }
 .watching-now .notice-open { display: flex; align-items: center; gap: .5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .watching-now .notice-open svg { flex: none; color: var(--t-accent); }
 .watching-now .notice-open strong { overflow: hidden; text-overflow: ellipsis; }
+/* Watch Together: a heading as a row's, then the open rooms side by side while there is width for them. */
+.home-together { gap: 0.55rem; }
+/* Under the hero the rows have little height: the section stays slim, so the posters below it still show. */
+.home-tv .home-together { padding-block: 0 0.5rem; gap: 0.4rem; }
+.home-tv .home-together .notice { padding-block: 0.2rem; }
+.home-together-title { margin: 0; font-size: 1.15rem; font-weight: 800; letter-spacing: -0.005em; line-height: 1.2; text-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.home-together-list { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+.home-together-list > .watching-now { flex: 1 1 24rem; min-width: 0; max-width: 44rem; }
 @media (max-width: 720px) {
   .home-hero { padding-top: 1rem; }
   .home-hero-body { max-width: none; }

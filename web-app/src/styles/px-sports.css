@@ -19,15 +19,15 @@
   .px-sports .sports-tiles { padding-top: 0.55rem; padding-bottom: 0.8rem; }
   /* cards: flat, rounded, a white ring and a small lift in focus (transform only) */
   .px-sports .sports-tile { border: 0; border-radius: var(--px-radius-lg); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .3); transition: transform var(--px-move) var(--px-ease); }
-  .px-sports .sports-tile.fx[data-focused='true'] {
+  :where(html:not([data-input='touch'])) .px-sports .sports-tile.fx[data-focused='true'] {
     transform: scale(1.05); outline: 0.2rem solid var(--px-fill); outline-offset: 0.18rem; box-shadow: 0 1rem 2.2rem rgb(0 0 0 / .5);
   }
   .px-sports .sports-tile-title { font-size: 1.05rem; }
   .px-sports .sports-quiet { background: var(--px-glass); border: 0; border-radius: var(--px-radius-lg); }
   /* lists (a sport picked, or a search): rows that take the white focus pill */
   .px-sports .sports-row, .px-sports .sports-chan { border-radius: var(--px-radius-lg); background: var(--px-glass); border-color: transparent; }
-  .px-sports .sports-row.fx[data-focused='true'], .px-sports .sports-chan.fx[data-focused='true'] {
+  :where(html:not([data-input='touch'])) .px-sports .sports-row.fx[data-focused='true'], :where(html:not([data-input='touch'])) .px-sports .sports-chan.fx[data-focused='true'] {
     transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .35);
   }
-  .px-sports .sports-row.fx[data-focused='true'] .label, .px-sports .sports-chan.fx[data-focused='true'] .label { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
+  :where(html:not([data-input='touch'])) .px-sports .sports-row.fx[data-focused='true'] .label, :where(html:not([data-input='touch'])) .px-sports .sports-chan.fx[data-focused='true'] .label { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
 }

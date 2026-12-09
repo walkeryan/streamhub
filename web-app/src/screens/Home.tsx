@@ -129,10 +129,19 @@ export function Home() {
     if (!box || stacked) return
     const onFocus = (e: FocusEvent) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>('.home-rows > *')
-      if (row) requestAnimationFrame(() => box.scrollTo({ top: row.offsetTop }))
+      if (row) requestAnimationFrame(() => box.scrollTo({ top: topFor(row) }))
     }
+    // Home opens on the first poster. What stands above the first row of titles (Watch Together, notices)
+    // stays in view with it: scrolled to that row, they were out of sight with nothing to say they were there.
+    const topFor = (row: HTMLElement) => (row === box.querySelector<HTMLElement>(':scope > .tile-row') ? 0 : row.offsetTop)
+    // A room opening or a notice arriving adds a section after focus has landed: place the rows again.
+    const placed = new MutationObserver(() => {
+      const row = document.activeElement?.closest<HTMLElement>('.home-rows > *')
+      if (row?.parentElement === box) box.scrollTo({ top: topFor(row) })
+    })
+    placed.observe(box, { childList: true })
     box.addEventListener('focusin', onFocus)
-    return () => box.removeEventListener('focusin', onFocus)
+    return () => { placed.disconnect(); box.removeEventListener('focusin', onFocus) }
   }, [stacked, isLoading, error])
 
   // As on the reference TV app, Home opens on the first poster of the first row; the hero follows it.

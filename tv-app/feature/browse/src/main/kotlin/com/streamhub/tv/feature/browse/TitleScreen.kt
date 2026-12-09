@@ -72,6 +72,11 @@ import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
 import com.streamhub.tv.core.data.model.TitleRating
 import com.streamhub.tv.core.data.model.TitleRecap
+import com.streamhub.tv.core.data.model.RequestPhases
+import com.streamhub.tv.core.data.model.RequestStates
+import com.streamhub.tv.core.data.repo.isOpenRequest
+import com.streamhub.tv.core.data.repo.requestOf
+import com.streamhub.tv.core.data.repo.requestStatus
 import java.util.Locale
 
 /**
@@ -112,8 +117,25 @@ internal fun playTarget(d: TitleDetail, episodes: List<Tile>): PlayTarget? {
         val code = listOfNotNull(next.seasonNumber?.let { "S$it" }, next.episodeNumber?.let { "E$it" }).joinToString(" ")
         return PlayTarget(next.id, "${if (p != null) "Resume" else "Play"} ${code.ifBlank { next.title }}".trim(), p)
     }
+    // A catalogue title no source has: there is nothing to play, so the page offers Request instead.
+    if (d.id.startsWith("tmdb:") && d.sources.none { it.playableInApp }) return null
     val p = pct(d.progressPct)?.takeIf { it in 0.01f..0.97f } ?: d.runtimeMin?.takeIf { d.resumePositionMs > 0 }?.let { (d.resumePositionMs / 60_000f / it).coerceIn(0.01f, 0.97f) }
     return PlayTarget(d.id, if (p != null) "Resume" else "Play", p)
+}
+
+internal fun requestLabel(state: String?): String =
+    if (state == RequestStates.DECLINED || state == RequestStates.FAILED) "Request again" else "Request"
+
+/** What a title with nothing to play says under its buttons: how its request is doing, else that no source has it. */
+internal fun unavailableNote(d: TitleDetail): String? {
+    if (d.kind == MediaKind.CHANNEL) return null
+    val request = requestOf(d.asTile())?.let(::requestStatus)
+    return when {
+        request != null && request.phase == RequestPhases.AVAILABLE -> "Available. It appears here after the next library sync."
+        request != null -> "Request: ${request.label}"
+        d.sources.any { it.playableInApp } -> null
+        else -> "Not available from your sources."
+    }
 }
 
 internal fun scoreLabel(r: TitleRating): String? {
@@ -179,13 +201,14 @@ internal fun TitleContent(
 
                     Row(Modifier.padding(top = 16.dp).focusRestorer().testTag("actions"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (target != null) RoundButton(Icons.Play, target.label, { actions.play(target.id, null) }, Modifier.focusRequester(playFocus).remembered(memory, "play"), alwaysLabel = true, ring = target.progress)
-                        else if (d != null && d.requestable) RoundButton(Icons.Plus, "Request", { actions.openWeb("/title/${android.net.Uri.encode(d.id)}") }, Modifier.focusRequester(playFocus), alwaysLabel = true)
+                        else if (d != null && d.requestable && !isOpenRequest(d.requestState)) RoundButton(Icons.Plus, requestLabel(d.requestState), { actions.openWeb("/title/${android.net.Uri.encode(d.id)}") }, Modifier.focusRequester(playFocus).remembered(memory, "request").testTag("title-request"), alwaysLabel = true)
                         if (target?.progress != null) RoundButton(Icons.Restart, "Play from the start", { actions.play(target.id, 0) }, Modifier.remembered(memory, "restart"))
                         if (d != null) RoundButton(if (favorite) Icons.Check else Icons.Bookmark, if (favorite) "On My List" else "Add to My List", {
                             favorite = !favorite; actions.toggleFavorite(d.asTile(), favorite)
-                        }, Modifier.remembered(memory, "favorite"))
+                        }, (if (target == null && !(d.requestable && !isOpenRequest(d.requestState))) Modifier.focusRequester(playFocus) else Modifier).remembered(memory, "favorite"))
                         if (d != null) RoundButton(Icons.More, "More", { more = true }, Modifier.remembered(memory, "more"))
                     }
+                    if (d != null && target == null) unavailableNote(d)?.let { Text(it, style = Look.Info.copy(color = Look.Text), modifier = Modifier.padding(top = 12.dp).testTag("title-unavailable")) }
                     val chips = formatChips(d?.mediaQuality)
                     if (chips.isNotEmpty()) Row(Modifier.padding(top = 12.dp).testTag("formats"), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips.forEach { Chip(it) } }
                 }
@@ -224,7 +247,7 @@ internal fun TitleContent(
                     MoreAction.FromStart -> target?.let { actions.play(it.id, 0) }
                     MoreAction.MyList -> { favorite = !favorite; actions.toggleFavorite(d.asTile(), favorite) }
                     MoreAction.GoToShow -> d.parent?.show?.let { onTitle(it.id) }
-                    MoreAction.WatchTogether, MoreAction.FullPage -> actions.openWeb("/title/${android.net.Uri.encode(d.id)}")
+                    MoreAction.WatchTogether, MoreAction.Request, MoreAction.FullPage -> actions.openWeb("/title/${android.net.Uri.encode(d.id)}")
                 }
             })
         }
@@ -308,7 +331,7 @@ private fun PlotParagraph(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-enum class MoreAction { FromStart, MyList, GoToShow, WatchTogether, FullPage }
+enum class MoreAction { FromStart, MyList, GoToShow, WatchTogether, Request, FullPage }
 
 /** ⋯ More: a near-black panel at the right edge with the title's other actions. Back or Left closes it. */
 @Composable
@@ -324,7 +347,8 @@ private fun MoreActions(d: TitleDetail, target: PlayTarget?, favorite: Boolean, 
             if (target != null) add(Triple(MoreAction.FromStart, Icons.Restart, "Play from the beginning"))
             add(Triple(MoreAction.MyList, if (favorite) Icons.Check else Icons.Bookmark, if (favorite) "Remove from My List" else "Add to My List"))
             if (d.parent?.show != null) add(Triple(MoreAction.GoToShow, Icons.Tv, "Go to ${d.parent!!.show!!.title}"))
-            add(Triple(MoreAction.WatchTogether, Icons.People, "Watch together"))
+            if (target != null) add(Triple(MoreAction.WatchTogether, Icons.People, "Watch together"))
+            if (d.requestable && target != null && !isOpenRequest(d.requestState)) add(Triple(MoreAction.Request, Icons.Plus, "Request missing seasons"))
             add(Triple(MoreAction.FullPage, Icons.Info, "Sources, audio and requests"))
         }
         items.forEachIndexed { i, (action, icon, label) ->

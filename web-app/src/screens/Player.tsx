@@ -42,6 +42,7 @@ import { useSession } from '../store/session'
 import { useCan } from '../api/me'
 import { useUi } from '../store/ui'
 import { fmtDuration, fmtTime, progressOf, useNow } from '../lib/util'
+import { pictureChips } from '../player/mediaInfo'
 import { usePlayerCompact, useTouchOnly } from '../player/playerLayout'
 import { HoldSkip, SeekIndicator } from '../player/PlayerControls'
 import { OverflowMenu, type OverflowItem } from '../ds'
@@ -682,6 +683,9 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
         // A second row of the bar (a phone, a channel's archive controls) is left by spatial navigation.
         if (row === 'lower') return
         handled()
+        // The TV layout: Up from the timeline's line reaches the round buttons, Up from those the picture.
+        if (row === 'line') { void setFocus('pb:subs'); return }
+        if (row === 'actions') { setOverlay(null); return }
         if (row === 'first' && (a.canSeek || liveSeek.current?.available)) void setFocus('pb:scrub'); else setOverlay(null)
         return
       }
@@ -837,6 +841,11 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
   const fileTrack = fileTracks.find((t) => t.index === desc?.audio_track)
   const audioValue = fileTrack ? trackLabel(fileTrack) : tr.audio.find((t) => t.active)?.label ?? 'Default'
   const subsValue = tr.subs.find((t) => t.active)?.label ?? 'Off'
+  // Under the title, as on the TV: how long it runs and what the picture is (HDR, 4K).
+  const facts = [
+    ...(!live && duration >= 60 ? [{ text: `${Math.round(duration / 60)} minutes`, chip: false }] : []),
+    ...pictureChips(current?.media_info).map((text) => ({ text, chip: true })),
+  ]
   const topLine = episodic ? episodeLine(current?.show?.title, current?.season_number, current?.episode_number) || null : null
   const miniTitle = current?.show?.title ?? (live ? channel?.name ?? title : title)
   const miniLine = episodic ? [episodeCode(current?.season_number, current?.episode_number), title].filter(Boolean).join(' · ') : live ? channel?.now?.title ?? null : null
@@ -1043,6 +1052,7 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
             <h1 className="ptitle-main truncate" data-testid="player-title">{title}</h1>
             {topLine && <p className="ptitle-line truncate" data-testid="player-line">{topLine}</p>}
             {!topLine && desc?.subtitle && <p className="ptitle-line truncate">{desc.subtitle}</p>}
+            {!compact && facts.length > 0 && <p className="ptitle-facts truncate" data-testid="player-facts">{facts.map((f) => <span key={f.text} data-chip={f.chip || undefined}>{f.text}</span>)}</p>}
           </div>
           {roomCtl?.top}
           <FocusGroup focusKey="pt" className="ptop-actions">
@@ -1050,12 +1060,14 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
             {lockable && !compact && <GlassButton focusKey="pt:lock" icon="lock" label="Lock player controls" onEnter={() => setLockId(id)} testId="player-lock" className="pbtn" />}
             {canMinimise && <GlassButton focusKey="pt:mini" icon="chevD" label="Minimise" title="Minimise: keep playing while you browse" onEnter={minimise} testId="player-minimise" className="pbtn" />}
           </FocusGroup>
+          {!compact && <PlayerClock endsInS={!live && duration > 0 && state !== 'error' ? Math.max(0, duration - position) / speed : null} />}
         </div>
         <div className="bottom" ref={bottomRef} onPointerEnter={(e) => { if (e.pointerType === 'mouse') overChrome.current = true }} onPointerLeave={() => { overChrome.current = false }}>
           {zappable && live && !previewScene && desc?.id === id && !pb.audioBlocked && state !== 'error' &&
             <LocalBufferControls key={desc.url ?? id} window={pb.bufferWindow} media={videoRef} programmeTime={pb.programmeTime}
               playbackAt={pb.bufferPlaybackAt} seekServer={pb.seekBuffer} resume={pb.resume} control={liveSeek} timeshifted={pb.timeshifted} markLocalSeek={pb.markLocalSeek} livePosition={pb.livePosition} />}
-          {!live && (
+          {/* A phone keeps its own bar: the timeline, then the transport in the middle of the picture and the rest in a row. */}
+          {compact && !live && (
             <div className="ptimeline">
               <span className="ptime-el" data-testid="player-elapsed">{fmtDuration(position)}</span>
               <Scrubber position={position} duration={duration} loaded={loaded} target={seek.pending?.target ?? null} hint={hint}
@@ -1070,9 +1082,9 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
           )}
 
           <FocusGroup focusKey="pb" className="pbar" data-testid="player-bar" preferred="pb:play">
-            <div className="pbar-row">
-              <div className="pbar-group pbar-start">
-                {/* One volume control: a slider beside it for a mouse; a phone's own buttons are its volume. */}
+            {compact ? (
+              <div className="pbar-row">
+                <div className="pbar-group pbar-start">
                 {!touchOnly && <div className="pvol">
                   <GlassButton focusKey="pb:mute" icon={prefs.muted || prefs.volume === 0 ? 'mute' : 'volume'} pressed={prefs.muted} label={prefs.muted ? 'Unmute' : 'Mute'} title={`${prefs.muted ? 'Unmute' : 'Mute'} (M)`} onEnter={toggleMute} testId="player-mute" className="pbtn" />
                   <input type="range" className="pvol-slider" min={0} max={100} step={5} tabIndex={-1} aria-label="Volume" data-testid="player-volume"
@@ -1082,8 +1094,8 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
                     onPointerUp={(e) => e.currentTarget.blur()} />
                 </div>}
                 {live && <span className="plive" data-behind={pb.timeshifted || undefined} data-testid="player-live">{pb.timeshifted ? 'Behind live' : 'Live'}</span>}
-              </div>
-              <div className="pbar-group pbar-center">
+                </div>
+                <div className="pbar-group pbar-center">
                 {episodic && <GlassButton focusKey="pb:prev" icon="prev" label="Previous episode" disabled={!prevEp} onEnter={goPrevious} testId="player-prev" className="pbtn pbtn-ep" />}
                 {!live && <HoldSkip focusKey="pb:back10" disabled={!canSeek} icon="back10" label="Back 10 seconds" title="Back 10 seconds (←, hold to go faster)" onStep={(held) => seek.step(-1, { held })} />}
                 {zappable && <GlassButton focusKey="pb:ch-" icon="chevD" label="Channel down" title="Channel down (↓)" onEnter={() => zap(-1)} className="pbtn" />}
@@ -1091,21 +1103,71 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
                 {zappable && <GlassButton focusKey="pb:ch+" icon="up" label="Channel up" title="Channel up (↑)" onEnter={() => zap(1)} className="pbtn" />}
                 {!live && <HoldSkip focusKey="pb:fwd30" disabled={!canSeek} icon="fwd30" label="Forward 30 seconds" title="Forward 30 seconds (Shift+→, hold to go faster)" onStep={(held) => seek.step(1, { stepS: 30, held })} />}
                 {episodic && <GlassButton focusKey="pb:next" icon="next" label="Next episode" disabled={!nextEp} onEnter={() => goNext('manual')} testId="player-next" className="pbtn pbtn-ep" />}
-              </div>
-              <div className="pbar-group pbar-end">
+                </div>
+                <div className="pbar-group pbar-end">
                 <GlassButton focusKey="pb:subs" icon="cc" pressed={tr.subs.some((t) => t.active)} label="Audio and subtitles" title={`Audio and subtitles · ${audioValue} · Subtitles ${subsValue.toLowerCase() === 'off' ? 'off' : subsValue} (A, C)`} onEnter={() => openMenu('tracks')} testId="player-subs-btn" className="pbtn" />
                 <GlassButton focusKey="pb:menu" icon="gear" label="Settings" title="Settings (S)" onEnter={() => openMenu('settings')} testId="player-menu-btn" className="pbtn" />
                 {zappable && <GlassButton focusKey="pb:list" icon="episodes" label="Channels" title="Channels (OK)" onEnter={() => setOverlay('list')} testId="player-list-btn" className="pbtn" />}
                 {!compact && <>
                   {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" className="pbtn" />}
                   {mayPlayOn && <GlassButton focusKey="pb:playon" icon="tv" label="Play on…" title="Play on another of your devices" onEnter={playOnElsewhere} testId="player-play-on" className="pbtn" />}
+                  {roomCtl?.bar}
                   {!tv && !touchApp && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
                 </>}
                 {compact && <OverflowMenu focusKey="pb:more" menuKey="pmore" items={moreItems} title={title} label="More playback actions" tip={false}
                   testId="player-more" menuTestId="player-more-menu" onOpenChange={setMoreOpen} />}
-                {roomCtl?.bar}
+                {compact && roomCtl?.bar}
+                </div>
               </div>
-            </div>
+            ) : <>
+              {/* Everywhere else, the TV player's layout: a row of round buttons above the right end of the
+                  timeline, and one line under it with the transport, the elapsed time, the timeline and what is left. */}
+              <div className="pbar-actions" data-testid="player-actions">
+                {!touchOnly && <div className="pvol">
+                  <GlassButton focusKey="pb:mute" icon={prefs.muted || prefs.volume === 0 ? 'mute' : 'volume'} pressed={prefs.muted} label={prefs.muted ? 'Unmute' : 'Mute'} title={`${prefs.muted ? 'Unmute' : 'Mute'} (M)`} onEnter={toggleMute} testId="player-mute" className="pbtn" />
+                  <input type="range" className="pvol-slider" min={0} max={100} step={5} tabIndex={-1} aria-label="Volume" data-testid="player-volume"
+                    value={prefs.muted ? 0 : Math.round(prefs.volume * 100)} onChange={(e) => changeVolume(Number(e.target.value) / 100)}
+                    style={{ '--pvol': `${prefs.muted ? 0 : Math.round(prefs.volume * 100)}%` } as CSSProperties}
+                    // The arrows are seek and volume keys, not this slider's: give the keyboard back once the mouse lets go.
+                    onPointerUp={(e) => e.currentTarget.blur()} />
+                </div>}
+                {episodic && <GlassButton focusKey="pb:prev" icon="prev" label="Previous episode" disabled={!prevEp} onEnter={goPrevious} testId="player-prev" className="pbtn pbtn-ep" />}
+                {episodic && <GlassButton focusKey="pb:next" icon="next" label="Next episode" disabled={!nextEp} onEnter={() => goNext('manual')} testId="player-next" className="pbtn pbtn-ep" />}
+                <GlassButton focusKey="pb:subs" icon="cc" pressed={tr.subs.some((t) => t.active)} label="Audio and subtitles" title={`Audio and subtitles · ${audioValue} · Subtitles ${subsValue.toLowerCase() === 'off' ? 'off' : subsValue} (A, C)`} onEnter={() => openMenu('tracks')} testId="player-subs-btn" className="pbtn" />
+                <GlassButton focusKey="pb:menu" icon="gear" label="Settings" title="Settings (S)" onEnter={() => openMenu('settings')} testId="player-menu-btn" className="pbtn" />
+                {zappable && <GlassButton focusKey="pb:list" icon="episodes" label="Channels" title="Channels (OK)" onEnter={() => setOverlay('list')} testId="player-list-btn" className="pbtn" />}
+                {!compact && <>
+                  {mayTogether && <GlassButton focusKey="pb:together" icon="people" disabled={startingRoom} label="Watch together" onEnter={() => void startTogether()} testId="player-together-btn" className="pbtn" />}
+                  {mayPlayOn && <GlassButton focusKey="pb:playon" icon="tv" label="Play on…" title="Play on another of your devices" onEnter={playOnElsewhere} testId="player-play-on" className="pbtn" />}
+                  {roomCtl?.bar}
+                  {!tv && !touchApp && <GlassButton focusKey="pb:fs" icon="fullscreen" label="Full screen" title="Full screen (F)" onEnter={fullscreen} className="pbtn" />}
+                </>}
+                {compact && <OverflowMenu focusKey="pb:more" menuKey="pmore" items={moreItems} title={title} label="More playback actions" tip={false}
+                  testId="player-more" menuTestId="player-more-menu" onOpenChange={setMoreOpen} />}
+                {compact && roomCtl?.bar}
+              </div>
+              <div className="pbar-line">
+                <div className="pbar-transport">
+                {!live && <HoldSkip focusKey="pb:back10" disabled={!canSeek} icon="back10" label="Back 10 seconds" title="Back 10 seconds (←, hold to go faster)" onStep={(held) => seek.step(-1, { held })} />}
+                {zappable && <GlassButton focusKey="pb:ch-" icon="chevD" label="Channel down" title="Channel down (↓)" onEnter={() => zap(-1)} className="pbtn" />}
+                <GlassButton focusKey="pb:play" icon={paused ? 'play' : 'pause'} label={paused ? 'Play' : 'Pause'} title={`${paused ? 'Play' : 'Pause'} (Space)`} onEnter={playFromBar} testId="player-play" className="pbtn pbtn-play" />
+                {zappable && <GlassButton focusKey="pb:ch+" icon="up" label="Channel up" title="Channel up (↑)" onEnter={() => zap(1)} className="pbtn" />}
+                {!live && <HoldSkip focusKey="pb:fwd30" disabled={!canSeek} icon="fwd30" label="Forward 30 seconds" title="Forward 30 seconds (Shift+→, hold to go faster)" onStep={(held) => seek.step(1, { stepS: 30, held })} />}
+                </div>
+                {live && <span className="plive" data-behind={pb.timeshifted || undefined} data-testid="player-live">{pb.timeshifted ? 'Behind live' : 'Live'}</span>}
+                {!live && <>
+              <span className="ptime-el" data-testid="player-elapsed">{fmtDuration(position)}</span>
+              <Scrubber position={position} duration={duration} loaded={loaded} target={seek.pending?.target ?? null} hint={hint}
+                busy={seek.heading !== null} disabled={!canSeek} onSeek={seek.seekNow} onStep={(dir) => seek.step(dir)}
+                onEnter={() => { if (seek.hasPending()) seek.commit(); else playFromBar() }} marks={marks} preview={preview} onDown={() => void setFocus('pb:play')} />
+              <span role="button" tabIndex={-1} className="ptime" data-testid="player-time" onClick={() => setPrefs({ remaining: !prefs.remaining })}
+                aria-label={`${fmtDuration(position)} of ${fmtDuration(duration)}. Select to show ${prefs.remaining ? 'the length' : 'the time remaining'}.`}
+                title={prefs.remaining ? 'Show the length' : 'Show the time remaining'}>
+                {prefs.remaining ? `−${fmtDuration(Math.max(0, duration - position))}` : fmtDuration(duration)}
+              </span>
+                </>}
+              </div>
+            </>}
             {(pb.bufferWindow || pb.bufferIssue || zappable) && (
               <div className="pbar-extra">
                 {pb.bufferIssue && <span role="status">{pb.bufferIssue}</span>}
@@ -1231,8 +1293,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
       {/* OK on live: mini channel list */}
       {overlay === 'list' && (
         <div className="scrim" style={{ justifyItems: 'start', alignItems: 'stretch', padding: 0, background: 'rgba(0,0,0,.35)' }} onMouseDown={(e) => e.target === e.currentTarget && closeOverlay()}>
-          <FocusGroup focusKey="pl" boundary className="dialog" role="dialog" label="Channels" data-testid="player-list" style={{ borderRadius: 0, width: 'min(26rem, 100%)', maxHeight: '100dvh', background: 'var(--t-surface)', color: 'var(--t-text)' }}>
-            <h2 className="title-xl">Channels</h2>
+          <FocusGroup focusKey="pl" boundary className="dialog player-list" role="dialog" label="Channels" data-testid="player-list" style={{ borderRadius: 0, width: 'min(26rem, 100%)', maxHeight: '100dvh', background: 'var(--t-surface)', color: 'var(--t-text)' }}>
+            {/* On a phone the list is as wide as the screen: nothing of the player is left to tap, so it has a close button. */}
+            <div className="player-list-head">
+              <h2 className="title-xl">Channels</h2>
+              {lockable && <Focusable focusKey="pl:close" className="pm-close" label="Close" onEnter={closeOverlay} data-testid="player-list-close"><Icon name="x" size={20} /></Focusable>}
+            </div>
             <div className="flex flex-col gap-2">
               {list.map((c) => (
                 <ChannelRow key={c.id} focusKey={c.id === id ? 'pl:current' : `pl::${c.id}`} channel={c} compact onEnter={() => { closeOverlay(); zapTo(c.id) }} />
@@ -1250,9 +1316,12 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
 const MENU_TITLE: Record<MenuSection, string> = { all: 'Playback', tracks: 'Audio & subtitles', audio: 'Audio', subs: 'Subtitles', settings: 'Settings' }
 
 /** Where remote focus is in the control bar: on the scrubber, in the first row of buttons, in a row below it, or elsewhere. */
-function barRow(): 'scrub' | 'first' | 'lower' | 'out' {
+function barRow(): 'scrub' | 'first' | 'lower' | 'out' | 'line' | 'actions' {
   const focused = document.querySelector<HTMLElement>('.player-ui .bottom .fx[data-focused="true"]')
   if (!focused) return 'out'
+  // Everywhere but a phone: the round buttons, and under them the line with the transport and the timeline.
+  if (focused.closest('.pbar-actions')) return 'actions'
+  if (focused.closest('.pbar-line')) return 'line'
   if (focused.closest('.scrub')) return 'scrub'
   const first = focused.closest('[data-testid="player-bar"]')?.querySelector<HTMLElement>('.fx')
   if (!first) return 'out'
@@ -1280,4 +1349,15 @@ function MenuSection({ title, children }: { title: string; children: React.React
 function HandoffFocus({ keyName = 'ho:open' }: { keyName?: string }) {
   useEffect(() => { const t = window.setTimeout(() => void setFocus(keyName), 50); return () => window.clearTimeout(t) }, [keyName])
   return null
+}
+
+/** The time of day and, for a title, when it ends at the speed it is playing: the top right of the player, as on the TV. */
+function PlayerClock({ endsInS }: { endsInS: number | null }) {
+  const now = useNow(15_000)
+  return (
+    <div className="pclock" data-testid="player-clock">
+      <b>{fmtTime(now)}</b>
+      {endsInS !== null && <span data-testid="player-ends">Ends at {fmtTime(now + endsInS * 1000)}</span>}
+    </div>
+  )
 }

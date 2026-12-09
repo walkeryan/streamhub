@@ -604,7 +604,7 @@ private fun ChannelList(state: LiveState, now: Long, memory: FocusMemory, active
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(c.number.toString(), style = Look.Caption.copy(color = ink), modifier = Modifier.width(40.dp))
-                    ChannelLogo(c.name, c.logo, Modifier.size(44.dp, 28.dp))
+                    ChannelLogo(c.name, c.logo, Modifier.size(44.dp, 28.dp), ink = ink)
                     Text(c.name, style = Look.Caption.copy(color = ink, fontSize = 12.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.padding(start = 12.dp).width(170.dp))
                     Text(c.now?.title.orEmpty(), style = Look.Small.copy(color = if (focused) Look.Ink.copy(alpha = 0.75f) else Look.Muted, fontSize = 11.sp), maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.weight(1f))
                     c.now?.let { Text(leftOf(epochOf(it.stop), now), style = Look.Small.copy(color = if (focused) Look.Ink.copy(alpha = 0.75f) else Look.Dim)) }
