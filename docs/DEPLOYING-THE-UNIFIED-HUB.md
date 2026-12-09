@@ -33,7 +33,8 @@ the upgrade checklist for an existing installation. Design: `docs/superpowers/sp
    (type Xtream, the manager's URL and a user created for StreamHub there). Recommended source options:
    `proxy: "always"` (clients never see the manager), `max_connections` (what the provider allows),
    `default_language`, `adult_categories`, `hidden_groups`, and `shelf_map` / `group_map` for names the built-in
-   cleanup does not get right. Then run a sync.
+   cleanup does not get right. `adult_hidden_text` (a list of text fragments) leaves out of the catalog every adult
+   title whose name contains one of them, in any case; ordinary titles are never affected. Then run a sync.
 3. **Library server.** Link it from Sources (Plex uses a PIN link; StreamHub gets its own token and never needs
    the server's). Set its `default_language`. To sync resume points with Plex, turn on "Link to Plex account" on
    the one user who owns that Plex account.
