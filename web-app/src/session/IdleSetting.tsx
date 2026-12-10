@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Chip } from '../components/ui'
 import { GlassPanel, SectionHeader } from '../ds'
 import { FocusGroup, FocusableInput } from '../nav/Focusable'
-import { useIdleMinutes } from './useIdleSignOut'
+import { useIdleMinutes } from './useIdleTimeout'
 
 export function IdleSetting() {
   const pref = useIdleMinutes()
@@ -12,7 +12,7 @@ export function IdleSetting() {
   return (
     <GlassPanel as="section" className="acct-group" label="Idle timeout" testId="idle-setting">
       <SectionHeader title="Idle timeout" />
-      <p className="acct-note">After inactivity, shared TVs return to Who's watching; personal devices sign out. Watching a title keeps the session open.</p>
+      <p className="acct-note">A shared TV left alone this long on your profile goes back to Who's watching. Watching a title keeps it where it is. Browsers, phones and a TV of your own are not signed out.</p>
       <FocusGroup focusKey="idle:presets" className="acct-chips">
         {[0, 5, 15, 30, 60].map((value) => (
           <Chip
@@ -28,8 +28,8 @@ export function IdleSetting() {
       {/* A custom length matches no chip, so this line is the only place that says what is set. */}
       <p className="acct-small" aria-live="polite">
         {pref.value
-          ? 'Times out after ' + pref.value + (pref.value === 1 ? ' minute' : ' minutes') + ' without activity.'
-          : 'Off: this profile never times out.'}
+          ? 'A shared TV goes back to Who\'s watching after ' + pref.value + (pref.value === 1 ? ' minute' : ' minutes') + ' without activity.'
+          : 'Off: a shared TV stays on this profile.'}
       </p>
       <section className="acct-field">
         <h3 className="acct-kicker">Custom timeout</h3>

@@ -50,11 +50,12 @@ export const refreshMe = () => void queryClient.invalidateQueries({ queryKey: ME
 const refreshes = new Map<string, Promise<boolean>>()
 
 /**
- * `soft` is the refresh made ahead of time, for a token about to expire: a network failure or a
- * server error then just leaves the old token in place (the request goes ahead and, if refused,
- * takes the ordinary refresh-and-retry path). Only the server refusing the refresh token signs out.
+ * Trades the refresh token for new tokens; true when it did. Only the server refusing the refresh
+ * token signs out. No answer (offline, a laptop just awake), a server error, a busy server or a
+ * proxy's page in the server's place says nothing about the session: it stays stored, this request
+ * fails, and the next one asks again.
  */
-async function refreshTokens(soft = false): Promise<boolean> {
+async function refreshTokens(): Promise<boolean> {
   const { refreshSession, clear, generation, profile } = useSession.getState()
   let { refresh } = useSession.getState()
   if (!refresh) return false
@@ -67,14 +68,16 @@ async function refreshTokens(soft = false): Promise<boolean> {
   const existing = refreshes.get(refresh)
   if (existing) return existing
   const pending = (async () => {
+    let refused = false
     try {
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: refresh }),
       })
-      if (!res.ok && soft && (res.status >= 500 || res.status === 429)) return false
+      if (res.status >= 500 || res.status === 429 || res.status === 408) return false
       if (!res.ok) {
+        refused = true
         // A suspended user's refresh is refused too, and so is a device that was signed out elsewhere; they are told why.
         const why = await codeOf(res)
         const reason = why === 'user_suspended' ? SUSPENDED : why === 'session_revoked' ? REVOKED : null
@@ -84,12 +87,13 @@ async function refreshTokens(soft = false): Promise<boolean> {
       const t = (await res.json()) as AuthTokens
       // A pending refresh must not restore a logged-out or replaced profile.
       if (useSession.getState().refresh !== refresh) return false
-      if (!refreshSession(t.access_token, t.refresh_token, t.profile, refresh, generation)) throw new Error('Refresh session changed')
+      if (!refreshSession(t.access_token, t.refresh_token, t.profile, refresh, generation)) {
+        refused = true
+        throw new Error('Refresh session changed')
+      }
       return true
-    } catch (error) {
-      // Offline, a launch must not sign out: the soft refresh never got an answer to act on.
-      if (soft && error instanceof TypeError) return false
-      if (useSession.getState().refresh === refresh && useSession.getState().generation === generation) clear()
+    } catch {
+      if (refused && useSession.getState().refresh === refresh && useSession.getState().generation === generation) clear()
       return false
     } finally {
       window.setTimeout(() => refreshes.delete(refresh), 0)
@@ -135,7 +139,7 @@ export const authenticatedFetch = async (input: Request): Promise<Response> => {
   // A launch after a while away holds an expired access token. Refreshing it first saves every
   // first request a refused round trip (Home, /auth/me and /profiles all start at once).
   const stored = useSession.getState()
-  if (stored.access && stored.refresh && expiresSoon(stored.access, Date.now())) await refreshTokens(true)
+  if (stored.access && stored.refresh && expiresSoon(stored.access, Date.now())) await refreshTokens()
   const initialProfile = useSession.getState().profile?.id
   const initialRefresh = useSession.getState().refresh
   const retry = input.clone()
