@@ -471,6 +471,8 @@ class MainActivity : ComponentActivity() {
     private fun closeOverlay() {
         overlay.value = null
         refreshKey.value++
+        // "Who's watching?" may have handed this TV to someone else while the web app was in front.
+        vm.adoptWebSession()
     }
 
     /** The web app asks to be in front of native browsing ("Who's watching?"), or is done. */
