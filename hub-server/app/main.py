@@ -36,6 +36,7 @@ from app.infra.logging import configure_logging
 from app.infra.settings import APP_VERSION, AppSettings
 from app.services.context import is_https, public_base
 from app.services.errors import PermissionDenied, ServiceError
+from app.services.named_proxies import NamedProxies, NamedProxyMiddleware
 from app.services.network import is_trusted_proxy, vouched_for
 
 log = logging.getLogger(__name__)
@@ -151,6 +152,9 @@ def create_app(
         finally:
             public_base.reset(t1)
             is_https.reset(t2)
+
+    # Added last, so it runs first: a proxy trusted by name is settled before anything reads the peer.
+    app.add_middleware(NamedProxyMiddleware, proxies=NamedProxies(settings.forwarded_allow_ips))
 
     @app.exception_handler(ServiceError)
     async def service_error(_req: Request, exc: ServiceError) -> JSONResponse:

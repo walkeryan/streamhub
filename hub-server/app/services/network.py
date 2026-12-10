@@ -59,7 +59,11 @@ def _within(address: Address, networks: tuple[Network, ...]) -> bool:
 
 @lru_cache(maxsize=8)
 def _trusted(spec: str) -> tuple[bool, tuple[Network, ...]]:
-    """``FORWARDED_ALLOW_IPS`` as uvicorn reads it: ``*`` is everyone; names that are not addresses are skipped."""
+    """``FORWARDED_ALLOW_IPS`` as uvicorn reads it: ``*`` is everyone; names that are not addresses are skipped.
+
+    A proxy listed by host name is ``named_proxies``' to recognise: by the time a request gets here,
+    the client it forwarded for stands in its place, as for a listed address under uvicorn.
+    """
     parts = [part.strip() for part in spec.split(",") if part.strip()]
     networks: list[Network] = []
     for part in parts:

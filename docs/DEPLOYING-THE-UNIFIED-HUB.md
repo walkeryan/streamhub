@@ -67,6 +67,12 @@ Set it to the address or subnet the proxy or tunnel connector connects **from**,
 `FORWARDED_ALLOW_IPS=172.18.0.5`, or the Docker network the connector is on, `172.18.0.0/16`. The default is
 `127.0.0.1`, which is right only for a proxy in the same network namespace.
 
+A container's address is Docker's to hand out, and a restart of the Docker service can hand out a different one.
+A proxy or connector on the server's own Docker network is better listed by its container name:
+`FORWARDED_ALLOW_IPS=127.0.0.1,cloudflared`. The server looks the name up, and looks again when a forwarded
+request arrives from an address it does not know, so the proxy is still believed after it moves. A name that
+does not resolve trusts nobody, and the log says so (`Trusted proxy ... has no address`).
+
 - Never `*`. It means every client is believed about its own address; the server warns at startup when it sees it.
 - If the proxy is not listed, the server fails closed: a request that carries a forwarding header from an
   unlisted peer is treated as coming from outside the home, whatever the header says. Nobody is let in by

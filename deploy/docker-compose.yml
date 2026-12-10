@@ -31,5 +31,5 @@ services:
       # XAI_API_KEY: "${XAI_API_KEY:-}"          # optional; generated art for football matchup cards
       # MATCHUP_ART_DAILY_LIMIT: "100"           # optional; image requests per UTC day (about 6 cents each)
       # Trust X-Forwarded-* only from your reverse proxy network (see README).
-      # FORWARDED_ALLOW_IPS: "172.18.0.0/16"
+      # FORWARDED_ALLOW_IPS: "172.18.0.0/16"    # or the proxy container's name: "127.0.0.1,cloudflared"
     restart: unless-stopped
