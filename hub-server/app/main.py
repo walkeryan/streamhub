@@ -59,7 +59,8 @@ HSTS = "max-age=31536000"
 WEB_APP_CSP = "; ".join(
     (
         "default-src 'self'",
-        "script-src 'self'",
+        # Google's Cast sender library, which Chromium browsers load to play on a Chromecast.
+        "script-src 'self' https://www.gstatic.com",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https: http:",
         "media-src 'self' data: blob: https: http:",
@@ -72,6 +73,30 @@ WEB_APP_CSP = "; ".join(
         "frame-ancestors 'none'",
     )
 )
+
+
+# A stream address is its own credential (the token in its path), and a Chromecast's player fetches
+# playlists and segments from Google's page, not this site's: any origin may read them, without cookies.
+STREAM_PREFIX = f"{API_PREFIX}/stream/"
+STREAM_CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
+}
+STREAM_PREFLIGHT = {
+    **STREAM_CORS,
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+    "Access-Control-Allow-Headers": "Range",
+    "Access-Control-Max-Age": "600",
+}
+
+
+async def _stream_cors(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    if request.method == "OPTIONS" and "access-control-request-method" in request.headers:
+        return Response(status_code=204, headers=STREAM_PREFLIGHT)
+    response = await call_next(request)
+    for name, value in STREAM_CORS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 def secure(response: Response, https: bool) -> Response:
@@ -148,6 +173,8 @@ def create_app(
         t2 = is_https.set(proto == "https")
         request.state.https = proto == "https"
         try:
+            if request.url.path.startswith(STREAM_PREFIX):
+                return secure(await _stream_cors(request, call_next), proto == "https")
             return secure(await call_next(request), proto == "https")
         finally:
             public_base.reset(t1)
