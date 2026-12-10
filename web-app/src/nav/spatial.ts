@@ -63,6 +63,9 @@ export function startSpatialNavigation(): void {
   })
 }
 
+/** "Who's watching?" (components/WhoIsWatching.tsx): it covers the whole screen, over whatever screen is open. */
+export const PICKER_LAYER = '.who-screen'
+
 export { setFocus, getCurrentFocusKey, doesFocusableExist }
 export {
   pause as pauseNav, resume as resumeNav, navigateByDirection,
