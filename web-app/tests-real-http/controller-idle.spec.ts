@@ -118,21 +118,10 @@ test('paired receiver accepts a phone, plays remotely, and reports transport sta
     await page.goto('/title/tmdb%3Amovie%3A140607')
     await page.getByTestId('title-play').click()
     await expect(receiver.getByTestId('receiver-video')).toBeVisible({ timeout: 20000 })
-    await receiver.evaluate(() => {
-      const key = Object.keys(localStorage).find((k) => k.startsWith('sh.idle.v1:'))
-      if (!key) throw new Error('The configured receiver timeout was not loaded')
-      localStorage.setItem(key, String(Date.now() - 65_000))
-      window.dispatchEvent(new Event('pageshow'))
-    })
-    await expect
-      .poll(() =>
-        receiver.evaluate(
-          () =>
-            Number(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('sh.idle.v1:'))!)) >
-            Date.now() - 5000,
-        ),
-      )
-      .toBe(true)
+    // This TV is one person's own: the profile's idle timeout is for a shared TV, so no idle clock runs
+    // here and the TV keeps its session.
+    expect(await receiver.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('sh.idle.')))).toEqual([])
+    expect(await receiver.evaluate(() => !!localStorage.getItem('sh.session.v1'))).toBe(true)
     await expect(page).not.toHaveURL(/\/play\//)
     await personalSettings()
     await page.getByRole('button', { name: /TV controls for/ }).click()
