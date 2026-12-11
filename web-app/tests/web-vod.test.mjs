@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initialTrack, trackLabel } from '../src/player/audioTracks.ts'
-import { seekPlan } from '../src/player/restartSeek.ts'
+import { seekPlan, sessionGone } from '../src/player/restartSeek.ts'
 
 const french = { index: 0, language: 'fra', codec: 'ac3', channels: 6, title: null, default: false }
 const english = { index: 1, language: 'eng', codec: 'eac3', channels: 2, title: null, default: true }
@@ -61,4 +61,13 @@ test('a stream URL that will not play says which kind of no it is', async () => 
   for (const code of ['session_revoked', 'user_suspended', 'session_stale']) assert.deepEqual(streamRefusal({ code, message: '' }), { session: true })
   assert.equal(streamRefusal({ code: 'not_found', message: '' }), null)
   assert.equal(streamRefusal(undefined), null)
+})
+
+test('a missing segment means the session is gone; anything else is for the usual retries', () => {
+  assert.equal(sessionGone('fragLoadError', 404), true)
+  // The server is restarting or unreachable, the request timed out, the playlist (not a segment) failed.
+  assert.equal(sessionGone('fragLoadError', 502), false)
+  assert.equal(sessionGone('fragLoadError', undefined), false)
+  assert.equal(sessionGone('fragLoadTimeOut', undefined), false)
+  assert.equal(sessionGone('levelLoadError', 404), false)
 })

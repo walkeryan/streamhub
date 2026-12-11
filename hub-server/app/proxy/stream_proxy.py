@@ -24,6 +24,16 @@
   of the same game gives the old channel's upstream back at once, instead of after its linger or
   idle reap, when nobody else (another viewer or device, a recording, a room, a pair, a buffer)
   uses it.
+- **A paused film lets go** (``lets_go``): a film nobody has taken anything of for ``PAUSED_RELEASE_S``
+  gives its source connection back, so a paused player does not keep others out of a source that
+  limits connections. A passthrough transfer is opened again at the byte it stopped at when the
+  client reads on (``_reopen_http``). A web VOD session is parked (``_park_hls``): ffmpeg stops and
+  the playlist is closed, so the player plays what was produced and then asks for a new session
+  from there, exactly as when a source drops mid-film. Once the parked files are cleared away
+  (``VOD_DONE_IDLE_S``) the next segment the player asks for is not found, which the web player
+  takes as its cue to ask for a new session from where the viewer is. Only what the route marks:
+  episodes keep their connection, because some panels refuse to open an episode while any other
+  stream is open.
 
 Seeking in a web VOD session is restart-at-offset. A session starts at ``start_s`` (``-ss`` before
 ``-i``) and its playlist only ever lists what ffmpeg has produced since, as an ``EVENT`` playlist
@@ -83,6 +93,10 @@ VOD_BURST_S = "30"
 CANVAS_LIVE_BURST_S = "6"
 # A finished VOD session holds no upstream connection, only files: keep it through a pause.
 VOD_DONE_IDLE_S = 600.0
+# A film whose client has taken nothing for this long is paused: its source connection is given back.
+# Players that are playing ask again within seconds (a segment each few seconds, a full buffer topped up).
+# Longer than ``HLS_IDLE_S`` on purpose: a session whose player has gone is cleared away, not parked.
+PAUSED_RELEASE_S = 120.0
 # A pinned upstream URL is kept this long after its last use, and while a session is using it.
 PIN_TTL_S = 2 * 3600.0
 # An upstream that gave no session (it answers directly, or was busy or down) is asked again after this.
@@ -129,6 +143,21 @@ class Viewer:
 
 
 HOP_HEADERS = {"content-type", "content-length", "accept-ranges", "content-range", "last-modified", "etag"}
+CONTENT_RANGE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)")
+
+
+def body_span(status: int, headers: Any) -> tuple[int, int | None, int | None] | None:
+    """Where a response's body sits in its file: its first byte, its last byte and the file's length,
+    as far as the answer says. ``None`` when it does not say where the body starts."""
+    if status == 206:
+        found = CONTENT_RANGE.fullmatch(str(headers.get("content-range") or "").strip())
+        if found is None:
+            return None
+        return int(found[1]), int(found[2]), None if found[3] == "*" else int(found[3])
+    if status != 200:
+        return None
+    length = str(headers.get("content-length") or "")
+    return (0, int(length) - 1, int(length)) if length.isdigit() and int(length) > 0 else (0, None, None)
 
 
 def _backoff(attempt: int) -> float:
@@ -354,11 +383,19 @@ class HlsSession:
     # (profile id, auth session id) -> (content ref, when it last asked for the playlist). ``viewers`` keeps
     # one entry per profile, so two devices of one profile on the same channel are only told apart here.
     watchers: dict[tuple[str, str | None], tuple[str | None, float]] = field(default_factory=dict)
+    # A paused film gives its connection back (``StreamProxy._park_hls``): whether this session may,
+    # when a segment of it was last asked for, and whether ffmpeg was stopped for that reason.
+    lets_go: bool = False
+    last_segment: float = field(default_factory=time.monotonic)
+    parked: bool = False
 
     @property
     def complete(self) -> bool:
-        """ffmpeg read a VOD file to its end: the segments remain, the upstream connection is gone."""
-        return self.family is not None and self.proc.returncode == 0
+        """ffmpeg is done with a VOD file, read to its end or parked while its viewer paused: the
+        segments remain, the upstream connection is gone."""
+        if self.family is None or self.proc.returncode is None:
+            return False
+        return self.proc.returncode == 0 or self.parked
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +440,12 @@ class HttpSession:
     close_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     viewer: Viewer | None = None
     pin_key: str | None = None
+    # A paused film gives its connection back (``StreamProxy._park_http``): whether this transfer may,
+    # since when its client has not taken the chunk it was handed, and whether the upstream was closed
+    # for that reason (the transfer itself is still owed to the client).
+    lets_go: bool = False
+    waiting_since: float | None = None
+    parked: bool = False
 
 
 @dataclass(eq=False)
@@ -878,35 +921,46 @@ class StreamProxy:
     async def _reap_loop(self) -> None:
         while True:
             await asyncio.sleep(10)
-            async with self._hls_lock:
-                now = self._clock()
-                for lease_id, lease in list(self._pairs.items()):
-                    failed = any(
-                        key in self._hls and self._hls[key].proc.returncode is not None for key in lease.members
-                    )
-                    if lease.closing or lease.expires <= now or failed:
-                        with contextlib.suppress(Exception):
-                            await self._release_pair_locked(lease_id)
-                for key, sess in list(self._hls.items()):
-                    buffered = self.buffer_state(key).key == key
-                    held = self.buffer_state(key).held(key) if buffered else False
-                    if buffered:
-                        try:
-                            self.buffer_state(key).refresh(key)
-                        except (ServiceError, OSError, ValueError) as exc:
-                            self._buffer_failed("sweep", exc)
-                            await self._stop_hls(key, expected=sess)
-                            continue
-                    abandoned = buffered and self.buffer_state(key).ever_leased and not held
-                    held = held or key in self._kept
-                    idle = VOD_DONE_IDLE_S if sess.complete else HLS_IDLE_S
-                    if (
-                        abandoned
-                        or (not held and now - sess.last_access > idle)
-                        or (sess.proc.returncode is not None and not sess.complete)
-                    ):
+            await self._sweep()
+
+    async def _sweep(self) -> None:
+        """One pass of the reaper: expired pair leases, sessions nobody uses, films left paused."""
+        async with self._hls_lock:
+            now = self._clock()
+            for lease_id, lease in list(self._pairs.items()):
+                failed = any(key in self._hls and self._hls[key].proc.returncode is not None for key in lease.members)
+                if lease.closing or lease.expires <= now or failed:
+                    with contextlib.suppress(Exception):
+                        await self._release_pair_locked(lease_id)
+            for key, sess in list(self._hls.items()):
+                buffered = self.buffer_state(key).key == key
+                held = self.buffer_state(key).held(key) if buffered else False
+                if buffered:
+                    try:
+                        self.buffer_state(key).refresh(key)
+                    except (ServiceError, OSError, ValueError) as exc:
+                        self._buffer_failed("sweep", exc)
                         await self._stop_hls(key, expected=sess)
-                        self._forget_pin(sess)
+                        continue
+                abandoned = buffered and self.buffer_state(key).ever_leased and not held
+                held = held or key in self._kept
+                running = sess.proc.returncode is None
+                if sess.lets_go and running and not held and now - sess.last_segment >= PAUSED_RELEASE_S:
+                    await self._park_hls(key, sess)
+                    if self._hls.get(key) is not sess:
+                        continue
+                idle = VOD_DONE_IDLE_S if sess.complete else HLS_IDLE_S
+                if (
+                    abandoned
+                    or (not held and now - sess.last_access > idle)
+                    or (sess.proc.returncode is not None and not sess.complete)
+                ):
+                    await self._stop_hls(key, expected=sess)
+                    self._forget_pin(sess)
+            for transfer in list(self._http):
+                waiting = transfer.waiting_since
+                if transfer.lets_go and waiting is not None and now - waiting >= PAUSED_RELEASE_S:
+                    await self._park_http(transfer)
 
     @property
     def stats(self) -> dict[str, Any]:
@@ -1353,6 +1407,65 @@ class StreamProxy:
 
         return up.content_type, OwnedStream(gen(), close_viewer)
 
+    async def _open_http(self, sess: HttpSession, url: str, headers: dict[str, str], pin_key: str | None) -> Any:
+        """Ask the source for ``url`` on ``sess``'s client, by the upstream session ``pin_key`` holds."""
+        client = sess.client
+        target = await self.pin(pin_key, url, headers) if pin_key else url
+        resp = await client.send(client.build_request("GET", target), stream=True)
+        sess.response = resp
+        if pin_key and target != url and str(resp.status_code) in PIN_EXPIRED:
+            # The panel no longer knows the pinned session: ask for a new one, once.
+            await resp.aclose()
+            target = await self.pin(pin_key, url, headers, stale=target)
+            resp = await client.send(client.build_request("GET", target), stream=True)
+            sess.response = resp
+        return resp
+
+    async def _reopen_http(
+        self,
+        sess: HttpSession,
+        url: str,
+        headers: dict[str, str],
+        rest: tuple[int, int | None, int | None],
+        *,
+        pin_key: str | None,
+        max_connections: int | None,
+        generation: int,
+    ) -> Any | None:
+        """The rest of a parked transfer (``_park_http``): bytes ``rest[0]`` to ``rest[1]`` of a file
+        ``rest[2]`` long. ``None`` when there is nothing left to send, or it cannot be had now."""
+        first, last, total = rest
+        if last is not None and first > last:
+            return None
+        try:
+            async with self._hls_lock:
+                self.ensure_running(generation)
+                if pin_key and any(s.pin_key == pin_key for s in self._http):
+                    return None  # the same player has asked for another part of the file since
+                self._admit_source(sess.source_id, max_connections)
+                asked = {**headers, "Range": f"bytes={first}-{'' if last is None else last}"}
+                sess.client = self._client_factory(timeout=httpx.Timeout(30.0, connect=10.0, read=None), headers=asked)
+                sess.response, sess.parked, sess.waiting_since = None, False, None
+                self._http.add(sess)
+            resp = await self._open_http(sess, url, headers, pin_key)
+            self.ensure_running(generation)
+            found = body_span(resp.status_code, resp.headers) if resp.status_code == 206 else None
+            if found is None or found[0] != first or (total is not None and found[2] not in (None, total)):
+                # Refused, or not the part that was asked for: nothing of it may follow what was sent.
+                log.info("paused film could not be taken up again", extra={"status": resp.status_code})
+                await self._close_http(sess)
+                return None
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.info("paused film could not be taken up again", extra={"err": type(exc).__name__})
+            await self._close_http(sess)
+            return None
+        if sess.source_id is not None:
+            self._on_start(sess.source_id)
+            sess.counted = True
+        return resp
+
     async def passthrough(
         self,
         url: str,
@@ -1365,11 +1478,19 @@ class StreamProxy:
         max_connections: int | None = None,
         viewer: Viewer | None = None,
         pin_key: str | None = None,
+        lets_go: bool = False,
     ) -> tuple[int, dict[str, str], AsyncIterator[bytes]]:
         """Single-client passthrough (VOD with Range support; live with reconnect).
 
         ``pin_key`` names one viewer's playback of a file: its Range requests share one pinned
         upstream session (``pin``) and replace each other instead of overlapping.
+
+        ``lets_go``: when the client stops reading for ``PAUSED_RELEASE_S`` (a paused player with a
+        full buffer), the upstream is closed and its slot given back, while the response to the
+        client stays open. Once the client reads on, the file is asked for again from the next byte
+        owed. If that cannot be had (the source is full by then, or answers something else), the
+        response ends there, as it does when a source drops a transfer: the player asks again and
+        gets the reason.
         """
         self.ensure_running(generation)
         generation = self.generation
@@ -1389,15 +1510,7 @@ class StreamProxy:
             sess = HttpSession(client, asyncio.current_task(), source_id=source_id, viewer=viewer, pin_key=pin_key)
             self._http.add(sess)
         try:
-            target = await self.pin(pin_key, url, headers) if pin_key else url
-            resp = await client.send(client.build_request("GET", target), stream=True)
-            sess.response = resp
-            if pin_key and target != url and str(resp.status_code) in PIN_EXPIRED:
-                # The panel no longer knows the pinned session: ask for a new one, once.
-                await resp.aclose()
-                target = await self.pin(pin_key, url, headers, stale=target)
-                resp = await client.send(client.build_request("GET", target), stream=True)
-                sess.response = resp
+            resp = await self._open_http(sess, url, headers, pin_key)
             self.ensure_running(generation)
         except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
             # Accepted, then closed without an answer: how some panels turn a connection away.
@@ -1411,6 +1524,9 @@ class StreamProxy:
             raise UpstreamRefused(str(resp.status_code))
         out_headers = {k: v for k, v in resp.headers.items() if k.lower() in HOP_HEADERS}
         status = resp.status_code
+        # Where this body sits in the file, to ask for the rest of it after a pause.
+        span = body_span(status, resp.headers) if lets_go and not live else None
+        sess.lets_go = span is not None
 
         async def gen() -> AsyncIterator[bytes]:
             self.ensure_running(generation)
@@ -1419,18 +1535,41 @@ class StreamProxy:
             sess.counted = True
             nonlocal resp
             attempt = 0
+            sent = 0
             try:
                 while True:
                     self.ensure_running(generation)
                     try:
                         async for chunk in resp.aiter_bytes(CHUNK):
                             attempt = 0
+                            sess.waiting_since = self._clock()
                             yield chunk
-                        if not live:
+                            sess.waiting_since = None
+                            sent += len(chunk)
+                            if sess.parked:
+                                break
+                        if not live and not sess.parked:
                             return
                     except (httpx.TransportError, httpx.StreamError):
-                        if not live:
+                        if not live and not sess.parked:
                             return
+                    if sess.parked and span is not None:
+                        # The client reads on after a pause that cost this transfer its upstream.
+                        async with sess.close_lock:
+                            pass  # the close that parked it may still be finishing
+                        again = await self._reopen_http(
+                            sess,
+                            url,
+                            headers,
+                            (span[0] + sent, span[1], span[2]),
+                            pin_key=pin_key,
+                            max_connections=max_connections,
+                            generation=generation,
+                        )
+                        if again is None:
+                            return
+                        resp = again
+                        continue
                     await resp.aclose()
                     if attempt >= 8:
                         return
@@ -1520,6 +1659,7 @@ class StreamProxy:
         buffered: bool = False,
         family: str | None = None,
         pin_key: str | None = None,
+        lets_go: bool = False,
     ) -> HlsSession:
         """Caller holds _hls_lock. Start ``attempts[0]``; the rest stay on the session as fallbacks."""
         (label, args), *fallbacks = attempts
@@ -1535,6 +1675,8 @@ class StreamProxy:
                 label=label,
                 fallbacks=fallbacks,
                 pin_key=pin_key,
+                lets_go=lets_go and family is not None,
+                last_segment=self._clock(),
             )
             sess.stderr_task = asyncio.create_task(self._drain_hls_stderr(sess))
             self._hls[key] = sess
@@ -1578,12 +1720,16 @@ class StreamProxy:
         viewer: Viewer | None = None,
         pin_key: str | None = None,
         sid: str | None = None,
+        lets_go: bool = False,
     ) -> HlsSession:
         """The running session for ``key``, started if there is none.
 
         ``sid`` names the session's directory and segment URLs when the key alone must not: a
         session that is stopped and started again under one key (a watch room after a seek) gets
         a new one each time, so no client mistakes the new segments for the old.
+
+        ``lets_go``: a web VOD session whose viewer stops asking for segments is parked
+        (``_park_hls``). Only for a client that carries on from where a closed playlist ends.
         """
         self.ensure_running(generation)
         generation = self.generation
@@ -1688,6 +1834,7 @@ class StreamProxy:
                         buffered=buffered,
                         family=vod.family if vod is not None else None,
                         pin_key=pin_key,
+                        lets_go=lets_go,
                     )
                     break
                 if now >= admission_deadline:
@@ -1740,6 +1887,7 @@ class StreamProxy:
                                 source_id=source_id,
                                 family=sess.family,
                                 pin_key=pin_key,
+                                lets_go=lets_go,
                             )
                             sess.viewers, sess.watchers = watching, seen
                     deadline = self._clock() + HLS_READY_TIMEOUT
@@ -1770,6 +1918,7 @@ class StreamProxy:
                             buffered=buffered,
                             family=sess.family,
                             pin_key=pin_key,
+                            lets_go=lets_go,
                         )
                         sess.viewers, sess.watchers = watching, seen
                         deadline = self._clock() + HLS_READY_TIMEOUT
@@ -1783,9 +1932,10 @@ class StreamProxy:
         raise TimeoutError("hls not ready")
 
     def hls_by_sid(self, sid: str) -> HlsSession | None:
+        """The session a segment is asked of. Asking is the sign that its viewer is playing."""
         for s in self._hls.values():
             if s.sid == sid:
-                s.last_access = self._clock()
+                s.last_access = s.last_segment = self._clock()
                 return s
         return None
 
@@ -1836,6 +1986,54 @@ class StreamProxy:
             self._cleanup_pending.add(sess.workdir)
         finally:
             self._buffer_stopped(key)
+
+    async def _park_hls(self, key: str, sess: HlsSession) -> None:
+        """Caller holds _hls_lock. A paused film: stop ffmpeg, keep what it produced as a film that ends there.
+
+        The connection to the source closes with ffmpeg. The playlist is closed too
+        (``#EXT-X-ENDLIST``), so the player neither waits for more nor is told anything while it is
+        paused; when it plays to that end it asks for a new session from there. A session that
+        cannot be left in that state is stopped like any other, which costs the player a reconnect.
+        """
+        if sess.proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                sess.proc.terminate()
+            try:
+                await asyncio.wait_for(sess.proc.wait(), HLS_STOP_TIMEOUT_S)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    sess.proc.kill()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(sess.proc.wait(), HLS_STOP_TIMEOUT_S)
+        if sess.proc.returncode is None:
+            await self._stop_hls(key, expected=sess)
+            return
+        playlist = sess.workdir / "index.m3u8"
+        try:
+            text = playlist.read_text(errors="ignore")
+            if "#EXTINF" not in text:
+                raise ValueError("nothing produced")
+            if "#EXT-X-ENDLIST" not in text:
+                # ffmpeg closes its playlist when asked to stop; one that was killed did not.
+                closed = playlist.with_name("index.m3u8.parked")
+                closed.write_text(text.rstrip("\n") + "\n#EXT-X-ENDLIST\n")
+                closed.replace(playlist)
+        except (OSError, ValueError):
+            await self._stop_hls(key, expected=sess)
+            return
+        sess.parked = True
+        log.info("paused film gave its connection back", extra={"mode": "hls"})
+
+    async def _park_http(self, sess: HttpSession) -> None:
+        """A paused film's transfer: close its upstream; ``passthrough`` opens it again when the client reads on."""
+        sess.parked = True
+        try:
+            await self._close_http(sess)
+        except Exception:
+            # Still open upstream: it keeps its slot and is tried again on the next sweep.
+            sess.parked = sess not in self._http
+            return
+        log.info("paused film gave its connection back", extra={"mode": "passthrough"})
 
     def buffer_state(self, key: str) -> DvrManager:
         return self._channel_buffers.get(key, self.dvr)
