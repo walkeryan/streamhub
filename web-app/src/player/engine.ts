@@ -2,6 +2,7 @@ import type { PlaybackDescriptor } from '../api/types'
 import type shakaNs from 'shaka-player'
 import { startCanvasTimeline } from './serverCanvas'
 import { liveCushion } from './liveCushion'
+import { sessionGone } from './restartSeek'
 
 export type EngineKind = 'hls' | 'mpegts' | 'dash' | 'native'
 
@@ -85,7 +86,17 @@ export async function attachSource(video: HTMLMediaElement, d: PlaybackDescripto
     let netRetries = 0
     let confirmedAudio = -1
     let audioReady = false
+    let gone = false
     hls.on(Hls.Events.ERROR, (_e, data) => {
+      if (gone) return
+      // The session behind a restart-at-offset stream is gone (see `sessionGone`). hls.js would ask for the
+      // segment for half a minute before giving up; a new stream from here is what helps, so start it now.
+      if (d.start_position_ms != null && sessionGone(data.details, data.response?.code)) {
+        gone = true
+        hls.stopLoad()
+        opt.onFatal('session gone')
+        return
+      }
       if (!data.fatal) return
       // The server turned the stream away and says why: no free connection (409), not for this user here (403),
       // or the session it was issued to is gone (401). Loading again cannot succeed.
