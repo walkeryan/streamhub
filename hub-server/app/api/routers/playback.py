@@ -443,6 +443,16 @@ async def _recording_file(c: C, g: StreamGrant, request: Request) -> Response:
     )
 
 
+def _lets_go(g: StreamGrant, maximum: int | None) -> bool:
+    """A film that is left paused gives its source connection back (``StreamProxy``, ``lets_go``).
+
+    Films only, and only from a source that limits connections. An episode keeps its connection
+    through a pause: a panel can refuse to open an episode while anything else is open on the
+    account, so one that let go could not come back while someone else watches, where a film can.
+    """
+    return bool(maximum) and g.kind in ids.MOVIE_KINDS and not g.live and not g.room
+
+
 def _proxy_url(token: str, upstream: str, c: C) -> str:
     sub = c.crypto.encrypt_json({"u": upstream, "grant": hashlib.sha256(token.encode()).hexdigest()})
     return f"/api/v1/stream/{token}/seg/{sub}"
@@ -491,6 +501,7 @@ async def stream(token: str, request: Request, c: C) -> Response:
             max_connections=maximum,
             viewer=_viewer(g),
             pin_key=None if g.live else play_key(g.source_id, g.url, g.profile_id, g.session_id),
+            lets_go=_lets_go(g, maximum),
         )
     except (ConnectionError, OSError) as exc:
         raise await _open_failed(c, g, exc, maximum, "upstream unavailable") from exc
@@ -641,6 +652,9 @@ async def stream_hls(
                 viewer=_viewer(g),
                 # A file remuxed without a plan is one process for everyone watching it: one upstream viewer.
                 pin_key=None if g.live or recording else vod.family if vod is not None else key,
+                # Parked, its playlist ends early: only for the web player, which then carries on from
+                # there, and only when it was told the film's length and so knows it is not over.
+                lets_go=vod is not None and g.client == "web" and g.length_known and _lets_go(g, maximum),
             )
     except HlsSourceBusy as exc:
         raise await _source_busy(c, g, "Another stream is using this source. Stop it and retry.") from exc
