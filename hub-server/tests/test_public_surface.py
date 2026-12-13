@@ -249,7 +249,8 @@ async def test_the_web_app_gets_a_content_security_policy_it_can_run_under(api: 
     for path in ("/", "/live/guide", "/invite/" + "A" * 43, "/settings"):
         policy = (await api.client.get(path)).headers["content-security-policy"]
         rules = {part.split()[0]: part.split()[1:] for part in policy.split(";") if part.strip()}
-        assert rules["default-src"] == ["'self'"] and rules["script-src"] == ["'self'"]
+        # Its own scripts, and Google's Cast sender library for playing on a Chromecast.
+        assert rules["default-src"] == ["'self'"] and rules["script-src"] == ["'self'", "https://www.gstatic.com"]
         assert rules["object-src"] == ["'none'"] and rules["frame-ancestors"] == ["'none'"]
         assert rules["base-uri"] == ["'self'"] and rules["form-action"] == ["'self'"]
         # What the app really loads: posters and logos from anywhere, the QR code and icons as
@@ -289,3 +290,22 @@ async def test_auth_config_says_what_the_sign_in_screen_needs_and_no_more(api: A
         "owner_pin_configured": False,
         "owner_pin_setup_required": True,
     }
+
+
+async def test_a_stream_address_can_be_read_from_any_origin_and_nothing_else_can(api: Api) -> None:
+    """A Chromecast's player fetches playlists and segments from Google's page; the token in the path is the credential."""
+    origin = {"origin": "https://www.gstatic.com"}
+    refused = await api.client.get("/api/v1/stream/not-a-token/index.m3u8", headers=origin)
+    assert refused.status_code == 401 and refused.headers["access-control-allow-origin"] == "*"
+    asked = await api.client.options(
+        "/api/v1/stream/not-a-token",
+        headers={**origin, "access-control-request-method": "GET", "access-control-request-headers": "range"},
+    )
+    assert asked.status_code == 204 and asked.headers["access-control-allow-origin"] == "*"
+    assert (
+        "Range" in asked.headers["access-control-allow-headers"]
+        and "GET" in asked.headers["access-control-allow-methods"]
+    )
+    assert "access-control-allow-credentials" not in asked.headers
+    for path in ("/api/v1/health", "/api/v1/home", "/api/v1/auth/me"):
+        assert "access-control-allow-origin" not in (await api.client.get(path, headers=origin)).headers, path
