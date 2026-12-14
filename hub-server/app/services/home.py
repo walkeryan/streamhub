@@ -13,8 +13,9 @@ from app.services.adult import adult_included, adult_scope
 from app.services.availability import AvailabilityService
 from app.services.catalog import NEW_RELEASES, CatalogService, is_replay_shelf, shelf_path
 from app.services.channels import ChannelService
+from app.services.continue_watching import ContinueWatching, Entry
 from app.services.errors import Conflict, Forbidden, NotFound
-from app.services.playback import PlaybackResolver
+from app.services.playback import PlaybackResolver, episode_code, episode_name
 from app.services.recommendations import recommendations
 from app.services.sources import SourceService
 from app.services.tiles import TileContext, badge_for_source, meta_tile, sort_badges
@@ -48,6 +49,8 @@ class HomeService:
         meta: MetadataProvider,
         playback: PlaybackResolver | None = None,
         watchlist: WatchlistService | None = None,
+        *,
+        watching: ContinueWatching,
     ) -> None:
         self._catalog = catalog
         self._channels = channels
@@ -58,12 +61,37 @@ class HomeService:
         self._meta = meta
         self._playback = playback
         self._watchlist = watchlist
+        self._watching = watching
 
     async def continue_watching(self, profile_id: str, ctx: TileContext) -> list[dict[str, Any]]:
-        local = await self._progress.in_progress(profile_id, 30)
-        tiles = await self._catalog.tiles_for_ids([p.ref_id for p in local], ctx)
-        # Shared provider credentials cannot attribute external history to a profile.
-        return tiles[:30]
+        """What this profile would watch next (``ContinueWatching``), from its own saved positions only:
+        shared provider credentials cannot attribute a source's history to a profile."""
+
+        def offerable(row: Any) -> bool:
+            src = ctx.sources.get(row.source_id)
+            return src is not None and bool(src.enabled)
+
+        entries = {e.ref_id: e for e in await self._watching.entries(ctx.progress, offerable, 30)}
+        tiles = await self._catalog.tiles_for_ids(list(entries), ctx)
+        return [await self._episode_card(t, entries[t["id"]], ctx) if t["id"] in entries else t for t in tiles]
+
+    async def _episode_card(self, tile: dict[str, Any], entry: Entry, ctx: TileContext) -> dict[str, Any]:
+        """An episode in Continue Watching reads as its series: the series' name and poster, with
+        ``S2 · E4 · Thunder`` under it. The still stays the wide artwork."""
+        episode, show = entry.episode, entry.show
+        if episode is None:
+            return tile
+        name = episode_name(episode)
+        generic = episode.episode_number is not None and name == f"Episode {episode.episode_number}"
+        tile["subtitle"] = " · ".join(part for part in (episode_code(episode), "" if generic else name) if part) or name
+        if show is not None:
+            src = ctx.sources.get(show.source_id)
+            lib = ids.lib_id(show.source_id, show.ext_id)
+            still = tile["backdrop"] or tile["poster"]
+            tile["title"] = await self._catalog.display_title(show)
+            tile["poster"] = ctx.image(src, show.poster, lib) or tile["poster"]
+            tile["backdrop"] = still or ctx.image(src, show.backdrop, lib)
+        return tile
 
     async def watchlist_audio(self, profile_id: str, ref_id: str) -> str | None:
         """Checked against the same editions, profile and audio evidence as playback, without opening a file."""
