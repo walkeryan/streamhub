@@ -1039,6 +1039,18 @@ class Settings(_M):
     intro_detection: bool = Field(
         default=True, description="find intros and credits of episodes whose source marks none"
     )
+    direct_addresses: list[str] | None = Field(
+        default=None, description="system.manage only: origins a player may fetch video from directly, in order"
+    )
+
+
+class Connections(_M):
+    direct: list[str] = Field(description="origins to try for video before this one, in order; may be empty")
+    probe_key: str = Field(description="hex key: a direct address is this server if it answers /direct/probe with it")
+
+
+class DirectProbe(_M):
+    answer: str = Field(description="hex HMAC-SHA256 of the nonce under the probe key")
 
 
 class SettingsPatch(_M):
@@ -1059,6 +1071,9 @@ class SettingsPatch(_M):
     )
     scrub_previews: StrictBool | None = None
     intro_detection: StrictBool | None = None
+    direct_addresses: list[Annotated[str, Field(max_length=255)]] | None = Field(
+        default=None, max_length=4, description="null or empty: video is fetched from the address everything else is"
+    )
 
 
 class ClassificationRun(_M):

@@ -1,5 +1,5 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /app/tv, /health, /about."""
+/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe, /health, /about."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ async def _settings(c: C, p: Principal, settings: dict[str, Any]) -> dict[str, A
             "home_public_address": None,
             "home_shelves": None,
             "home_shelves_unknown": None,
+            "direct_addresses": None,
         }
     seen = c.public_address.address if settings.get("home_public_address") else None
     return {
@@ -108,6 +109,27 @@ async def tv_app_release(c: C, response: Response) -> dict[str, Any]:
         raise NotFound("no TV app release is published here")
     response.headers["Cache-Control"] = "no-cache"
     return release
+
+
+@router.get("/connections", response_model=S.Connections, tags=["system"])
+async def connections(c: C, p: P, response: Response) -> dict[str, Any]:
+    """Where a signed-in player may fetch video from directly, and how to tell such an address is this server.
+
+    A player asks each address ``/direct/probe`` with a nonce of its own and takes the first whose answer
+    the probe key confirms; stream addresses (``/stream/...``) are then fetched there instead. An address
+    that does not answer, or answers wrongly, is some other machine: the player keeps to this one.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return {"direct": list(c.app_settings.get("direct_addresses") or []), "probe_key": c.crypto.probe_key}
+
+
+@router.get("/direct/probe", response_model=S.DirectProbe, tags=["system"], dependencies=[limited("direct_probe")])
+async def direct_probe(
+    c: C, response: Response, nonce: str = Query(..., min_length=16, max_length=64, pattern="^[A-Za-z0-9_-]+$")
+) -> dict[str, Any]:
+    """Public: proves this is the server that issued the probe key, to a player that already holds it."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"answer": c.crypto.probe_answer(nonce)}
 
 
 @router.get("/health", response_model=S.Health, tags=["system"])
