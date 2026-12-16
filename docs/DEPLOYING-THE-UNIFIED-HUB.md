@@ -82,6 +82,22 @@ does not resolve trusts nobody, and the log says so (`Trusted proxy ... has no a
 - The same list decides whose `X-Forwarded-Proto` and `X-Forwarded-Host` are believed, which is what makes
   links, redirects and `Strict-Transport-Security` come out right.
 
+### `direct_addresses`: video without the tunnel
+
+A tunnel or CDN in front of the hub is a poor road for video: a film watched at home leaves the house and
+comes back, and a large one outruns the upload. Settings → `direct_addresses` (a `system.manage` setting;
+`PATCH /settings`) lists up to four origins that reach the hub without it, in the order to try them, e.g.
+`["http://192.168.1.10:8787"]` for the port published on the home network.
+
+The TV app asks `GET /connections` for the list, proves each address is this hub (`GET /direct/probe`
+answers a nonce under a key only signed-in players are given), and fetches `/stream/...` from the first that
+does. Sign-in, browsing and artwork stay on the paired address. An address that stops answering costs one
+retry: the same request goes to the paired address, and the app asks again later. Browsers do not use the
+list: a page served over HTTPS may not fetch from a plain-HTTP address.
+
+Publish the port for that address (`ports: ["<lan-ip>:8787:8787"]`), and leave `FORWARDED_ALLOW_IPS` naming
+only the proxy: a device on the direct port is then seen by its own address, not by a header it could write.
+
 ### `home_networks`: what counts as home
 
 Settings → `home_networks` (a `system.manage` setting; `PATCH /settings`) lists the networks that are the

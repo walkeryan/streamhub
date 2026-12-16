@@ -37,6 +37,9 @@ DEFAULTS: dict[str, Any] = {
     # scrub previews made with ffmpeg, and intro/credits found by comparing a season's episodes.
     "scrub_previews": True,
     "intro_detection": True,
+    # Addresses a player may fetch video from without the reverse proxy or tunnel in between, in the
+    # order to try them (see ``clean_direct_addresses``). Empty: video goes the way everything else does.
+    "direct_addresses": [],
 }
 ALLOWED = {
     "transcode_hw": {"none", "vaapi", "nvenc", "qsv"},
@@ -74,6 +77,32 @@ def clean_request_manager_url(url: str | None) -> str | None:
     if not valid or parts.username or parts.password or parts.query or parts.fragment or len(url) > 512:
         raise ValueError("invalid request manager url")
     return url
+
+
+MAX_DIRECT_ADDRESSES = 4
+
+
+def clean_direct_addresses(value: Any) -> list[str]:
+    """The ``direct_addresses`` setting in canonical form: a few http(s) origins, or ``ValueError``."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_DIRECT_ADDRESSES:
+        raise ValueError("invalid direct_addresses")
+    cleaned: list[str] = []
+    for item in value:
+        url = str(item).strip().rstrip("/")
+        try:
+            parts = urlsplit(url)
+            valid = parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+        except ValueError:
+            valid = False
+        extras = parts.username or parts.password or parts.path or parts.query or parts.fragment
+        if not valid or extras or len(url) > 255:
+            raise ValueError("invalid direct_addresses")
+        origin = f"{parts.scheme}://{parts.netloc.lower()}"
+        if origin not in cleaned:
+            cleaned.append(origin)
+    return cleaned
 
 
 def clean_webhook_url(url: Any) -> str | None:
@@ -190,6 +219,7 @@ class SettingsService:
             "notify_webhook_set": bool(self.get("notify_webhook")),
             "home_networks": self.get("home_networks") or DEFAULT_HOME_NETWORKS,
             "home_shelves": list(self.get("home_shelves") or []),
+            "direct_addresses": list(self.get("direct_addresses") or []),
         }
 
     async def _put(self, key: str, value: Any) -> None:
@@ -227,6 +257,8 @@ class SettingsService:
                 v = DEFAULT_HOME_NETWORKS if v is None else clean_networks(v)
             if k == "home_shelves":
                 v = clean_shelves(v)
+            if k == "direct_addresses":
+                v = clean_direct_addresses(v)
             await self._put(k, v)
         return self.public()
 
