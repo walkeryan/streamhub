@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
 
 from app.domain.entities import MediaKind
@@ -462,6 +462,8 @@ class ProgressService:
             row.completed = completed
             row.source_id = source_id or row.source_id
             row.kind = kind or row.kind
+            if state == "playing":
+                row.hidden_from_continue = False  # watched again: it is back in Continue Watching
             row.updated_at = utcnow()
             await s.commit()
             await s.refresh(row)
@@ -489,7 +491,15 @@ class ProgressService:
                 (
                     await s.execute(
                         select(Progress)
-                        .where(Progress.profile_id == profile_id)
+                        .where(
+                            Progress.profile_id == profile_id,
+                            # Not the bare row that only hides a next episode (``hide_from_continue``).
+                            or_(
+                                Progress.completed,
+                                Progress.position_ms > 0,
+                                Progress.hidden_from_continue.is_(False),
+                            ),
+                        )
                         .order_by(Progress.updated_at.desc())
                         .limit(limit)
                     )
@@ -522,33 +532,35 @@ class ProgressService:
             await s.commit()
 
     async def hide_from_continue(self, profile_id: str, ref_id: str, hidden: bool) -> None:
+        """Take a title out of Continue Watching, or put it back.
+
+        The next episode of a series is listed before anything of it has been watched, so it has no
+        row to mark: a bare one (nothing watched, hidden) is made for it, and goes again when the
+        removal is undone. History does not list such a row (``history``)."""
         async with self._db.session() as s:
             row = (
                 await s.execute(select(Progress).where(Progress.profile_id == profile_id, Progress.ref_id == ref_id))
             ).scalar_one_or_none()
             if row is None:
-                raise NotFound("No saved position for this title.")
-            row.hidden_from_continue = hidden
-            await s.commit()
-
-    async def in_progress(self, profile_id: str, limit: int = 30) -> list[Progress]:
-        async with self._db.session() as s:
-            return list(
-                (
-                    await s.execute(
-                        select(Progress)
-                        .where(
-                            Progress.profile_id == profile_id,
-                            Progress.completed.is_(False),
-                            Progress.hidden_from_continue.is_(False),
-                            Progress.position_ms > 30_000,
-                            Progress.kind.is_distinct_from("channel"),
+                key = ref_id.split(":", 2)
+                episode = (
+                    len(key) == 3
+                    and key[0] == "lib"
+                    and await s.scalar(
+                        select(Title.id).where(
+                            Title.source_id == key[1], Title.ext_id == key[2], Title.kind == "episode"
                         )
-                        .order_by(Progress.updated_at.desc())
-                        .limit(limit)
                     )
-                ).scalars()
-            )
+                )
+                if not episode:
+                    raise NotFound("No saved position for this title.")
+                if hidden:
+                    s.add(Progress(profile_id=profile_id, ref_id=ref_id, hidden_from_continue=True))
+            elif not hidden and not row.completed and row.position_ms == 0:
+                await s.delete(row)  # nothing was watched: the row only carried the mark
+            else:
+                row.hidden_from_continue = hidden
+            await s.commit()
 
 
 MAX_PREFS_BYTES = 16 * 1024
