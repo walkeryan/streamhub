@@ -742,7 +742,9 @@ class PlaybackDevice(_M):
     video_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
     hevc_main10: bool | None = None
     audio_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
-    hdr: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=8)
+    # What the screen shows (``hdr10``, ``hlg``, ``dolby_vision``…); empty for an SDR screen, ``None`` when
+    # the TV could not tell. A screen that shows no HDR is sent 4K tone-mapped here (``tv_quality``).
+    hdr: list[Annotated[str, Field(max_length=24)]] | None = Field(default=None, max_length=8)
 
 
 class PlaybackRequest(_M):

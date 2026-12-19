@@ -162,6 +162,7 @@ def tv_quality(
     hdr: bool,
     deep: bool,
     dolby_only: bool,
+    screen_hdr: bool | None = None,
 ) -> tuple[int | None, int | None, str | None]:
     """The converted form of a file for a TV: ``(max_height, max_kbps, hevc)``.
 
@@ -176,10 +177,20 @@ def tv_quality(
     picture above 1080p, and a source of more than 8 bits, which is then sent with its own colours
     (HDR stays HDR) instead of being tone-mapped on this server. It needs an NVENC encoder here and
     a TV that said it decodes the profile; without either the stream is H.264 at 1080p at most.
+
+    An HDR film that cannot reach the screen as HDR is tone-mapped here, and its 4K form is sent as
+    8-bit HEVC Main: for a TV whose decoder is 8-bit only, a screen that shows no HDR (``screen_hdr``
+    False; ``None`` is a TV that did not say) and a Dolby Vision-only picture. The plan's
+    ``color_convert`` does the mapping (``vod_ffmpeg_attempts``: "hevc-sdr").
     """
     top = asked or 1080
     profile = "main10" if deep or hdr else "main"
-    able = hw == "nvenc" and not dolby_only and (decodes == "main10" or (decodes == "main" and profile == "main"))
+    keeps_hdr = decodes == "main10" and not dolby_only and screen_hdr is not False
+    if profile == "main10" and not keeps_hdr and decodes in ("main", "main10") and top == 2160:
+        profile = "main"  # tone-mapped to SDR here, as the 1080p H.264 form already is
+    able = hw == "nvenc" and (
+        (profile == "main" and decodes in ("main", "main10")) or (profile == "main10" and keeps_hdr)
+    )
     hevc = profile if able and (top == 2160 or profile == "main10") else None
     if hevc is None:
         top = min(top, 1080)

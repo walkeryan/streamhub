@@ -643,8 +643,9 @@ data class PlaybackRequest(
     val replaces: String? = null,
     @kotlinx.serialization.Transient val bufferAt: String? = null,
     /**
-     * What this TV decodes, sent with requests for the file itself: the server answers with
-     * [PlaybackDescriptor.deviceGaps]. Left out when unknown and with [preferHls].
+     * What this TV decodes, sent with requests for a file: for the file itself the server answers with
+     * [PlaybackDescriptor.deviceGaps]; for the converted form ([preferHls]) it reads [PlaybackDevice.hdr].
+     * Left out when unknown.
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -654,14 +655,15 @@ data class PlaybackRequest(
 /**
  * What a TV decodes, by the hub's names: video `h264`, `hevc`, `vp9`, `av1`, `mpeg2`, `vc1`, `mpeg4`,
  * `dolby_vision`; sound `aac`, `ac3`, `eac3`, `dts`, `truehd`, `flac`, `opus`, `mp3`, `vorbis`, `mp2`,
- * `pcm` (decoded on the TV or passed through to a receiver). [hdr]: what the screen shows.
+ * `pcm` (decoded on the TV or passed through to a receiver). [hdr]: what the screen shows (`hdr10`, `hlg`,
+ * `hdr10_plus`, `dolby_vision`): empty for an SDR screen, null when the TV could not tell.
  */
 @Serializable
 data class PlaybackDevice(
     @SerialName("video_codecs") val videoCodecs: List<String> = emptyList(),
     @SerialName("hevc_main10") val hevcMain10: Boolean? = null,
     @SerialName("audio_codecs") val audioCodecs: List<String> = emptyList(),
-    val hdr: List<String> = emptyList(),
+    val hdr: List<String>? = null,
 )
 
 /** This TV's [PlaybackDevice], read from the platform once at start; null until then (and in tests). */

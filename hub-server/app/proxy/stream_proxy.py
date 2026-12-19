@@ -674,7 +674,8 @@ def vod_ffmpeg_attempts(
         return [("copy", command([], ["-c:v", "copy"]))]
     if plan.hevc and plan.hw == "nvenc":
         # A TV's 4K or HDR quality: HEVC on the GPU with the source's own bit depth and colours, so
-        # nothing is tone-mapped. Decoded on the GPU too when it can be; the frames then never leave it.
+        # nothing is tone-mapped (but see "hevc-sdr"). Decoded on the GPU too when it can be; the frames
+        # then never leave it.
         kbps = plan.max_kbps or QUALITY_KBPS.get(plan.max_height or 0) or UNCAPPED_KBPS
         encode = ["-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "24", "-b:v", "0"]
         encode += ["-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"]
@@ -683,13 +684,20 @@ def vod_ffmpeg_attempts(
         to = fits if fits and fits != (plan.width, plan.height) else None
         pixels = "p010le" if plan.hevc == "main10" else "yuv420p"
         chain: list[tuple[str, list[str]]] = []
-        if plan.codec in CUDA_DECODE:
+        if plan.hevc == "main" and plan.color_convert:
+            # 4K of an HDR or Dolby Vision film for a TV that cannot show it: tone-mapped here, as the
+            # 1080p H.264 form is (software decode keeps the Dolby Vision metadata for the filter).
+            resize = f"scale={to[0]}:{to[1]}:flags=fast_bilinear," if to else ""
+            tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+            chain.append(("hevc-sdr", command(COLOR_DEVICE, ["-vf", resize + sdr_filter(), *tags, *encode])))
+        elif plan.codec in CUDA_DECODE:
             gpu = ["-vf", f"scale_cuda={to[0]}:{to[1]}"] if to else []
             chain.append(
                 ("hevc+cuda", command(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], [*gpu, *encode]))
             )
-        resize = f"scale={to[0]}:{to[1]}," if to else ""
-        chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
+        if not (plan.hevc == "main" and plan.color_convert):
+            resize = f"scale={to[0]}:{to[1]}," if to else ""
+            chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
         # Should the GPU refuse HEVC, the film still plays: H.264 as any other TV gets it, 1080p at most.
         h264 = replace(plan, hevc=None, max_height=min(plan.max_height or 1080, 1080))
         return [*chain, *vod_ffmpeg_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]

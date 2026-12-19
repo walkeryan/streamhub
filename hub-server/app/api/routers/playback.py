@@ -85,6 +85,7 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         preview_only=body.preview_only,
         max_bitrate_kbps=body.max_bitrate_kbps,
         video_hevc=body.video_hevc,
+        screen_hdr=None if body.device is None or body.device.hdr is None else bool(body.device.hdr),
     )
     c.proxy.ensure_running(generation)
     if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):

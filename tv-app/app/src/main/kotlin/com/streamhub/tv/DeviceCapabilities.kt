@@ -52,7 +52,8 @@ object DeviceCapabilities {
             videoCodecs = video,
             hevcMain10 = if ("hevc" in video) main10 else null,
             audioCodecs = (decoded + passed + software).distinct(),
-            hdr = runCatching { hdr(context) }.getOrDefault(emptyList()),
+            // Null, not empty, when the screen could not be read: empty says SDR, and gets 4K tone-mapped.
+            hdr = runCatching { hdr(context) }.getOrNull(),
         )
     }.getOrNull()
 

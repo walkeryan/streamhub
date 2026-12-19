@@ -14,8 +14,12 @@ class PlaybackDeviceTest {
         assertEquals(tv, withDevice(PlaybackRequest(id = "lib:1"), tv).device)
     }
 
-    @Test fun notForTheConvertedFormAPreviewAnotherClientOrAnUnknownTv() {
-        assertNull(withDevice(PlaybackRequest(id = "lib:1", preferHls = true), tv).device)
+    @Test fun theConvertedFormSaysWhatTheScreenShows() {
+        val sdr = tv.copy(hdr = emptyList())
+        assertEquals(sdr, withDevice(PlaybackRequest(id = "lib:1", preferHls = true), sdr).device)
+    }
+
+    @Test fun notForAPreviewAnotherClientOrAnUnknownTv() {
         assertNull(withDevice(PlaybackRequest(id = "ch:1", previewOnly = true), tv).device)
         assertNull(withDevice(PlaybackRequest(id = "lib:1", client = "web"), tv).device)
         assertNull(withDevice(PlaybackRequest(id = "lib:1"), null).device)

@@ -521,6 +521,10 @@ class StreamHubApi @Inject constructor(
         client.put(url("/settings/tmdb_key")) { setBody(JsonObject(mapOf("api_key" to kotlinx.serialization.json.JsonPrimitive(key)))) }.unit()
 }
 
-/** [req] with this TV's decoders when it asks for the file itself (the server then names what it cannot play). */
+/**
+ * [req] with this TV's decoders when it asks for a file: for the file itself the server then names what
+ * it cannot play; for the converted form ([PlaybackRequest.preferHls]) it reads whether the screen shows
+ * HDR, and tone-maps a 4K HDR film for one that does not.
+ */
 internal fun withDevice(req: PlaybackRequest, device: PlaybackDevice? = PlaybackDeviceProfile.current): PlaybackRequest =
-    if (device == null || req.device != null || req.preferHls || req.client != "android_tv" || req.previewOnly) req else req.copy(device = device)
+    if (device == null || req.device != null || req.client != "android_tv" || req.previewOnly) req else req.copy(device = device)
