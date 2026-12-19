@@ -32,11 +32,24 @@ test('tap plays here; long-press plays on another open browser, which this one t
   test.setTimeout(90_000)
   const phone = await browser.newContext({ baseURL: ORIGIN, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
   const laptop = await browser.newContext({ baseURL: ORIGIN, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
+  // What the receiver told the hub and heard back, printed with the test so a failure shows where a command stopped.
+  const started = Date.now()
+  const syncs: string[] = []
   try {
     await sampleMedia(phone)
     await sampleMedia(laptop)
     const sender = await phone.newPage()
     const receiver = await laptop.newPage()
+    receiver.on('requestfinished', (request) => {
+      if (!request.url().endsWith('/cast/receiver/sync')) return
+      const sent = request.postDataJSON() as { ack?: number; playback?: { playing?: boolean } } | null
+      void request.response().then((r) => r?.json()).then((answer: { session?: { last_ack?: number }; command?: { seq?: number; action?: string } | null } | undefined) => {
+        syncs.push(`${Date.now() - started}ms (took ${Math.round(request.timing().responseEnd)}ms) sent ack=${sent?.ack ?? '-'} playing=${sent?.playback?.playing ?? '-'} -> last_ack=${answer?.session?.last_ack ?? '-'} command=${answer?.command ? `${answer.command.seq}:${answer.command.action}` : '-'}`)
+      }).catch(() => syncs.push(`${Date.now() - started}ms answer unreadable`))
+    })
+    receiver.on('requestfailed', (request) => {
+      if (request.url().endsWith('/cast/receiver/sync')) syncs.push(`${Date.now() - started}ms failed: ${request.failure()?.errorText ?? 'unknown'}`)
+    })
     await signIn(receiver)
     await signIn(sender)
 
@@ -101,6 +114,7 @@ test('tap plays here; long-press plays on another open browser, which this one t
     await sender.getByTestId('title-play').click()
     await expect(sender).toHaveURL(/\/play\//)
   } finally {
+    console.log(`receiver syncs, last 30:\n${syncs.slice(-30).join('\n')}`)
     await phone.close()
     await laptop.close()
   }
