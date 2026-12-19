@@ -116,11 +116,13 @@ async def delete_source(id: str, c: C, p: SourcesAdmin) -> Response:
 
 
 @router.post("/sources/{id}/sync", status_code=202, tags=["sources"])
-async def sync_source(id: str, c: C, p: SourcesAdmin) -> Response:
+async def sync_source(id: str, c: C, p: SourcesAdmin, accept_shrink: bool = False) -> Response:
+    """Start a sync. ``accept_shrink=true`` accepts a run that returns far fewer items than the
+    last one (or none), which a normal sync holds back to protect the catalog."""
     row = await c.sources.get(id)
     if not c.sync.is_running(row.id):
         await c.sources.set_status(row.id, SourceStatus.SYNCING)
-        c.sync.spawn(row.id)
+        c.sync.spawn(row.id, accept_shrink=accept_shrink)
     return Response(status_code=202)
 
 

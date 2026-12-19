@@ -3154,7 +3154,7 @@ paths:
     patch: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/SourceCreate' } } } }, responses: { '200': { description: ok } } }
     delete: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '204': { description: ok } } }
   /sources/{id}/sync:
-    post: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '202': { description: accepted } } }
+    post: { summary: Start a sync; a run that returns far fewer items than the last good one is held back unless accept_shrink is true, parameters: [{name: id, in: path, required: true, schema: {type: string}}, {name: accept_shrink, in: query, required: false, schema: {type: boolean, default: false}}], responses: { '202': { description: accepted } } }
   /sources/{id}/test:
     post: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '200': { description: ok, content: { application/json: { schema: { type: object, properties: { ok: {type: boolean}, message: {type: string} } } } } } } }
   /sources/plex/pin:
