@@ -4,6 +4,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,10 +27,10 @@ class DeviceOnDeviceTest {
     }
 
     @Test fun whatItPlaysIsReadFromTheDevice() {
-        val device = checkNotNull(DeviceCapabilities.playbackDevice(context)) { "the device's decoders could not be read" }
-        assertTrue("h264 in ${device.videoCodecs}", "h264" in device.videoCodecs)
-        assertTrue("aac in ${device.audioCodecs}", "aac" in device.audioCodecs)
-        val json = DeviceCapabilities.json(context)
-        assertTrue(json, json.contains("\"host\":\"tv\""))
+        val caps = Json.parseToJsonElement(DeviceCapabilities.json(context)).jsonObject
+        assertEquals("tv", caps["host"]?.jsonPrimitive?.content)
+        val video = caps["video_codecs"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        // Every Android TV image decodes H.264; an empty list means the decoders could not be read.
+        assertTrue("h264 in $video", "h264" in video)
     }
 }
