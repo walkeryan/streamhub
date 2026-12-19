@@ -107,6 +107,20 @@ class PlayerToken(_M):
     expires_in: int
 
 
+class NativeToken(_M):
+    native_token: str
+
+
+class NativeRefreshRequest(_M):
+    native_token: str = Field("", max_length=8192)
+
+
+class NativeTokens(_M):
+    access_token: str
+    native_token: str
+    profile: Profile
+
+
 class LoginRequest(_M):
     profile_id: str
     pin: str | None = None

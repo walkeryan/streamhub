@@ -169,6 +169,8 @@ class MainActivity : ComponentActivity() {
     private val browseState = BrowseHostState()
     /** The web app is loaded and has installed `window.streamhubShell` (it can answer token requests). */
     private val webAppReady = MutableStateFlow(false)
+    /** The page failed to load: token questions are not put to it (they end unanswered at once). */
+    @Volatile private var pageDown = false
     /** The web app shown over native browsing (a screen that is not native yet), or null. */
     private val overlay = MutableStateFlow<WebOverlay?>(null)
     /** Bumped when what native screens show may have changed (the player closed, the web app was in front). */
@@ -307,7 +309,8 @@ class MainActivity : ComponentActivity() {
             webView,
             sessionJson = { s -> s.refreshToken?.let { refresh -> s.profile?.let { webSessionJson(s.accessToken.orEmpty(), refresh, it) } } },
             handOver = { s, done -> lifecycleScope.launch { done(vm.handOver(s)) } },
-            onFailed = vm::pageFailed,
+            // Questions to the page that failed end now, so whoever asked carries on with the TV's own sign-in.
+            onFailed = { pageDown = true; dropTokenAsks(); vm.pageFailed() },
             // The page's renderer died (memory pressure): a new activity brings a new WebView.
             onRendererGone = { recreate() },
             openOutside = if (kind.isTouch) ::openOutside else null,
@@ -333,14 +336,15 @@ class MainActivity : ComponentActivity() {
             ShellBridge.NAME,
         )
         tokenBroker.attach { id, rejected ->
-            if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
+            if (pageDown) false
+            else if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
             // Native browsing asks before the page has finished starting: the question waits for it.
             else if (nativeMode) { synchronized(pendingTokenAsks) { pendingTokenAsks += id to rejected }; true }
             else if (!controller.ready) false
             else { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
         }
         controller.onReadyChanged = { ready ->
-            if (ready) { probeShellApi(); safeArea?.let { sendToPage(safeAreaScript(it)) } } else webAppReady.value = false
+            if (ready) { pageDown = false; probeShellApi(); safeArea?.let { sendToPage(safeAreaScript(it)) } } else webAppReady.value = false
             // A page that reloads has no player open any more.
             if (!ready && kind.isTouch) webPlayer.value = WebPlayerState()
         }
@@ -366,6 +370,7 @@ class MainActivity : ComponentActivity() {
                 launch { vm.screen.collect { checkForUpdate() } }
                 launch {
                     combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, nativeBrowseFor(kind, native), over) }.collect { (screen, native, _) ->
+                        vm.nativeBrowsing(native == true)
                         nativeMode = screen == ShellScreen.Web && native == true
                         receiverOn.value = nativeMode && browseVm.phoneControl.value == true
                         showScreen(screen)
@@ -440,6 +445,12 @@ class MainActivity : ComponentActivity() {
         if (web) webView.requestFocus() else composeView.requestFocus()
     }
 
+    /** The page failed: token questions that waited for it, and any it was asked, end unanswered now. */
+    private fun dropTokenAsks() {
+        synchronized(pendingTokenAsks) { pendingTokenAsks.clear() }
+        tokenBroker.silence()
+    }
+
     /** The page's shell API is checked for after every load; token requests that waited are asked then. */
     private fun probeShellApi() {
         lifecycleScope.launch {
@@ -463,6 +474,12 @@ class MainActivity : ComponentActivity() {
     /** A screen native browsing does not have: the web app, moved to [route] without reloading, over native browsing. */
     private fun openWebRoute(route: String) {
         if (!validWebRoute(route)) return
+        if (vm.onNativeFallback) {
+            // Native browsing covers a page that failed: load it again for this screen; failing again shows why.
+            pageDown = false
+            vm.retryForWeb()
+            vm.session.value?.let(controller::reload)
+        }
         if (!webAppReady.value) { pendingRoute = route; overlay.value = WebOverlay(route, null); return }
         webView.evaluateJavascript(openRouteScript(route)) { base -> overlay.value = WebOverlay(route, jsAnswer(base)) }
         overlay.value = WebOverlay(route, null)
@@ -676,7 +693,7 @@ class MainActivity : ComponentActivity() {
                 }
                 ShellScreen.Unreachable -> UnreachableScreen(
                     session?.serverUrl,
-                    onRetry = { vm.retry(); session?.let(controller::reload) },
+                    onRetry = { pageDown = false; vm.retry(); session?.let(controller::reload) },
                     onChangeServer = vm::changeServer,
                     onSettings = vm::openSettings,
                     kind = kind,

@@ -60,6 +60,17 @@ internal fun shouldClearSession(status: Int?, code: String? = null): Boolean =
  */
 private val KEEPS_PAIRING = setOf("user_suspended", "approval_pending")
 
+/** A client with no auth, for calls that carry their own credential (POST /auth/native-*). Tests pass a mock engine. */
+fun createBareHttpClient(engine: HttpClientEngine? = null): HttpClient = HttpClient(engine ?: CIO.create()) {
+    expectSuccess = false
+    install(ContentNegotiation) { json(StreamHubJson) }
+    install(HttpTimeout) {
+        connectTimeoutMillis = 8_000
+        requestTimeoutMillis = 15_000
+        socketTimeoutMillis = 15_000
+    }
+}
+
 /**
  * Ktor CIO client with:
  *  - JSON via kotlinx.serialization

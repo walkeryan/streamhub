@@ -2,6 +2,7 @@ package com.streamhub.tv.core.data.auth
 
 import com.streamhub.tv.core.data.api.StreamHubJson
 import com.streamhub.tv.core.data.model.Profile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
@@ -85,6 +86,13 @@ fun parseWebToken(json: String?): WebToken? {
     return WebToken(access, profile)
 }
 
+/** How a token request ended: the page [Answered] (null: it has no session), or it stayed [Silent]. */
+sealed interface PageAnswer {
+    data class Answered(val token: WebToken?) : PageAnswer
+    /** No page to ask, it did not answer in time, or it went away meanwhile. */
+    data object Silent : PageAnswer
+}
+
 /**
  * Native → web token requests. The shell [attach]es a channel that asks the page (it calls
  * `window.streamhubShell.token(id, rejected)`); the page answers through the bridge with the same
@@ -95,38 +103,54 @@ fun parseWebToken(json: String?): WebToken? {
 class WebTokenBroker internal constructor(private val timeoutMs: Long) {
     @Inject constructor() : this(TIMEOUT_MS)
 
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<WebToken?>>()
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<PageAnswer>>()
     @Volatile private var channel: ((id: String, rejected: String?) -> Boolean)? = null
     private val random = SecureRandom()
 
     /** [ask] sends the request to the page; false when there is no page to ask. */
     fun attach(ask: (id: String, rejected: String?) -> Boolean) { channel = ask }
-    fun detach() { channel = null; pending.values.forEach { it.complete(null) }; pending.clear() }
+    fun detach() { channel = null; silence() }
 
-    suspend fun request(rejected: String?): WebToken? {
-        val ask = channel ?: return null
+    /** Every question still waiting ends unanswered (the page failed or went away), so its asker moves on at once. */
+    fun silence() { pending.values.forEach { it.complete(PageAnswer.Silent) }; pending.clear() }
+
+    suspend fun request(rejected: String?): WebToken? = (ask(rejected) as? PageAnswer.Answered)?.token
+
+    suspend fun ask(rejected: String?): PageAnswer {
+        val ask = channel ?: return PageAnswer.Silent
         val id = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-        val answer = CompletableDeferred<WebToken?>()
+        val answer = CompletableDeferred<PageAnswer>()
         pending[id] = answer
         return try {
-            if (!ask(id, rejected)) null else withTimeoutOrNull(timeoutMs) { answer.await() }
+            if (!ask(id, rejected)) PageAnswer.Silent else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent
         } finally { pending.remove(id) }
     }
 
     /** The page's answer to request [id] (raw JSON from the bridge). False for an id nobody is waiting on. */
-    fun deliver(id: String, json: String?): Boolean = pending.remove(id)?.complete(parseWebToken(json)) ?: false
+    fun deliver(id: String, json: String?): Boolean = pending.remove(id)?.complete(PageAnswer.Answered(parseWebToken(json))) ?: false
 
     private companion object { const val TIMEOUT_MS = 15_000L }
 }
 
-/** The app's [AccessTokenSource]: asks the web app and keeps what it answers as this TV's session. */
+/**
+ * The app's [AccessTokenSource]: asks the web app and keeps what it answers as this TV's session. When
+ * the page does not answer (no page, it failed, it is hidden), native screens carry on with the TV's
+ * own credential instead (see NativeSession.kt), which the first answer of the web app sets up.
+ */
 @Singleton
 class WebSessionTokens @Inject constructor(
     private val broker: WebTokenBroker,
     private val store: SessionStore,
+    private val native: NativeCredential,
 ) : AccessTokenSource {
     override suspend fun currentAccessToken(rejected: String?): String? {
-        val token = broker.request(rejected) ?: return null
-        return if (store.adoptWebToken(token)) token.access else null
+        val answer = broker.ask(rejected)
+        // A page that answered "no session" is signed out, and the shell follows it; only silence falls back.
+        if (answer is PageAnswer.Silent) return native.accessToken(rejected)
+        val token = (answer as PageAnswer.Answered).token ?: return null
+        if (!store.adoptWebToken(token)) return null
+        // Its failure changes nothing for the web app's answer: the next answer tries again.
+        try { native.ensure() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        return token.access
     }
 }

@@ -155,6 +155,10 @@ class AuthSession(Base):
     # one is honoured briefly, an older one replayed ends the session.
     refresh_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     refresh_rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # The TV's native credential (``/auth/native-token``) rotates on a counter of its own, carried as
+    # ``ns``, so it never moves the web app's ``refresh_seq``. 0: none was ever minted.
+    native_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    native_rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class Invite(Base):

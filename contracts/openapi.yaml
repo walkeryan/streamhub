@@ -3085,6 +3085,31 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [access_token, expires_in], properties: { access_token: {type: string}, expires_in: {type: integer, description: seconds} } } } } }
         '401': { description: "invalid or expired token, or the chain ended (token_expired)" }
+  /auth/native-token:
+    post:
+      summary: The TV's own credential for the session its web app holds
+      description: >-
+        The TV app hands its refresh token to the web app it shows and asks that page for access tokens.
+        When the page cannot answer (it failed to load, its renderer died), the TV's native screens use
+        this instead. It is minted from a valid access token and bound to that session: a sign-out, a
+        revoke, a profile switch or a hand-over of a shared device ends it. Each call starts a new chain
+        and ends any earlier native token of the session. A refresh token is refused.
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [native_token], properties: { native_token: {type: string} } } } } }
+        '401': { description: "invalid token, or the session is no longer live (session_revoked)" }
+  /auth/native-refresh:
+    post:
+      security: []
+      summary: Exchange a native token for an access token and the next native token
+      description: >-
+        Native tokens rotate on a counter of their own, so the web app's refresh tokens are untouched. The
+        previous native token is honoured for 60 seconds and answers the current one. An older one being
+        presented ends the native chain (401 native_revoked); the session and the web app holding it carry
+        on, and the TV mints a new chain from them. 401 session_revoked when the session has ended.
+      requestBody: { content: { application/json: { schema: { type: object, required: [native_token], properties: { native_token: {type: string, maxLength: 8192} } } } } }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [access_token, native_token, profile], properties: { access_token: {type: string}, native_token: {type: string}, profile: { $ref: '#/components/schemas/Profile' } } } } } }
+        '401': { description: "native_revoked or session_revoked" }
   /auth/device:
     post: { security: [], summary: TV starts pairing; shows user_code, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceCode' } } } } } }
   /auth/device/lookup:

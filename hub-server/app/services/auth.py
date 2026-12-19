@@ -765,6 +765,107 @@ class AuthService:
                 await s.commit()
         raise Unauthorized("Session revoked; sign in again", code="session_revoked")
 
+    # ------------------------------------------------------------------ native credential
+    # A TV hands its refresh token to the web app it shows and from then on asks the page for access
+    # tokens. When the page cannot answer (it failed to load, its renderer died, it is hidden), the
+    # TV's own screens had no way to the server. A native credential is the TV's own way back in. It
+    # is bound to the session it was minted from (``sid``, the hand-over generation, the profile
+    # version), so a sign-out, a revoke, a profile switch or a hand-over ends it with that session.
+    # It lives as long as a refresh token and rotates like one, on a counter of its own (``ns``), so
+    # it never moves the web app's counter. A replayed copy ends the native credential, not the
+    # session: whoever holds the web app's tokens is unaffected, and the TV mints a new one from them.
+    NATIVE_TYP = "native"
+    _NATIVE_CLAIMS = ("sub", "adm", "kid", "ver", "sid", "opv", "gs", "uid", "uv", "sg", "oat")
+
+    def _native(self, claims: dict[str, Any], seq: int) -> str:
+        now = int(time.time())
+        payload = {k: claims[k] for k in self._NATIVE_CLAIMS if k in claims}
+        payload.update(typ=self.NATIVE_TYP, iat=now, exp=now + self.refresh_ttl, jti=secrets.token_hex(8), ns=seq)
+        return jwt.encode(payload, self._key, algorithm=ALG)
+
+    async def native_token(self, access_token: str) -> str:
+        """Start the native credential of the session behind ``access_token`` (validated by the caller).
+
+        Each call starts a new chain: any earlier native token of this session stops working.
+        """
+        claims = self._decode(access_token, "access")
+        sid = str(claims.get("sid") or "")
+        async with self._db.session() as s:
+            seq = (
+                await s.execute(
+                    update(AuthSession)
+                    .where(
+                        AuthSession.sid == sid,
+                        AuthSession.revoked_at.is_(None),
+                        AuthSession.generation == self._generation(claims),
+                    )
+                    .values(native_seq=AuthSession.native_seq + 1, native_rotated_at=None)
+                    .returning(AuthSession.native_seq)
+                )
+            ).scalar_one_or_none()
+            if seq is None:
+                raise Unauthorized("Session revoked; sign in again", code="session_revoked")
+            await s.commit()
+        return self._native(claims, int(seq))
+
+    async def native_refresh(self, native_token: str) -> tuple[Profile, dict[str, str]]:
+        """A new access token and the next native token, for a session that is still live."""
+        p = self._decode(native_token, self.NATIVE_TYP)
+        sid = str(p.get("sid") or "")
+        version = int(p.get("ver", -1))
+        async with self._db.session() as s:
+            prof = await s.get(Profile, str(p["sub"]))
+            row = await s.get(AuthSession, sid) if sid else None
+        if prof is None or prof.token_version != version or row is None or row.generation != self._generation(p):
+            raise Unauthorized("Session revoked; sign in again", code="session_revoked")
+        await self.session_valid(prof.id, version, sid)
+        await self.check_owner_entry(prof, int(p.get("opv", 0)))
+        seq = await self._rotate_native(sid, self._native_seq(p))
+        # No meta: the row keeps describing the device as the web app reported it.
+        tokens = await self.issue(
+            prof, sid, self.owner_time(p.get("oat")), int(p.get("opv", 0)), str(p.get("gs") or "")
+        )
+        # Only the access token: the web app's refresh token stays the web app's alone.
+        return prof, {"access_token": tokens["access_token"], "native_token": self._native(p, seq)}
+
+    @staticmethod
+    def _native_seq(claims: dict[str, Any]) -> int:
+        """The ``ns`` claim. Every native token has one, from 1; anything else matches nothing."""
+        value = claims.get("ns")
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else -1
+
+    async def _rotate_native(self, sid: str, presented: int) -> int:
+        """Like ``_rotate`` on the native counter, answering the counter the next native token carries."""
+        now = utcnow()
+        async with self._db.session() as s:
+            moved = (
+                await s.execute(
+                    update(AuthSession)
+                    .where(
+                        AuthSession.sid == sid, AuthSession.native_seq == presented, AuthSession.revoked_at.is_(None)
+                    )
+                    .values(native_seq=AuthSession.native_seq + 1, native_rotated_at=now)
+                    .returning(AuthSession.native_seq)
+                )
+            ).scalar_one_or_none()
+            if moved is not None:
+                await s.commit()
+                return int(moved)
+            row = await s.get(AuthSession, sid)
+            rotated = row.native_rotated_at if row is not None else None
+            recent = rotated is not None and now - rotated <= timedelta(seconds=REFRESH_GRACE_S)
+            live = row is not None and row.revoked_at is None
+            if row is not None and live and presented == row.native_seq - 1 and recent:
+                return row.native_seq
+            if row is not None and live and 0 < presented < row.native_seq:
+                # A superseded copy came back: every copy of the chain stops working. The session
+                # itself, and the web app that holds it, carry on.
+                row.native_seq += 1
+                row.native_rotated_at = None
+                audit(s, None, "session.native_reuse", row.user_id, kind=row.kind, label=row.label)
+                await s.commit()
+        raise Unauthorized("The TV's own sign-in has ended", code="native_revoked")
+
     # ------------------------------------------------------------------ login
     @staticmethod
     def _entered_by_a_tap(user: User | None, role: Role | None) -> bool:

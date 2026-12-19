@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.streamhub.tv.core.data.model.AuthTokens
+import com.streamhub.tv.core.data.model.NativeTokens
 import com.streamhub.tv.core.data.model.Profile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,11 @@ data class Session(
      * token the web app handed over; it asks the web app for a current one and never refreshes.
      */
     val webOwned: Boolean = false,
+    /**
+     * The TV's own credential for the session the web app holds (POST /auth/native-token, see
+     * NativeSession.kt): how native screens reach the server when the page cannot answer.
+     */
+    val nativeToken: String? = null,
 ) {
     val isPaired: Boolean get() = !serverUrl.isNullOrBlank() && !refreshToken.isNullOrBlank()
 
@@ -101,7 +107,7 @@ internal fun isHomeNetworkHost(host: String): Boolean {
  * ever reaches the TV — the server holds them.
  */
 @Singleton
-class SessionStore @Inject constructor(@ApplicationContext private val context: Context) : SessionTokens {
+class SessionStore @Inject constructor(@ApplicationContext private val context: Context) : SessionTokens, NativeTokenStore {
     private val json = Json { ignoreUnknownKeys = true }
 
     private object K {
@@ -111,6 +117,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
         val refresh = stringPreferencesKey("refresh_token")
         val profile = stringPreferencesKey("profile_json")
         val webOwned = stringPreferencesKey("web_session")
+        val native = stringPreferencesKey("native_token")
     }
 
     val session: Flow<Session> = context.sessionStore.data.map { p ->
@@ -121,6 +128,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
             refreshToken = p[K.refresh],
             profile = p[K.profile]?.let { runCatching { json.decodeFromString(Profile.serializer(), it) }.getOrNull() },
             webOwned = p[K.webOwned] == "1",
+            nativeToken = p[K.native],
         )
     }
 
@@ -138,6 +146,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
     suspend fun saveTokens(tokens: AuthTokens) {
         context.sessionStore.edit {
             it.remove(K.webOwned)
+            it.remove(K.native)
             it[K.generation]=java.util.UUID.randomUUID().toString()
             it[K.access] = tokens.accessToken
             it[K.refresh] = tokens.refreshToken
@@ -151,6 +160,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
         context.sessionStore.edit { values ->
             val current=Session(values[K.server],values[K.access],values[K.refresh],values[K.profile]?.let { json.decodeFromString(Profile.serializer(),it) },values[K.generation])
             if(!sameSwitchSession(expected,current)) throw kotlinx.coroutines.CancellationException("Profile session changed")
+            values.remove(K.native)
             values[K.generation]=java.util.UUID.randomUUID().toString()
             values[K.access]=tokens.accessToken
             values[K.refresh]=tokens.refreshToken
@@ -167,6 +177,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
         context.sessionStore.edit { values ->
             val current=Session(values[K.server],values[K.access],values[K.refresh],values[K.profile]?.let { json.decodeFromString(Profile.serializer(),it) },values[K.generation])
             if(!sameSwitchSession(expected,current)) throw kotlinx.coroutines.CancellationException("Session changed")
+            values.remove(K.native)
             values[K.generation]=java.util.UUID.randomUUID().toString()
             values[K.access]=tokens.accessToken
             values[K.refresh]=tokens.refreshToken
@@ -197,7 +208,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
         context.sessionStore.edit { values ->
             val current=Session(values[K.server],values[K.access],values[K.refresh],values[K.profile]?.let { json.decodeFromString(Profile.serializer(),it) },values[K.generation])
             if(canApplyRefresh(expected,current,expected.profile?.id)) {
-                values.remove(K.access);values.remove(K.refresh);values.remove(K.profile)
+                values.remove(K.access);values.remove(K.refresh);values.remove(K.profile);values.remove(K.native)
                 values[K.generation]=java.util.UUID.randomUUID().toString();cleared=true
             }
         }
@@ -215,6 +226,7 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
             it.remove(K.refresh)
             it.remove(K.profile)
             it.remove(K.webOwned)
+            it.remove(K.native)
         }
     }
 
@@ -246,6 +258,8 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
             values[K.generation]=next.generation!!
             values[K.access]=token.access
             values[K.profile]=json.encodeToString(Profile.serializer(),token.profile)
+            // A native token of another server session (a switch in the web app) is of no use any more.
+            if(nativeTokenAfter(values[K.native],token.access)==null) values.remove(K.native)
             done=true
         }
         return done
@@ -262,9 +276,43 @@ class SessionStore @Inject constructor(@ApplicationContext private val context: 
         return done
     }
 
+    // ---- The TV's own credential (NativeSession.kt) ----------------------------------------------
+
+    override suspend fun adoptNativeToken(owner: Session, native: String): Boolean {
+        var done=false
+        context.sessionStore.edit { values ->
+            if(!canAdoptNativeToken(owner,readSession(values),native)) return@edit
+            values[K.native]=native
+            done=true
+        }
+        return done
+    }
+
+    override suspend fun saveNativeRenewal(expected: Session, tokens: NativeTokens): Boolean {
+        var done=false
+        context.sessionStore.edit { values ->
+            if(!canApplyNativeRenewal(expected,readSession(values),tokens)) return@edit
+            values[K.access]=tokens.accessToken
+            values[K.native]=tokens.nativeToken
+            values[K.profile]=json.encodeToString(Profile.serializer(),tokens.profile)
+            done=true
+        }
+        return done
+    }
+
+    override suspend fun dropNativeToken(expected: Session): Boolean {
+        var done=false
+        context.sessionStore.edit { values ->
+            if(expected.nativeToken==null || values[K.native]!=expected.nativeToken) return@edit
+            values.remove(K.native)
+            done=true
+        }
+        return done
+    }
+
     private fun readSession(values: Preferences) = Session(
         values[K.server], values[K.access], values[K.refresh],
         values[K.profile]?.let { runCatching { json.decodeFromString(Profile.serializer(), it) }.getOrNull() },
-        values[K.generation], values[K.webOwned] == "1",
+        values[K.generation], values[K.webOwned] == "1", values[K.native],
     )
 }
