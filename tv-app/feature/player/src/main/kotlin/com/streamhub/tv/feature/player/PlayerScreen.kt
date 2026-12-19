@@ -93,6 +93,7 @@ import com.streamhub.tv.core.data.room.RoomConnection
 import com.streamhub.tv.core.data.room.RoomUiState
 import com.streamhub.tv.core.player.PlayerUiState
 import com.streamhub.tv.core.player.VideoSurface
+import com.streamhub.tv.core.player.MatchDisplayMode
 import com.streamhub.tv.core.ui.components.ProgressLine
 import com.streamhub.tv.core.ui.components.QrCode
 import com.streamhub.tv.core.ui.components.WatchTogetherDialog
@@ -184,6 +185,8 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         Box(Modifier.fillMaxSize().background(Color.Black)) { VideoSurface(vm.player, Modifier.fillMaxSize(), s.aspect, s.captions) }
         return
     }
+    // The screen takes a mode the picture fits while the full player is up, and gets its own back after.
+    MatchDisplayMode(vm.player, s.matchFrameRate, s.matchResolution)
     val rootFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
     val skipFocus = remember { FocusRequester() }
@@ -832,6 +835,8 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
             // Only where Back could minimise at all: a title outside a room, on a TV with picture-in-picture.
             backMinimises = s.backMinimises.takeIf { canMinimise && !inRoom && !s.live },
             miniPlayer = canMinimise && !inRoom,
+            matchFrameRate = s.matchFrameRate,
+            matchResolution = s.matchResolution,
             aspectLabel = s.aspect.label,
             sleepOptions = PlayerViewModel.SLEEP_OPTIONS,
             sleepMinutes = s.sleepMinutes,
@@ -857,6 +862,8 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
             onQuality = { row -> vm.chooseQuality(row.choice, row.label) },
             onToggleAutoplay = { vm.setAutoplayNext(!s.autoplayNext) },
             onToggleBackMinimises = { vm.setBackMinimises(!s.backMinimises) },
+            onToggleMatchFrameRate = { vm.setMatchFrameRate(!s.matchFrameRate) },
+            onToggleMatchResolution = { vm.setMatchResolution(!s.matchResolution) },
             onAspect = vm::cycleAspect,
             onSleep = vm::setSleep,
             onWatchTogether = vm::startWatchTogether,

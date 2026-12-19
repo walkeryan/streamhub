@@ -172,6 +172,10 @@ data class PlayerScreenState(
     val captions: CaptionAppearance? = null,
     /** The profile's `back_minimises` (missing = off): Back shrinks a playing title into the mini player. */
     val backMinimises: Boolean = false,
+    /** This TV's "Match frame rate" (on unless turned off): the screen takes a refresh rate the picture's frame rate fits. */
+    val matchFrameRate: Boolean = true,
+    /** This TV's "Match resolution" (off unless turned on): the screen takes the picture's size. */
+    val matchResolution: Boolean = false,
     /** Skip intro is up and seeks here. */
     val skipIntroTo: Long? = null,
     val skipCredits: Boolean = false,
@@ -427,6 +431,7 @@ class PlayerViewModel @Inject constructor(
         player.exoPlayer.addListener(qualityListener)
         // The same read without the wait: a choice that arrives after the first start is applied then.
         viewModelScope.launch { loadQualityChoice(); applyRememberedCap() }
+        viewModelScope.launch { loadDisplayMatching() }
         showOsd()
         viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null) streamRefused(refusal) } }
         if (seat == null) viewModelScope.launch {
@@ -957,6 +962,39 @@ class PlayerViewModel @Inject constructor(
             try { prefs.write(profile, BACK_MINIMISES_PREF, JsonPrimitive(on)) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _state.update { it.copy(backMinimises = before) }; flash("Couldn't save that setting. Try again.") }
+        }
+    }
+
+    /** This TV's "Match frame rate" and "Match resolution"; a read that fails leaves the defaults. */
+    private suspend fun loadDisplayMatching() {
+        try {
+            val rate = local.matchFrameRate.first()
+            val size = local.matchResolution.first()
+            _state.update { it.copy(matchFrameRate = rate, matchResolution = size) }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
+
+    /** "Match frame rate" in the settings: applies at once and is kept on this TV. */
+    fun setMatchFrameRate(on: Boolean) {
+        val before = _state.value.matchFrameRate
+        if (before == on) return
+        _state.update { it.copy(matchFrameRate = on) }
+        viewModelScope.launch {
+            try { local.setMatchFrameRate(on) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _state.update { it.copy(matchFrameRate = before) }; flash("Couldn't save that setting. Try again.") }
+        }
+    }
+
+    /** "Match resolution" in the settings: applies at once and is kept on this TV. */
+    fun setMatchResolution(on: Boolean) {
+        val before = _state.value.matchResolution
+        if (before == on) return
+        _state.update { it.copy(matchResolution = on) }
+        viewModelScope.launch {
+            try { local.setMatchResolution(on) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _state.update { it.copy(matchResolution = before) }; flash("Couldn't save that setting. Try again.") }
         }
     }
 
