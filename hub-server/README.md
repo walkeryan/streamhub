@@ -177,6 +177,24 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
   they were issued to: `/stream/{token}…` checks the grant's user (from the validation the grant guard already
   caches, so no lookup per segment), and artwork URLs signed for a user without `remote.access` are marked home-only
   and never publicly cacheable. See "Deploying behind a reverse proxy or tunnel" below.
+- **Admin dashboard** (`services/dashboard.py`, `GET /api/v1/system/dashboard`, `system.manage`; the web app's
+  Dashboard page asks every 5 s while it is open): a snapshot of what the hub already keeps, nothing stored for it.
+  - *Sessions*: every stream the per-user limit counts (activity in the last 30 s; see `services/streams.py`), with
+    the user, profile and signed-in device, the title (left out, with its id, for adult titles), the source, and how
+    it is delivered: `direct` (the player fetches from the source; the hub only hears its progress reports),
+    `proxy` (through the hub as it is) or `hls` (converted here: `video` is `copy` for a remux, `transcode` with the
+    height and rate the encode is held to, or `canvas`). The address is the one playback was resolved from, with
+    whether `home_networks` (and the household's public address, when that setting is on) count it as home. A
+    hand-off to another app is listed for ten minutes after it was opened (`mode: handoff`); it is no stream and
+    counts against no limit. Recordings in progress are not listed (the Recordings screen has them).
+  - *Sources*: each source but streaming services, with its status, last successful sync, the next scheduled one,
+    the last catalog and guide runs from `sync_run` (14 days kept) and how many failed in a row, and the upstream
+    connections the hub holds on it now against `max_connections`.
+  - *Errors*: the last 200 `WARNING`+ records since the server started, newest first, held in memory by a logging
+    handler (`infra/logging.py::RecentErrors`). Each passes the same redaction as the log, plus a pass for a value
+    written after a secret's name (`token=…`, `"password": "…"`, `Bearer …`); messages are cut at 500 characters and
+    a record repeated straight after itself is counted instead of listed again. The first boot's generated admin
+    password (`streamhub.bootstrap`) never reaches it. A restart empties it.
 - **TV app release**: `GET /api/v1/app/tv` (no sign-in) answers from `tv-release.json` in `WEB_DIST/downloads/`, next
   to the APK, which is served at `/downloads/<file>`. See "TV app release manifest" below. No manifest, or an invalid
   one, is a 404, which the TV app reads as "no update service".

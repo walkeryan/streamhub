@@ -68,7 +68,7 @@ from app.services.media_probe import cached_probe
 from app.services.rewind import archive_request, archive_window
 from app.services.settings_service import SettingsService
 from app.services.sources import SourceService
-from app.services.streams import requested_ref
+from app.services.streams import Delivery, requested_ref
 from app.services.tiles import hub_id_for_title, row_to_channel, row_to_item
 from app.services.user_state import ProgressService
 from app.services.video_quality import quality_of
@@ -486,6 +486,7 @@ class PlaybackResolver:
         kind: str | None,
         client: str,
         src: Any = None,
+        delivery: Delivery | None = None,
     ) -> None:
         if self.streams is not None and principal is not None and principal.user_id:
             self.streams.admit(
@@ -500,6 +501,7 @@ class PlaybackResolver:
                 iptv=src is not None and is_iptv(src),
                 source_id=src.id if src is not None else None,
                 iptv_limit=principal.limits.max_iptv_streams,
+                delivery=delivery,
             )
 
     def _governed(self) -> bool:
@@ -1723,7 +1725,14 @@ class PlaybackResolver:
         mode = PlaybackMode.HLS if plan is not None else PlaybackMode.PROXY
         device = client if client == "android_tv" else "web"
         title = row.title[:80]
-        self._admit(principal, profile_id, hub_id, title, "recording", device)
+        delivery = Delivery.plan(
+            mode.value,
+            video=plan.video if plan else None,
+            codec=plan.codec if plan else None,
+            source_height=plan.height if plan else None,
+            max_height=plan.max_height if plan else None,
+        )
+        self._admit(principal, profile_id, hub_id, title, "recording", device, delivery=delivery)
         token = self.tokens.issue(
             StreamGrant(
                 profile_id=profile_id,
@@ -2020,7 +2029,18 @@ class PlaybackResolver:
         # Adult rows stay out of everything nobody asked for by id, a busy answer included.
         shown = None if private else title[:80]
         device = client if client == "android_tv" else "web"
-        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device, src)
+        delivery = Delivery.plan(
+            mode.value,
+            video=plan.video if plan else "canvas" if canvas else None,
+            codec=plan.codec if plan else None,
+            source_height=plan.height if plan else None,
+            max_height=plan.max_height if plan else canvas_height,
+            max_kbps=plan.max_kbps if plan else None,
+            hevc=plan.hevc if plan else None,
+            live_transcode=transcode and plan is None and not canvas and mode == PlaybackMode.HLS,
+            source_id=src.id,
+        )
+        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device, src, delivery)
         if mode in (PlaybackMode.PROXY, PlaybackMode.HLS):
             token = self.tokens.issue(
                 StreamGrant(

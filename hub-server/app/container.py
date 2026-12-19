@@ -40,6 +40,7 @@ from app.services.chapter_frames import ChapterFrames
 from app.services.classification import ClassificationStore
 from app.services.classifier import ClassificationJob
 from app.services.content_policy import ContentPolicy
+from app.services.dashboard import AdminDashboard
 from app.services.disclaimer import DisclaimerService
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
@@ -55,7 +56,7 @@ from app.services.owner_reauth import OwnerReauthService
 from app.services.passwords import PasswordAuth
 from app.services.playback import ActiveStreams, PlaybackResolver, StreamTokens
 from app.services.plex_auth import PlexAuthService
-from app.services.public_address import PublicAddress
+from app.services.public_address import PublicAddress, with_public
 from app.services.ratings import RatingsService
 from app.services.recaps import RecapService
 from app.services.recorder import RecorderService
@@ -150,6 +151,7 @@ class Container:
     matchup_art: MatchupArt
     sports_facts: SportsFacts
     public_address: PublicAddress
+    dashboard: AdminDashboard
     http_factory: Any
     capture: Capture | None = None
 
@@ -334,6 +336,18 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         helmets=Helmets(settings.helmet_overrides_path),
     )
     sports_facts = SportsFacts(http_factory, enabled=settings.sports_facts_enabled, art=matchup_art)
+    public_address = PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address")))
+    dashboard = AdminDashboard(
+        db,
+        streams,
+        sources,
+        sync,
+        active,
+        home_networks=lambda: with_public(
+            str(app_settings.get("home_networks") or ""),
+            public_address if app_settings.get("home_public_address") else None,
+        ),
+    )
     return Container(
         settings=settings,
         db=db,
@@ -397,7 +411,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         recorder=recorder,
         matchup_art=matchup_art,
         sports_facts=sports_facts,
-        public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
+        public_address=public_address,
+        dashboard=dashboard,
         http_factory=http_factory,
         capture=capture,
     )

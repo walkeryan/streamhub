@@ -48,6 +48,7 @@ const SettingsAlias = lazy(() => import('./screens/Settings').then((m) => ({ def
 const RoomScreen = lazy(() => import('./screens/Room').then((m) => ({ default: m.RoomScreen })))
 const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
 const Users = lazy(() => import('./screens/Users').then((m) => ({ default: m.Users })))
+const Dashboard = lazy(() => import('./screens/Dashboard').then((m) => ({ default: m.Dashboard })))
 const UserDetail = lazy(() => import('./screens/UserDetail').then((m) => ({ default: m.UserDetail })))
 // The big TV screens are chunks of their own, fetched once the app is idle so the first visit is instant.
 // (Search stays in the main bundle: the top bar's field navigates to it as the viewer types, and a route
@@ -206,6 +207,7 @@ export function App() {
             <Route path="sources" element={<Sources />} />
             <Route path="users" element={<Users />} />
             <Route path="users/:id" element={<UserDetail />} />
+            <Route path="dashboard" element={<Dashboard />} />
             <Route path="settings" element={<Settings />} />
             <Route path="settings/:section" element={<SettingsAlias />} />
             <Route path="pair" element={<Pair />} />

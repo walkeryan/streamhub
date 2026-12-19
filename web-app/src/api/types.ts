@@ -51,6 +51,11 @@ export type RequestProgress = S['RequestProgress']
 export type TileRequestProgress = S['TileRequestProgress']
 export type Notice = S['Notice']
 export type RequestManagerSettings = S['RequestManagerSettings']
+/** The admin dashboard (GET /system/dashboard): live sessions, source health, recent errors. */
+export type AdminDashboard = S['AdminDashboard']
+export type DashboardSession = S['DashboardSession']
+export type DashboardSource = S['DashboardSource']
+export type DashboardError = S['DashboardError']
 export type { paths }
 
 export type SearchResult = paths['/search']['get']['responses']['200']['content']['application/json']

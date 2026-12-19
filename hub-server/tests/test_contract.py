@@ -129,6 +129,10 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "SwitchableUser": ["pin_arrows", "pin_kind"],
         "User": ["pin_arrows", "pin_kind"],
         "Profile": ["pin_arrows", "pin_kind"],
+        "AdminDashboard": ["generated_at", "sessions", "sources", "errors", "errors_dropped", "errors_capacity"],
+        "DashboardSession": ["mode", "video", "height", "max_bitrate_kbps", "address", "at_home", "idle_s"],
+        "DashboardSource": ["catalog", "consecutive_failures", "next_sync", "connections_in_use", "max_connections"],
+        "DashboardError": ["at", "level", "message", "exception", "context", "count"],
     }.items():
         actual = getattr(schemas, model).model_json_schema()
         for field in fields:

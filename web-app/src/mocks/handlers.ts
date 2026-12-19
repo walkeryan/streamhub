@@ -9,6 +9,7 @@ import { mockWatchlist, viewingHandlers, writeMockWatchlist } from './viewing'
 import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } from './requests'
 import { roomHandlers } from './rooms'
 import { analysisSwitches, mediaAnalysisHandlers, takeAnalysisSwitches } from './mediaAnalysis'
+import { dashboardHandlers } from './dashboard'
 import { recordingHandlers, withRecordingState, withRecordingStates } from './recordings'
 import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, renameProfile, secretRefused, setProfilePin } from './people'
 import { portrait, titleLogo } from './art'
@@ -154,6 +155,7 @@ export const handlers = [
   ...peopleHandlers,
   ...requestHandlers,
   ...mediaAnalysisHandlers,
+  ...dashboardHandlers,
   // watch rooms (REST and the room socket)
   ...roomHandlers,
   // recordings, rules and playing a finished recording (before the general resolve handler below)

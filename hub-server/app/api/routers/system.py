@@ -1,5 +1,6 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe, /health, /about."""
+/settings/classification/run, /settings/media_analysis, /system/dashboard, /app/tv, /connections, /direct/probe,
+/health, /about."""
 
 from __future__ import annotations
 
@@ -99,6 +100,13 @@ async def run_classification(c: C, p: Admin) -> dict[str, int]:
 async def media_analysis_status(c: C, p: Admin) -> dict[str, Any]:
     """The background scrub-preview and intro-detection work: what is queued, running, done and failing."""
     return await c.analysis.status()
+
+
+@router.get("/system/dashboard", response_model=S.AdminDashboard, tags=["system"])
+async def dashboard(c: C, p: Admin, response: Response) -> dict[str, Any]:
+    """Who is watching what and how, each source's health and the recent warnings and errors."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await c.dashboard.snapshot()
 
 
 @router.get("/app/tv", response_model=S.TvAppRelease, tags=["system"])

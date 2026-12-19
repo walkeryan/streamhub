@@ -154,6 +154,7 @@ function SettingsList({ tabs, nameOf, openShortcuts }: { tabs: Tab[]; nameOf: (i
   const me = useSession((s) => s.profile)
   const users = useCan('users') && !me?.content_restricted
   const sources = useCan('sources')
+  const dashboard = useCan('settings.admin')
   // A value at the end of a row says what is chosen now, where that fits in a word or two.
   const hint: Partial<Record<Tab, string>> = {
     profiles: me?.name,
@@ -173,6 +174,7 @@ function SettingsList({ tabs, nameOf, openShortcuts }: { tabs: Tab[]; nameOf: (i
   groups.push(['More', [
     users && row('set:users', 'Users', 'users', () => go('/users'), 'settings-users'),
     sources && row('set:sources', 'Sources', 'source', () => go('/sources'), 'settings-sources'),
+    dashboard && row('set:dashboard', 'Dashboard', 'eye', () => go('/dashboard'), 'settings-dashboard'),
     row('set:shortcuts', 'Controls and shortcuts', 'gamepad', openShortcuts, 'settings-shortcuts'),
   ].filter(Boolean)])
   return (

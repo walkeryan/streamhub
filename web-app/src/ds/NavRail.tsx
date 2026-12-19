@@ -39,6 +39,7 @@ export const PROFILE_MENU: Dest[] = [
   { to: '/settings?tab=profiles', label: 'Profile', icon: 'user', testId: 'nav-profile-settings' },
   { to: '/sources', label: 'Sources', icon: 'source', needs: 'sources', testId: 'nav-sources' },
   { to: '/users', label: 'Users', icon: 'users', needs: 'users', testId: 'nav-users' },
+  { to: '/dashboard', label: 'Dashboard', icon: 'eye', needs: 'settings.admin', testId: 'nav-dashboard' },
   { to: '/settings', label: 'Settings', icon: 'settings', testId: 'nav-settings' },
 ]
 

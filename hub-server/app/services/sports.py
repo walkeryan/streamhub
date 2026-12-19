@@ -706,11 +706,11 @@ async def _grouped_events(
             slotted.add(event_id)
 
     folded = term.casefold()
-    for row in slot_rows[:SCAN_CAP]:
-        slot = parse_event_slot(row[3])
+    for slot_row in slot_rows[:SCAN_CAP]:
+        slot = parse_event_slot(slot_row[3])
         if slot is None:
             continue
-        config = configs.get(row[1], DEFAULT_SLOT_CONFIG)
+        config = configs.get(slot_row[1], DEFAULT_SLOT_CONFIG)
         state = slot.state(now, config)
         window = slot.window(config)
         replay = bool(REPLAY.search(f"{slot.title} {slot.sport or ''}"))
@@ -730,7 +730,7 @@ async def _grouped_events(
         if folded and folded not in f"{slot.title} {slot.channel_name} {slot.sport or ''}".casefold():
             continue
         kind = slot.sport or classify_sport(f"{slot.title} {slot.network}", None) or "Sports"
-        scheduled.add(row[0])
+        scheduled.add(slot_row[0])
         dated = state != "unscheduled"
         # Two channels carrying one game: same title, same sport, same kick-off.
         event_id = _event_id("slot", _same_title(slot.title), kind, window[0].isoformat() if dated else "undated")
@@ -754,7 +754,7 @@ async def _grouped_events(
                 "feeds": [],
             },
         )
-        event["feeds"].append(feed(row, slot_programme_id(row[0], window[0] if dated else None), row[6]))
+        event["feeds"].append(feed(slot_row, slot_programme_id(slot_row[0], window[0] if dated else None), slot_row[6]))
 
     def prominence(event: dict[str, Any]) -> tuple[int, int]:
         # A busy afternoon has more live listings than a page holds, and an event channel's name can

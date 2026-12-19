@@ -45,6 +45,7 @@ const MORE: Destination[] = [
   { to: '/recordings', label: 'Recordings', icon: 'record', needs: 'recordings' },
   { to: '/sources', label: 'Sources', icon: 'source', needs: 'sources' },
   { to: '/users', label: 'Users', icon: 'users', needs: 'users' },
+  { to: '/dashboard', label: 'Dashboard', icon: 'eye', needs: 'settings.admin' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ]
 const testId = (label: string) => `nav-${label.toLowerCase().replace(' ', '-')}`
