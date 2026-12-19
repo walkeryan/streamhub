@@ -281,7 +281,14 @@ object QualityRequests {
      * converted stream at once instead of letting its encode run on unwatched.
      */
     fun file(request: PlaybackRequest, kept: PlaybackRequest?, d: PlaybackDescriptor): PlaybackRequest =
-        (kept ?: request.copy(audioTrack = null)).copy(preferHls = false, maxHeight = null, maxBitrateKbps = null, videoHevc = null, startPositionMs = null, replaces = d.id)
+        (kept ?: request.copy(audioTrack = null)).copy(preferHls = false, maxHeight = null, maxBitrateKbps = null, videoHevc = null, burnSubtitle = null, startPositionMs = null, replaces = d.id)
+
+    /**
+     * The converted form [request] is, with picture subtitle [number] drawn in (null: none), for the
+     * stream [d] that plays now. The file itself carries its picture subtitles as tracks: unchanged.
+     */
+    fun burned(request: PlaybackRequest, d: PlaybackDescriptor, number: Int?): PlaybackRequest =
+        if (!request.preferHls) request else request.copy(burnSubtitle = number, replaces = d.id)
 
     /** [request] as it is sent for a title at [positionMs]: a converted stream is started there by the server; the file itself is seeked by the player. */
     fun positioned(request: PlaybackRequest, positionMs: Long?): PlaybackRequest =

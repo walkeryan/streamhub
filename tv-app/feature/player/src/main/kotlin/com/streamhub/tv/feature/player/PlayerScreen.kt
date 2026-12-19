@@ -826,6 +826,10 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
             audioTracks = ps.audioTracks,
             textTracks = ps.textTracks,
             subtitlesOff = ps.subtitlesOff,
+            pictureSubtitles = if (inRoom) emptyList() else s.descriptor?.pictureSubtitles.orEmpty().map { p ->
+                PictureChoice(p.number, p.name.ifBlank { "Subtitles ${p.number + 1}" } + if (p.forced) " (forced)" else "")
+            },
+            burnedSubtitle = s.descriptor?.burnedSubtitle,
             quality = QualityPolicy.rows(s.quality, s.qualitySource, s.qualityCaps, s.qualityCap, s.qualityConvertedOnly, s.qualityRowsOnly),
             qualityNote = QualityPolicy.CONVERTED_NOTE,
             autoplay = s.autoplayNext.takeIf { s.upNext.kind != UpNextFlow.Kind.None },
@@ -852,8 +856,13 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
                 if (vm.player.audioTrackNeedsConfirmation(tr)) { vm.player.pause(); confirmOpener = opener; confirmation = tr }
                 else if (!vm.player.selectTrack(tr, C.TRACK_TYPE_AUDIO)) trackMessage = "Audio tracks changed. Choose again."
             },
-            onSubtitlesOff = { vm.player.disableSubtitles() },
-            onSubtitle = { tr -> vm.player.selectTrack(tr, C.TRACK_TYPE_TEXT) },
+            // While a picture subtitle is drawn in, Off or a text one asks for the stream without it.
+            onSubtitlesOff = { if (s.descriptor?.burnedSubtitle != null) vm.burnSubtitle(null) else vm.player.disableSubtitles() },
+            onSubtitle = { tr ->
+                if (s.descriptor?.burnedSubtitle != null) vm.burnSubtitle(null, thenText = tr.language)
+                else vm.player.selectTrack(tr, C.TRACK_TYPE_TEXT)
+            },
+            onBurn = { n -> vm.burnSubtitle(n) },
             onQuality = { row -> vm.chooseQuality(row.choice, row.label) },
             onToggleAutoplay = { vm.setAutoplayNext(!s.autoplayNext) },
             onToggleBackMinimises = { vm.setBackMinimises(!s.backMinimises) },

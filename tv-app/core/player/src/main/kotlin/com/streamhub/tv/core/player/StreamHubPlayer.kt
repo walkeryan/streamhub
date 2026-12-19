@@ -464,6 +464,19 @@ class StreamHubPlayer(
         _state.value = _state.value.copy(subtitlesOff = true)
     }
 
+    /**
+     * Subtitles on in [language] for the next stream loaded, which has no tracks to choose from yet:
+     * the player picks that language's text track as soon as it has one.
+     */
+    fun preferSubtitles(language: String?) {
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(language)
+            .build()
+        _state.value = _state.value.copy(subtitlesOff = false)
+    }
+
     fun setPreferredAudioLanguages(langs: List<String>) {
         if (langs.isEmpty()) return
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()

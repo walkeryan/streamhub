@@ -1494,6 +1494,15 @@ components:
         channels: {type: integer, nullable: true}
         title: {type: string, nullable: true}
         default: {type: boolean, default: false}
+    PictureSubtitle:
+      type: object
+      description: A subtitle of the file that is pictures (Blu-ray PGS, DVD VobSub), which the converted form can draw into the picture.
+      required: [number]
+      properties:
+        number: {type: integer, description: Position among the file's subtitles; the value to send as burn_subtitle.}
+        language: {type: string, default: und}
+        name: {type: string, default: ""}
+        forced: {type: boolean, default: false}
     MediaInfo:
       type: object
       description: >
@@ -1609,6 +1618,7 @@ components:
         max_height: {type: integer, nullable: true, enum: [480, 720, 1080], description: "A quality cap for a film or a recording this server converts for the browser. When the file's video is taller, the stream is transcoded with the picture scaled down to this height (the shape kept) and the video held to about 5000, 2800 or 1400 kbit/s for 1080, 720 and 480, beside 160 kbit/s AAC stereo; it is then a restart-at-offset stream, so a change of quality mid-film resolves again with start_position_ms. When the file is no taller, or its height is unknown, the field changes nothing. For android_tv it applies only together with prefer_hls and variant_id (the TV-compatible form of a selected file, which is otherwise held to 1080); a TV playing the file itself ignores it. 2160 is for that TV form alone and is 3840 wide at most (about 25000 kbit/s unless max_bitrate_kbps says otherwise); a browser that sends it gets the stream it would get without. Ignored for channels and in a room. The cap in force is reported as media_info.max_height."}
         max_bitrate_kbps: {type: integer, nullable: true, minimum: 300, maximum: 80000, description: "For android_tv with prefer_hls and variant_id only: the video bit rate, in kbit/s, the converted form is held to, in place of the rate of its max_height. With it the file is converted at the quality asked for even when it is no taller than max_height (the picture then keeps its size). Ignored for every other request. Reported as media_info.max_bitrate_kbps."}
         video_hevc: {type: string, nullable: true, enum: [main, main10], description: "For android_tv with prefer_hls and variant_id only: what the TV's HEVC decoder takes at 3840x2160 (main: 8-bit; main10: 10-bit too). When the server can encode HEVC (tv_hevc_available) the converted form is then HEVC where H.264 would not do: a picture above 1080p, and a source of more than 8 bits, which keeps its own colours (HDR stays HDR) instead of being tone-mapped. Left out, or without such an encoder, the converted form is H.264 at 1080p at most. A TV whose decoder rejected the file leaves it out."}
+        burn_subtitle: {type: integer, nullable: true, minimum: 0, maximum: 255, description: "For android_tv with prefer_hls and variant_id only: a picture subtitle of the file (PGS, VobSub) to draw into the converted picture, by its number in PlaybackDescriptor.picture_subtitles. A text subtitle, which travels beside the stream instead, is refused with subtitle_unavailable. Left out, nothing is drawn in."}
         catchup_programme_id: {type: string, nullable: true}
         rewind_at: {type: string, format: date-time, nullable: true, description: "Timezone-aware archive seek on a channel; mutually exclusive with catchup_programme_id."}
         recovery_generation: {type: string, nullable: true, description: "Web playback intent generation, captured once per deliberate Play or Retry and retained across automatic reconnects. Required for web clients."}
@@ -1730,6 +1740,8 @@ components:
         audio_tracks: {type: array, items: {$ref: '#/components/schemas/AudioTrack'}, description: Tracks of the probed file (web VOD only).}
         audio_track: {type: integer, nullable: true, description: The one track the server encoded into this stream; null when the client receives the file's own tracks.}
         start_position_ms: {type: integer, nullable: true, description: "Set for restart-at-offset streams (web VOD served as HLS): media time zero of this stream is this position in the title, and duration_ms is the title's full length. To seek outside what the stream has produced, resolve again with start_position_ms."}
+        picture_subtitles: {type: array, items: {$ref: '#/components/schemas/PictureSubtitle'}, description: "A TV's converted form only: the file's picture subtitles, any one of which it may ask to have drawn in (PlaybackRequest.burn_subtitle). Empty otherwise."}
+        burned_subtitle: {type: integer, nullable: true, description: The picture subtitle drawn into this stream, by its number; null when none is.}
         stream_epoch: {type: integer, nullable: true, description: "Room joins only, and only when the room plays one shared stream (see RoomJoined): which start of that stream start_position_ms describes. It only ever increases within a room. Null for every other descriptor."}
         media_info: {allOf: [{$ref: '#/components/schemas/MediaInfo'}], nullable: true, description: "What is playing and how it is delivered; null for mode=handoff. Informational: nothing in playback depends on it."}
         id: {type: string}
