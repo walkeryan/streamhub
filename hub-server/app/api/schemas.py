@@ -1849,3 +1849,21 @@ class RecordingRulePatch(_M):
     pad_before_s: int | None = Field(default=None, ge=0, le=21600)
     pad_after_s: int | None = Field(default=None, ge=0, le=21600)
     enabled: bool | None = None
+
+
+class Backup(_M):
+    name: str
+    created_at: str
+    reason: str
+    app_version: str
+    schema_revision: str | None = None
+    size_bytes: int
+    sha256: str
+    includes_secret_key: bool
+
+
+class Backups(_M):
+    enabled: bool
+    folder: str
+    last: dict[str, Any] | None = None
+    backups: list[Backup]
