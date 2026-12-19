@@ -88,6 +88,9 @@ MAX_PAIR_LEASES = 16
 VOD_SEGMENT_S = 4
 VOD_READRATE = "2"
 VOD_BURST_S = "30"
+# How far before a converted stream's start its subtitles are read, so a line already on screen
+# when the film resumes is still shown: an input seek drops every subtitle that began before it.
+SUBTITLE_LOOKBACK_S = 10
 # Live canvas input is read at playback speed after this much: three segments to start on at once,
 # well inside the six the live playlist keeps.
 CANVAS_LIVE_BURST_S = "6"
@@ -421,6 +424,9 @@ class VodPlan:
     # Every audio track as (language, name), each its own alternative audio playlist under a master
     # playlist (``MASTER_PLAYLIST``); ``audio_track`` is the default. Empty: one track, as before.
     audio_renditions: tuple[tuple[str, str], ...] = ()
+    # With them, text subtitles as (number among the file's subtitles, language, name, forced): each is
+    # written whole as WebVTT beside the stream (``subtitle_file``) and served in its segments' slices.
+    subtitle_tracks: tuple[tuple[int, str, str, bool], ...] = ()
 
 
 @dataclass
@@ -638,6 +644,12 @@ def ffmpeg_args(
 
 MASTER_PLAYLIST = "master.m3u8"
 AUDIO_GROUP = "audio"
+SUBTITLE_GROUP = "subs"
+
+
+def subtitle_file(n: int) -> str:
+    """The WebVTT file ffmpeg writes for a plan's ``n``-th subtitle track, the whole programme in one."""
+    return f"sub_{n}.vtt"
 
 
 def _quoted(value: str) -> str:
@@ -657,17 +669,23 @@ def rendition_map(plan: VodPlan) -> str:
     return " ".join(parts)
 
 
-def named_master(text: str, plan_names: list[str]) -> str:
-    """ffmpeg's master playlist with each audio rendition given its track's name (ffmpeg writes ``audio_N``)."""
-
+def _unique(plan_names: list[str]) -> list[str]:
+    # A group's names must differ: two tracks both called "English" become "English" and "English 2".
     names: list[str] = []
     for name in plan_names:
-        # A group's names must differ: two tracks both called "English" become "English" and "English 2".
         unique, n = _quoted(name), 1
         while unique in names:
             n += 1
             unique = f"{_quoted(name)} {n}"
         names.append(unique)
+    return names
+
+
+def named_master(text: str, plan_names: list[str], subtitles: tuple[tuple[int, str, str, bool], ...] = ()) -> str:
+    """ffmpeg's master playlist with each audio rendition given its track's name (ffmpeg writes ``audio_N``),
+    and the plan's subtitles added as a subtitle group (``sub_N.m3u8``, which the hub writes itself)."""
+
+    names = _unique(plan_names)
 
     def rename(line: str) -> str:
         if not line.startswith("#EXT-X-MEDIA:") or "TYPE=AUDIO" not in line:
@@ -677,7 +695,38 @@ def named_master(text: str, plan_names: list[str]) -> str:
             return line
         return re.sub(r'NAME="[^"]*"', f'NAME="{names[int(uri.group(1))]}"', line)
 
-    return "\n".join(rename(line) for line in text.splitlines())
+    lines = [rename(line) for line in text.splitlines()]
+    if not subtitles:
+        return "\n".join(lines)
+    media = []
+    for n, ((_index, language, _name, forced), name) in enumerate(
+        zip(subtitles, _unique([t[2] for t in subtitles]), strict=True)
+    ):
+        lang = "".join(ch for ch in language if ch.isalnum())[:8] or "und"
+        media.append(
+            f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="{SUBTITLE_GROUP}",NAME="{name}",LANGUAGE="{lang}",'
+            f'DEFAULT=NO,AUTOSELECT={"YES" if forced else "NO"},FORCED={"YES" if forced else "NO"},URI="sub_{n}.m3u8"'
+        )
+    out: list[str] = []
+    for line in lines:
+        if line.startswith("#EXT-X-STREAM-INF:"):
+            out.extend(media)
+            media = []
+            line += f',SUBTITLES="{SUBTITLE_GROUP}"'
+        out.append(line)
+    return "\n".join(out)
+
+
+def _trimmed(video: list[str], start_s: int | float) -> list[str]:
+    """Video options whose filters first drop the frames before ``start_s`` (in the file's own times)."""
+    out = list(video)
+    if "-vf" in out:
+        i = out.index("-vf") + 1
+        out[i] = f"trim=start={start_s},{out[i]}"
+    else:
+        at = out.index("-c:v") if "-c:v" in out else 0
+        out[at:at] = ["-vf", f"trim=start={start_s}"]
+    return out
 
 
 def vod_ffmpeg_attempts(
@@ -691,8 +740,20 @@ def vod_ffmpeg_attempts(
 
     def command(decode: list[str], video: list[str]) -> list[str]:
         args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *decode, *_upstream_args(url, headers)]
-        if plan.start_s > 0:
-            args += ["-ss", str(plan.start_s)]
+        seek = plan.start_s
+        audio_filter: list[str] = []
+        if plan.subtitle_tracks:
+            # The file's own times throughout, so subtitles stay in step with picture and sound:
+            # ``hls_subtitles`` stamps them with X-TIMESTAMP-MAP. A transcode also reads from a little
+            # earlier and trims picture and sound back to the start, so the subtitles of those seconds
+            # are kept; a copied picture cannot be trimmed, so it seeks as usual.
+            args += ["-copyts"]
+            if plan.start_s > 0 and "copy" not in video:
+                seek = max(0, plan.start_s - SUBTITLE_LOOKBACK_S)
+                video = _trimmed(video, plan.start_s)
+                audio_filter = ["-af", f"atrim=start={plan.start_s}"]
+        if seek > 0:
+            args += ["-ss", str(seek)]
         # Faster than playback so seeking a little ahead is free, yet bounded: unthrottled, a remux
         # would pull the whole film from the source and onto disk within minutes.
         args += ["-readrate", VOD_READRATE, "-readrate_initial_burst", VOD_BURST_S]
@@ -705,15 +766,21 @@ def vod_ffmpeg_attempts(
         else:
             args += ["-map", f"0:a:{plan.audio_track or 0}?"]
         args += video
-        args += ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]
+        args += [*audio_filter, "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]
         hls = ["-f", "hls", "-hls_time", str(VOD_SEGMENT_S), "-hls_list_size", "0", "-hls_playlist_type", "event"]
         hls += ["-hls_flags", "independent_segments"]
+        if plan.subtitle_tracks:
+            hls += ["-muxdelay", "0", "-muxpreload", "0"]  # segment times are the file's times, exactly
         if plan.audio_renditions:
             hls += ["-master_pl_name", MASTER_PLAYLIST, "-var_stream_map", rendition_map(plan)]
             hls += ["-hls_segment_filename", str(outdir / "%v_%05d.ts"), str(outdir / "%v.m3u8")]
         else:
             hls += ["-hls_segment_filename", str(outdir / "seg_%05d.ts"), str(outdir / "index.m3u8")]
-        return [*args, *hls]
+        subs: list[str] = []
+        for n, (index, _language, _name, _forced) in enumerate(plan.subtitle_tracks):
+            subs += ["-map", f"0:s:{index}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt"]
+            subs.append(str(outdir / subtitle_file(n)))
+        return [*args, *hls, *subs]
 
     if plan.video == "copy":
         return [("copy", command([], ["-c:v", "copy"]))]

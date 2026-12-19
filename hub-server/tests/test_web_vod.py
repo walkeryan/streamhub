@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,12 @@ from sqlalchemy import select
 
 from app.domain.entities import CatalogItem, MediaKind
 from app.infra.models import Profile, Source, Title
+from app.proxy.hls_subtitles import SUBTITLE_NAME, cues, subtitle_playlist, subtitle_segment, windows
 from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master, rendition_map, vod_ffmpeg_attempts
 from app.services import media_probe
 from app.services.audio_selection import audio_info, default_track, preferred_track, probe_tracks
 from app.services.media_probe import MediaProbe, cached_probe, ffprobe_args, parse_probe
-from app.services.playback import rendition_names, web_vod_plan
+from app.services.playback import rendition_names, subtitle_names, web_vod_plan
 from app.services.sources import LAZY_GEN, item_row, upsert_titles
 from tests.conftest import Api
 
@@ -849,4 +851,151 @@ async def test_canvas_http_segment_uses_the_viewers_grant(
     monkeypatch.setattr(api.c.guard, "require_segment", AsyncMock(side_effect=Forbidden("Playback revoked")))
     revoked = await api.client.get(segment)
     assert revoked.status_code == 403 and b"streamhub.canvas.v2" not in revoked.content
+    await api.c.proxy.shutdown()
+
+
+def test_subtitle_slices_hold_each_cue_once_in_the_segment_it_begins_in() -> None:
+    index = (
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\nindex_00000.ts\n"
+        "#EXTINF:4.000000,\nindex_00001.ts\n#EXTINF:2.000000,\nindex_00002.ts\n"
+    )
+    vtt = (
+        "WEBVTT\n\n00:01:58.000 --> 00:02:01.500\nStill showing\n"
+        "\n00:02:03.000 --> 00:02:05.000 align:start\nIn the first\n"
+        "\n00:02:05.000 --> 00:02:09.000\nIn the second\n"
+        "\n01:00:00.000 --> 01:00:02.000\nToo late\n"
+        "\n00:02:08.000 --> 00:02"  # still being written
+    )
+    assert [c.block.split("\n")[1] for c in cues(vtt)] == ["Still showing", "In the first", "In the second", "Too late"]
+    assert [(w.number, w.start, w.end) for w in windows(index, 120)] == [(0, 120, 124), (1, 124, 128), (2, 128, 130)]
+    first = subtitle_segment(vtt, index, 0, 120)
+    second = subtitle_segment(vtt, index, 1, 120)
+    assert first is not None and second is not None
+    assert first.startswith("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n")
+    assert "Still showing" in first and "In the first" in first and "In the second" not in first
+    assert "In the second" in second and "Still showing" not in second
+    assert "00:02:03.000 --> 00:02:05.000 align:start" in first  # the cue's settings are kept
+    assert subtitle_segment(vtt, index, 2, 120) == "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n"
+    assert subtitle_segment(vtt, index, 3, 120) is None  # not listed yet
+    playlist = subtitle_playlist(index, 1)
+    assert "sub_1_00002.vtt" in playlist and ".ts" not in playlist and playlist.count("#EXTINF") == 3
+    assert SUBTITLE_NAME.match("sub_1_00002.vtt") and SUBTITLE_NAME.match("sub_0.m3u8")
+    assert not SUBTITLE_NAME.match("sub_0.vtt.ts") and not SUBTITLE_NAME.match("../sub_0.m3u8")
+
+
+def test_text_subtitles_are_read_from_before_the_start_and_picture_and_sound_trimmed_back(tmp_path: Path) -> None:
+    subs = ((2, "eng", "English", False), (3, "fra", "Forced", True))
+    plan = VodPlan(
+        video="transcode",
+        hw="none",
+        codec="hevc",
+        width=1920,
+        start_s=600,
+        family="tv",
+        audio_renditions=(("eng", "English"),),
+        subtitle_tracks=subs,
+    )
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    assert "-copyts" in args and args[args.index("-ss") + 1] == "590"
+    assert args[args.index("-vf") + 1].startswith("trim=start=600,")
+    assert args[args.index("-af") + 1] == "atrim=start=600"
+    assert args[-2:] == ["webvtt", str(tmp_path / "sub_1.vtt")]
+    assert [args[i + 1] for i, a in enumerate(args) if a == "-map"][-2:] == ["0:s:2", "0:s:3"]
+    # From the very start there is nothing before it to read.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, start_s=0), vaapi_device=""
+    )
+    assert "-ss" not in args and "-af" not in args and "trim" not in args[args.index("-vf") + 1]
+    # Without subtitles nothing changes.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, subtitle_tracks=()), vaapi_device=""
+    )
+    assert "-copyts" not in args and args[args.index("-ss") + 1] == "600" and "webvtt" not in args
+
+
+def test_master_playlist_offers_the_subtitles_as_their_own_group() -> None:
+    master = (
+        "#EXTM3U\n"
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",DEFAULT=YES,LANGUAGE="eng",URI="audio_0.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=140800,AUDIO="group_audio"\nindex.m3u8\n'
+    )
+    subs = ((0, "eng", "English", False), (1, "eng", "English", False), (4, "fr-CA!", 'Forced "x"', True))
+    lines = named_master(master, ["English"], subs).splitlines()
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES")]
+    assert ['URI="sub_0.m3u8"' in media[0], 'URI="sub_2.m3u8"' in media[2]] == [True, True]
+    assert 'NAME="English 2"' in media[1] and "FORCED=YES" in media[2] and 'LANGUAGE="frCA"' in media[2]
+    assert 'NAME="Forced x"' in media[2]
+    assert lines.index(media[-1]) < next(i for i, line in enumerate(lines) if line.startswith("#EXT-X-STREAM-INF"))
+    assert next(line for line in lines if line.startswith("#EXT-X-STREAM-INF")).endswith(',SUBTITLES="subs"')
+    assert named_master(master, ["English"]) == named_master(master, ["English"], ())
+    assert "SUBTITLES" not in named_master(master, ["English"])
+
+
+def test_only_text_subtitles_are_sent_alongside() -> None:
+    subs = [
+        {"language": "eng", "codec": "hdmv_pgs_subtitle", "forced": False, "title": None},
+        {"language": "eng", "codec": "subrip", "forced": False, "title": "SDH"},
+        {"language": "fra", "codec": "ass", "forced": True, "title": None},
+    ]
+    assert subtitle_names(subs) == [[1, "eng", "SDH", False], [2, "fra", "French", True]]
+
+
+async def test_tv_converted_form_sends_text_subtitles_alongside(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    await api.accept_disclaimer()
+    key = "lib:library:8"
+    async with api.c.db.session() as session:
+        config = api.c.crypto.encrypt_json({"server_url": MANAGER, "token": "fixture"})
+        session.add(Source(id="library", type="plex", name="Library", config_enc=config))
+        session.add(
+            Title(
+                source_id="library",
+                ext_id="8",
+                kind="movie",
+                title="The Mill",
+                extra={"part_key": "/library/parts/8/file.mkv", "container": "mkv"},
+            )
+        )
+        await session.commit()
+    subtitles = [
+        {"language": "eng", "codec": "hdmv_pgs_subtitle", "forced": False, "title": None},
+        {"language": "eng", "codec": "subrip", "forced": False, "title": None},
+    ]
+    api.c.playback.probe = FakeProbe(probe(subtitles=subtitles))
+    runs: list[list[str]] = []
+
+    async def spawn(*args: Any, **kwargs: Any) -> Process:
+        runs.append(list(args))
+        out = Path(args[-1]).parent
+        media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\n{0}_00000.ts\n"
+        for name in ("index", "audio_0", "audio_1"):
+            (out / f"{name}.m3u8").write_text(media.format(name))
+        (out / "master.m3u8").write_text(
+            "#EXTM3U\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",DEFAULT=NO,LANGUAGE="fra",URI="audio_0.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_2",DEFAULT=YES,LANGUAGE="eng",URI="audio_1.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=140800,AUDIO="group_audio"\nindex.m3u8\n'
+        )
+        (out / "sub_0.vtt").write_text("WEBVTT\n\n00:01.000 --> 00:03.000\nHello\n\n00:09.000 --> 00:10.000\nLater\n")
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    request = {"id": key, "client": "android_tv", "variant_id": key, "source_id": "library"}
+    d = (await api.post("/playback/resolve", json={**request, "prefer_hls": True, "replaces": key})).json()
+    response = await api.client.get(local(d["url"]))
+    assert response.status_code == 200, response.text
+    [args] = runs
+    # Only the text track: a picture subtitle cannot become WebVTT.
+    assert "0:s:1" in args and "0:s:0" not in args and "-copyts" in args
+    [media] = [line for line in response.text.splitlines() if line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES")]
+    assert 'NAME="English"' in media and 'LANGUAGE="eng"' in media
+    playlist_url = media.split('URI="', 1)[1].split('"', 1)[0]
+    playlist = await api.client.get(playlist_url)
+    assert playlist.status_code == 200 and playlist.headers["cache-control"] == "no-cache"
+    assert playlist.text.splitlines()[:2] == ["#EXTM3U", "#EXT-X-START:TIME-OFFSET=0"]
+    assert "sub_0_00000.vtt" in playlist.text
+    piece = await api.client.get(playlist_url.rsplit("/", 1)[0] + "/sub_0_00000.vtt")
+    assert piece.status_code == 200 and piece.headers["content-type"].startswith("text/vtt")
+    assert "Hello" in piece.text and "Later" not in piece.text
+    for missing in ("sub_0_00001.vtt", "sub_1.m3u8", "sub_0.vtt"):
+        assert (await api.client.get(playlist_url.rsplit("/", 1)[0] + f"/{missing}")).status_code == 404
     await api.c.proxy.shutdown()

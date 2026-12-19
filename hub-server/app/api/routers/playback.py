@@ -21,7 +21,8 @@ from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
-from app.proxy.stream_proxy import MASTER_PLAYLIST, HlsSourceBusy, Viewer, VodPlan, named_master
+from app.proxy.hls_subtitles import SUBTITLE_NAME, subtitle_playlist, subtitle_segment
+from app.proxy.stream_proxy import MASTER_PLAYLIST, HlsSourceBusy, Viewer, VodPlan, named_master, subtitle_file
 from app.services import ids
 from app.services.adult import require_adult
 from app.services.context import absolute, is_https
@@ -591,6 +592,10 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
             start_s=g.start_s,
             family=family,
             audio_renditions=tuple((lang, name) for lang, name in g.audio_renditions or []),
+            subtitle_tracks=tuple(
+                (int(index), str(lang), str(name), bool(forced))
+                for index, lang, name, forced in g.subtitle_renditions or []
+            ),
         )
         # The quality is part of the key: output encoded for one is never served as another.
         variant = (
@@ -599,6 +604,8 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
         quality = f"{plan.max_height or 0}" + (f"@{plan.max_kbps}" if plan.max_kbps else "")
         # Every audio track is another output, never mistaken for the single track's.
         tracks = f"all{len(plan.audio_renditions)}" if plan.audio_renditions else f"{plan.audio_track}"
+        if plan.subtitle_tracks:
+            tracks += f"+s{len(plan.subtitle_tracks)}"  # written in the film's own times (``-copyts``)
         key = f"{family}:vod:{variant}:{plan.hw}:{tracks}:{plan.start_s}:{quality}"
         return key, "none", plan
     if g.canvas:
@@ -683,7 +690,7 @@ async def stream_hls(
         # Every audio track: the master playlist, its tracks named as the file names them. Its
         # playlists (picture and each sound) come from ``stream_hls_segment``, which marks their start.
         master = (sess.workdir / MASTER_PLAYLIST).read_text(errors="ignore")
-        text = named_master(master, [name for _lang, name in vod.audio_renditions])
+        text = named_master(master, [name for _lang, name in vod.audio_renditions], vod.subtitle_tracks)
         base = f"/api/v1/stream/{token}/hls/{sess.sid}/"
         return Response(
             _rebased_master(text, base),
@@ -730,6 +737,35 @@ def _started_media_playlist(text: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+async def _subtitle_response(c: C, g: StreamGrant, workdir: Path, vod: VodPlan, match: re.Match[str]) -> Response:
+    """A converted stream's subtitle playlist or one of its slices, made from ffmpeg's whole WebVTT file."""
+    n, number, kind = int(match.group(1)), match.group(2), match.group(3)
+    if n >= len(vod.subtitle_tracks) or (kind == "m3u8") != (number is None):
+        raise NotFound("segment not found")
+    index = workdir / "index.m3u8"
+    await c.guard.require_segment(g, index, index)
+
+    def read() -> tuple[str, str]:
+        vtt_path = workdir / subtitle_file(n)
+        return index.read_text(errors="ignore"), vtt_path.read_text(errors="ignore") if vtt_path.is_file() else ""
+
+    try:
+        playlist, vtt = await asyncio.to_thread(read)
+    except FileNotFoundError as exc:
+        raise NotFound("segment expired") from exc
+    if kind == "m3u8":
+        return Response(
+            _started_media_playlist(subtitle_playlist(playlist, n)),
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-cache"},
+        )
+    assert number is not None
+    text = subtitle_segment(vtt, playlist, int(number), vod.start_s)
+    if text is None:
+        raise NotFound("segment not found")
+    return Response(text, media_type="text/vtt", headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/stream/{token}/hls/{sid}/{name}", tags=["playback"], include_in_schema=False)
 async def stream_hls_segment(token: str, sid: str, name: str, request: Request, c: C) -> Response:
     g = await _grant(c, token, request)
@@ -748,6 +784,9 @@ async def stream_hls_segment(token: str, sid: str, name: str, request: Request, 
             raise NotFound("segment not found")
         name = name.removesuffix(".aac") + ".ts"
     sess = c.proxy.hls_by_sid(sid)
+    subtitle = SUBTITLE_NAME.match(name)
+    if sess is not None and subtitle is not None and vod is not None and vod.subtitle_tracks:
+        return await _subtitle_response(c, g, sess.workdir, vod, subtitle)
     if sess is None or "/" in name or ".." in name or not name.endswith((".ts", ".m4s", ".mp4", ".m3u8")):
         raise NotFound("segment not found")
     path: Path = sess.workdir / name

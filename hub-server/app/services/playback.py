@@ -132,6 +132,8 @@ class StreamGrant:
     # A TV's converted form of a file with several audio tracks: every track, each as (language, name),
     # offered as alternative audio in the playlist (``audio_track`` is the one it starts with).
     audio_renditions: list[list[str]] | None = None
+    # With them, each text subtitle as [its number among the file's subtitles, language, name, forced].
+    subtitle_renditions: list[list[Any]] | None = None
     start_s: int = 0
     # The descriptor gave the client the film's length, so it can tell a stream that stopped short
     # from one that ended, and carry on from there (what a parked session relies on).
@@ -173,8 +175,10 @@ class WebVod:
     hdr: bool = False
     deep: bool = False
     dolby_only: bool = False
-    # Every audio track goes into the stream as an alternative (a TV's converted form; ``rendition_names``).
+    # Every audio track goes into the stream as an alternative (a TV's converted form; ``rendition_names``),
+    # and every text subtitle beside it (``subtitle_names``).
     renditions: bool = False
+    subtitles: list[dict[str, Any]] = field(default_factory=list)
 
 
 def rendition_names(tracks: list[dict[str, Any]]) -> list[list[str]]:
@@ -186,6 +190,34 @@ def rendition_names(tracks: list[dict[str, Any]]) -> list[list[str]]:
         name = title or LANG_NAMES.get(language) or f"Track {i + 1}"
         out.append([language, name])
     return out
+
+
+# Subtitles that are text, which a converted stream can carry as WebVTT. Pictures (PGS, VobSub) cannot.
+TEXT_SUBTITLES = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"})
+
+
+def subtitle_names(subtitles: list[dict[str, Any]]) -> list[list[Any]]:
+    """Each text subtitle of a file as [its number among the file's subtitles, language, name, forced]."""
+    out: list[list[Any]] = []
+    for i, sub in enumerate(subtitles):
+        if str(sub.get("codec") or "").lower() not in TEXT_SUBTITLES:
+            continue
+        language = str(sub.get("language") or "und")
+        name = str(sub.get("title") or "").strip()[:40] or LANG_NAMES.get(language) or f"Subtitles {len(out) + 1}"
+        out.append([i, language, name, bool(sub.get("forced"))])
+        if len(out) >= MAX_RENDITIONS:
+            break
+    return out
+
+
+def _subtitle_renditions(raw: Any) -> list[list[Any]] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    return [
+        [int(r[0]), str(r[1]), str(r[2]), bool(r[3])]
+        for r in raw
+        if isinstance(r, list) and len(r) == 4 and isinstance(r[0], int)
+    ]
 
 
 def _renditions(raw: Any) -> list[list[str]] | None:
@@ -267,6 +299,7 @@ class StreamTokens:
                 "hv": grant.hevc,
                 "atr": grant.audio_track,
                 "ar": grant.audio_renditions,
+                "sr": grant.subtitle_renditions,
                 "ss": grant.start_s,
                 "lk": grant.length_known,
                 "ti": grant.title,
@@ -314,6 +347,7 @@ class StreamTokens:
             hevc=d.get("hv"),
             audio_track=d.get("atr"),
             audio_renditions=_renditions(d.get("ar")),
+            subtitle_renditions=_subtitle_renditions(d.get("sr")),
             start_s=int(d.get("ss") or 0),
             length_known=bool(d.get("lk")),
             title=d.get("ti"),
@@ -1328,9 +1362,9 @@ class PlaybackResolver:
             )
             if audio_track is not None:
                 vod.audio_track = audio_track
-            # Every language the file has, not only the one it starts in: the TV switches among them
-            # itself, as it does in the file.
-            vod.renditions = len(vod.tracks) > 1
+            # Every language the file has, not only the one it starts in, and its text subtitles: the TV
+            # switches among them itself, as it does in the file.
+            vod.renditions = bool(vod.tracks) and (len(vod.tracks) > 1 or bool(subtitle_names(vod.subtitles)))
             client = "android_tv"
         elif room is not None and self._room_shares(src, target):
             # One session for every member, whatever their client: planned as for a browser, opened
@@ -1715,6 +1749,7 @@ class PlaybackResolver:
             duration_ms=duration_ms,
             height=video.get("height") if isinstance(video.get("height"), int) else None,
             max_height=cap,
+            subtitles=[s for s in (probe or {}).get("subtitles") or [] if isinstance(s, dict)],
         )
 
     # ------------------------------------------------------------------ recordings
@@ -2081,6 +2116,7 @@ class PlaybackResolver:
                     hevc=plan.hevc if plan else None,
                     audio_track=plan.audio_track if plan else None,
                     audio_renditions=rendition_names(plan.tracks) if plan and plan.renditions else None,
+                    subtitle_renditions=(subtitle_names(plan.subtitles) or None) if plan and plan.renditions else None,
                     start_s=plan.start_s if plan else 0,
                     length_known=bool(plan and plan.duration_ms),
                     title=shown,

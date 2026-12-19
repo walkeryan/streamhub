@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from app.proxy.stream_proxy import StreamProxy, VodPlan
+from app.proxy.hls_subtitles import subtitle_playlist, subtitle_segment, windows
+from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master
 from app.services.media_probe import MediaProbe
 from app.services.playback import web_vod_plan
 
@@ -108,5 +109,71 @@ async def test_real_converted_form_keeps_both_audio_tracks(tmp_path: Path) -> No
         sound = await probe.run(str(session.workdir / "audio_1_00000.ts"), {})
         assert picture is not None and picture["video"]["codec"] == "h264" and not picture["audio"]
         assert sound is not None and [(t["codec"], t["channels"]) for t in sound["audio"]] == [("aac", 2)]
+    finally:
+        await proxy.shutdown()
+
+
+async def test_real_converted_form_serves_text_subtitles_in_step_with_the_picture(tmp_path: Path) -> None:
+    assert FFMPEG and FFPROBE
+    srt = tmp_path / "film.srt"
+    srt.write_text("1\n00:00:02,000 --> 00:00:04,000\nHello\n\n2\n00:00:06,000 --> 00:00:07,500\nWorld\n\n")
+    clip = tmp_path / "film.mkv"
+    generated = await asyncio.create_subprocess_exec(
+        FFMPEG,
+        *("-hide_banner", "-loglevel", "error", "-nostdin"),
+        *("-f", "lavfi", "-i", "testsrc=size=320x180:rate=10"),
+        *("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"),
+        *("-i", str(srt)),
+        *("-t", "10", "-map", "0:v", "-map", "1:a", "-map", "2:s"),
+        *("-c:v", "mpeg4", "-c:a", "ac3", "-c:s", "srt", "-metadata:s:s:0", "language=eng"),
+        str(clip),
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await generated.communicate()
+    assert generated.returncode == 0, stderr.decode(errors="replace")
+
+    proxy = StreamProxy(lambda **kwargs: None, tmp_path / "transcode", ffmpeg=FFMPEG)
+    plan = VodPlan(
+        video="transcode",
+        hw="none",
+        codec="mpeg4",
+        width=320,
+        start_s=3,
+        family="tv",
+        audio_renditions=(("eng", "English"),),
+        subtitle_tracks=((0, "eng", "English", False),),
+    )
+    session = await proxy.hls_session("film", str(clip), {}, live=False, transcode="none", vod=plan)
+    try:
+        assert await asyncio.wait_for(session.proc.wait(), 60) == 0
+        master = named_master((session.workdir / "master.m3u8").read_text(), ["English"], plan.subtitle_tracks)
+        assert any(
+            line.startswith("#EXT-X-MEDIA:TYPE=SUBTITLES") and 'URI="sub_0.m3u8"' in line
+            for line in master.splitlines()
+        )
+        assert 'SUBTITLES="subs"' in master
+        index = (session.workdir / "index.m3u8").read_text()
+        vtt = (session.workdir / "sub_0.vtt").read_text()
+        # The picture keeps the film's own clock, so the subtitles' times line up with it.
+        probe = MediaProbe(FFPROBE)
+        probe.available = True
+        spans = windows(index, plan.start_s)
+        assert spans and spans[0].number == 0
+        slices = {w.number: subtitle_segment(vtt, index, w.number, plan.start_s) or "" for w in spans}
+        assert "Hello" in slices[0]  # still showing when the film starts at 3 s
+        assert sum("World" in s for s in slices.values()) == 1
+        assert sum("Hello" in s for s in slices.values()) == 1
+        assert all(s.startswith("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,") for s in slices.values())
+        first = await asyncio.create_subprocess_exec(
+            FFPROBE,
+            *("-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time"),
+            *("-read_intervals", "%+#1", "-of", "csv=p=0"),
+            str(session.workdir / "index_00000.ts"),
+            stdout=asyncio.subprocess.PIPE,
+        )
+        out, _ = await first.communicate()
+        assert 2.5 < float(out.decode().split()[0].strip(",")) < 3.5
+        assert "sub_0_00000.vtt" in subtitle_playlist(index, 0)
     finally:
         await proxy.shutdown()
