@@ -103,6 +103,9 @@ test('tap plays here; long-press plays on another open browser, which this one t
     // The other browser plays it in its own player; this one stays where it was and becomes the remote.
     await expect(receiver).toHaveURL(new RegExp(`/play/${encodeURIComponent(FILM)}`), { timeout: 15_000 })
     await expect.poll(() => receiverVideo(receiver).evaluate((v) => !(v as HTMLVideoElement).paused), { timeout: 20_000 }).toBe(true)
+    // The stand-in clip lasts six seconds, less than the steps below on a busy runner: a film would not end
+    // under them, so neither does the clip.
+    await receiverVideo(receiver).evaluate((v) => { (v as HTMLVideoElement).loop = true })
     await expect(sender).toHaveURL(new RegExp(`/title/${encodeURIComponent(FILM)}`))
     const remote = sender.getByTestId('play-on-remote')
     await expect(remote).toBeVisible()
