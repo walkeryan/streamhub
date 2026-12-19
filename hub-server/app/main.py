@@ -20,6 +20,7 @@ from app.api.routers import (
     cast,
     catalog,
     discovery,
+    metrics,
     owner_pin,
     playback,
     recordings,
@@ -202,6 +203,9 @@ def create_app(
         app.include_router(r, prefix=API_PREFIX)
     # The resolver knows nothing of permissions: what a caller may play is settled before it runs.
     app.include_router(playback.router, prefix=API_PREFIX, dependencies=[Depends(playback_watch_gate)])
+
+    # At the root, where Prometheus looks by default; before the web client's catch-all.
+    app.include_router(metrics.router)
 
     _mount_web(app, settings.web_dist)
     return app

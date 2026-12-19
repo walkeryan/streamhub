@@ -49,12 +49,34 @@ docker push ghcr.io/walkeryan/streamhub:latest
 | `XAI_API_KEY` | none | Optional. Generated helmet art for football matchup cards (about 6 cents per image). See `docs/SPORTS_MATCHUP_CARDS.md`. |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | Matchup art requests per UTC day. |
 | `SPORTS_FACTS_ENABLED` | `true` | `false` stops the public scoreboard lookups behind the matchup cards. |
+| `METRICS_TOKEN` | none | Turns on `/metrics` for Prometheus, which must send it as a Bearer token. See below. |
 
 Volumes: `/config` (persistent state, back it up) and `/transcode` (scratch, use tmpfs).
 Optional device: `/dev/dri` for VA-API. The entrypoint adds the app user to the render node's group automatically.
 Port: `8787`.
 
 If the container is started with `--user`, the entrypoint skips ID remapping and runs the command as that user directly.
+
+## Metrics and alerts
+
+Set `METRICS_TOKEN` to a long random string (for example `openssl rand -hex 32`) and `/metrics` answers in the Prometheus text format. Without it, `/metrics` is off.
+
+```yaml
+# prometheus.yml
+rule_files:
+  - streamhub-alerts.yml
+scrape_configs:
+  - job_name: streamhub
+    metrics_path: /metrics
+    authorization:
+      credentials: <the METRICS_TOKEN>
+    static_configs:
+      - targets: ["streamhub:8787"]
+```
+
+`deploy/prometheus/streamhub-alerts.yml` alerts when the hub stops answering or keeps restarting, a source's sync or guide refresh keeps failing or goes stale, a recording fails, or a source keeps failing to open streams. Route them with Alertmanager to wherever you want to hear about them.
+
+What it reports: sync and guide refresh results per source, recordings by state and failures in the last day, open streams, failed stream opens per source, and the hub's version and start time. Labels hold source ids and fixed words, never titles or addresses.
 
 ## Verification
 
