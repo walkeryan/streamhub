@@ -6765,6 +6765,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/remote_access/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the public address the way a remote player uses it (system.manage)
+         * @description The hub asks itself, through the public_url setting and nowhere else, what a player outside the home depends on. One check runs at a time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description one entry per check, in this order */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RemoteAccessReport"];
+                    };
+                };
+                /** @description check_running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/requests": {
         parameters: {
             query?: never;
@@ -9840,6 +9886,31 @@ export interface components {
             scrub_previews?: boolean;
             /** @description Default true. For episodes this server can open itself whose source marks no intro or credits, a background job fingerprints the audio of each episode's first 10 and last 5 minutes (chromaprint fpcalc when installed, else ffmpeg's band filters) and, per season, the stretch the episodes share becomes their intro and credits markers in the descriptor. */
             intro_detection?: boolean;
+            /** @description The address the household reaches the hub at from outside, through its reverse proxy or tunnel (https, a host and at most a path prefix; no credentials, query or fragment; never localhost, loopback or link-local). What POST /settings/remote_access/check asks itself through. Null when unset and for callers without system.manage; PATCH empty or null clears it. */
+            public_url?: string | null;
+        };
+        RemoteAccessCheck: {
+            /** @enum {string} */
+            id: "public_url" | "reachable" | "client_address" | "https" | "trusted_proxies" | "websocket" | "throughput" | "overlay";
+            title: string;
+            /**
+             * @description skipped: not run, because the public address is unset or the hub could not reach itself through it
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "problem" | "skipped";
+            /** @description What was found, in plain words */
+            summary: string;
+            /** @description What to change, when there is something to change */
+            fix?: string | null;
+        };
+        RemoteAccessReport: {
+            /** @description The address checked (the public_url setting); null when unset */
+            public_url: string | null;
+            /** @description The https address the administrator's own browser reached the hub at, when it looks like a public one: offered as the public address */
+            detected_url: string | null;
+            /** @description Rough rate of the test download through the public address, in megabits a second */
+            mbps: number | null;
+            checks: components["schemas"]["RemoteAccessCheck"][];
         };
         MediaAnalysisKind: {
             enabled: boolean;
