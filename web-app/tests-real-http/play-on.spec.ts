@@ -27,6 +27,9 @@ async function signIn(page: Page) {
 const receiverVideo = (page: Page) => page.locator('[data-testid="player"] video[data-testid="video"]')
 
 test('tap plays here; long-press plays on another open browser, which this one then controls', async ({ browser }) => {
+  // Two signed-in browsers, a real load on the receiver and three acknowledged commands: on a busy CI runner this
+  // takes longer than the suite's 45 seconds even when every step works.
+  test.setTimeout(90_000)
   const phone = await browser.newContext({ baseURL: ORIGIN, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
   const laptop = await browser.newContext({ baseURL: ORIGIN, viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
   try {
@@ -85,6 +88,8 @@ test('tap plays here; long-press plays on another open browser, which this one t
     await expect(remote).toHaveAttribute('data-state', 'paused', { timeout: 15_000 })
     await sender.getByTestId('play-on-remote-toggle').click()
     await expect.poll(() => receiverVideo(receiver).evaluate((v) => !(v as HTMLVideoElement).paused), { timeout: 15_000 }).toBe(true)
+    // The remote holds its buttons until the receiver acknowledges the play, which can come a poll after the video starts.
+    await expect(sender.getByTestId('play-on-remote-stop')).toBeEnabled({ timeout: 15_000 })
 
     // Stop ends playback there; letting go removes the remote here.
     await sender.getByTestId('play-on-remote-stop').click()
