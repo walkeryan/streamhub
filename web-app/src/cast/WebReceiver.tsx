@@ -6,25 +6,14 @@ import type { CastCommand, CastPlayback } from '../player/castNative'
 import { remotePlayer, type RemoteSnapshot } from '../player/remotePlayer'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
-import { castRequest, type ReceiverSync } from './controller'
+import { CAST_REQUEST_TIMEOUT_MS, castRequest, within, type ReceiverSync } from './controller'
 import { guessDevice } from './deviceName'
 import { receiverName, useReceiverPrefs } from './receiverPrefs'
 
 const IDLE_MS = 3000
 const ACTIVE_MS = 1500
 const LOAD_MS = 60_000
-/** A sync that has had no answer by now is given up and sent again: one lost request must not leave the remote waiting. */
-const SYNC_TIMEOUT_MS = 8000
 
-/** A signal that aborts with `outer` or after `ms`, whichever comes first; `done` lets go of both. */
-function within(outer: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
-  const inner = new AbortController()
-  const stop = () => inner.abort()
-  const timer = window.setTimeout(stop, ms)
-  if (outer.aborted) stop()
-  else outer.addEventListener('abort', stop, { once: true })
-  return { signal: inner.signal, done: () => { window.clearTimeout(timer); outer.removeEventListener('abort', stop) } }
-}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const EMPTY: CastPlayback = { id: null, title: '', poster: null, playing: false, position_ms: 0, duration_ms: null, live: false }
 
@@ -157,7 +146,7 @@ export function WebReceiver() {
       let delay = active.current ? ACTIVE_MS : IDLE_MS
       try {
         const receipt = ack.current
-        const limit = within(abort.signal, SYNC_TIMEOUT_MS)
+        const limit = within(abort.signal, CAST_REQUEST_TIMEOUT_MS)
         const next = await castRequest<ReceiverSync>('receiver/sync', 'POST', {
           enabled: true, name: receiverName(guess.name), kind: guess.kind, auto_accept: !prefs.ask,
           session_id: active.current || undefined, playback: playback(remotePlayer()?.snapshot()),
