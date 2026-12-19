@@ -119,6 +119,9 @@ export function WebReceiver() {
     if (!lead || !profile) return
     let alive = true
     let timer = 0
+    // A sync on its way, and whether the next should follow it at once (a command just finished).
+    let syncing = false
+    let soon = false
     const abort = new AbortController()
     const guess = guessDevice(navigator.userAgent, profileName, navigator.maxTouchPoints)
     const apply = async (command: CastCommand) => {
@@ -142,8 +145,16 @@ export function WebReceiver() {
       }
       await sleep(300)
     }
+    // Report a finished command now, not a poll later: the remote holds its buttons until it hears.
+    const syncNow = () => {
+      if (!alive) return
+      if (syncing) { soon = true; return }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void sync(), 0)
+    }
     async function sync() {
       let delay = active.current ? ACTIVE_MS : IDLE_MS
+      syncing = true
       try {
         const receipt = ack.current
         const limit = within(abort.signal, CAST_REQUEST_TIMEOUT_MS)
@@ -167,12 +178,19 @@ export function WebReceiver() {
           void (async () => {
             let failure: string | undefined
             try { await apply(command) } catch (e) { failure = (e as Error).message || 'This device could not apply the command.' }
-            if (active.current === sessionId && useSession.getState().profile?.id === profile) ack.current = { session: sessionId, seq: command.seq, error: failure }
+            if (active.current === sessionId && useSession.getState().profile?.id === profile) {
+              ack.current = { session: sessionId, seq: command.seq, error: failure }
+              syncNow()
+            }
             if (running.current === key) running.current = ''
           })()
         }
       } catch { delay = active.current ? 2000 : 5000 }
-      finally { if (alive) timer = window.setTimeout(() => void sync(), delay) }
+      finally {
+        syncing = false
+        if (alive) timer = window.setTimeout(() => void sync(), soon ? 0 : delay)
+        soon = false
+      }
     }
     void sync()
     return () => {
