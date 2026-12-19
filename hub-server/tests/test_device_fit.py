@@ -49,6 +49,23 @@ def test_dolby_vision_without_an_hdr_base_needs_a_dolby_vision_decoder() -> None
     assert gaps(probed({**only, "transfer": "smpte2084"}, "eac3"), TV) == []
 
 
+def test_dolby_vision_without_an_hdr_base_needs_a_decoder_for_its_profile_and_a_screen_that_shows_it() -> None:
+    dv_tv = {**TV, "video_codecs": [*TV["video_codecs"], "dolby_vision"], "dolby_vision_profiles": [5, 8]}
+    p5 = {"codec": "hevc", "pix_fmt": "yuv420p10le", "dolby_vision": True, "dv_profile": 5}
+    assert gaps(probed(p5, "eac3"), dv_tv) == []
+    assert gaps(probed(p5, "eac3"), {**dv_tv, "dolby_vision_profiles": [8]}) == ["dolby_vision"]
+    # A screen that says it shows HDR10 only; one that said nothing is not judged.
+    assert gaps(probed(p5, "eac3"), {**dv_tv, "hdr": ["hdr10"]}) == ["dolby_vision"]
+    assert gaps(probed(p5, "eac3"), {**dv_tv, "hdr": ["hdr10", "dolby_vision"]}) == []
+    assert gaps(probed(p5, "eac3"), {**dv_tv, "hdr": None}) == []
+    # A decoder that listed no profiles, or a file probed before the profile was kept, is not judged by profile.
+    assert gaps(probed(p5, "eac3"), {**dv_tv, "dolby_vision_profiles": None}) == []
+    assert gaps(probed({**p5, "dv_profile": None}, "eac3"), {**dv_tv, "dolby_vision_profiles": [8]}) == []
+    # Profile 7 and 8 carry an HDR10 base, which any HDR TV shows.
+    p7 = {**p5, "dv_profile": 7, "transfer": "smpte2084"}
+    assert gaps(probed(p7, "truehd"), {**dv_tv, "audio_codecs": ["truehd"]}) == []
+
+
 def test_sound_is_a_gap_only_when_no_track_plays() -> None:
     assert gaps(probed({"codec": "h264"}, "dts", "truehd"), TV) == ["audio"]
     assert gaps(probed({"codec": "h264"}, "truehd", "ac3"), TV) == []
@@ -63,3 +80,19 @@ def test_nothing_known_is_no_gap() -> None:
     assert gaps(None, TV) == []
     assert gaps(probed({"codec": "av1"}, "dts"), {}) == []
     assert gaps(probed({"codec": "weird"}, "aac"), TV) == []
+
+
+def test_the_probe_keeps_the_dolby_vision_profile() -> None:
+    from app.services.media_probe import parse_probe
+
+    stream = {
+        "codec_type": "video",
+        "codec_name": "hevc",
+        "width": 3840,
+        "height": 2160,
+        "pix_fmt": "yuv420p10le",
+        "side_data_list": [{"side_data_type": "DOVI configuration record", "dv_profile": 5}],
+    }
+    probe = parse_probe({"streams": [stream], "format": {}})
+    assert probe is not None
+    assert probe["video"]["dolby_vision"] is True and probe["video"]["dv_profile"] == 5

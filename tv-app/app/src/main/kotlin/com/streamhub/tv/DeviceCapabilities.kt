@@ -45,6 +45,10 @@ object DeviceCapabilities {
                     }
                 }.getOrDefault(false)
         }
+        val dolbyVision = decoders.filter { codec -> codec.supportedTypes.any { it.equals("video/dolby-vision", ignoreCase = true) } }
+            .flatMap { codec -> runCatching { codec.getCapabilitiesForType("video/dolby-vision").profileLevels.toList() }.getOrDefault(emptyList()) }
+            .mapNotNull { dolbyVisionProfile(it.profile) }
+            .distinct().sorted()
         val decoded = decoders.flatMap { it.supportedTypes.toList() }.mapNotNull { AUDIO[it.lowercase()] }
         val passed = runCatching { passthrough(context) }.getOrDefault(emptyList()).map { if (it == "dts_hd") "dts" else it }
         val software = if (softwareAudio()) SOFTWARE_AUDIO else emptyList()
@@ -54,8 +58,25 @@ object DeviceCapabilities {
             audioCodecs = (decoded + passed + software).distinct(),
             // Null, not empty, when the screen could not be read: empty says SDR, and gets 4K tone-mapped.
             hdr = runCatching { hdr(context) }.getOrNull(),
+            dolbyVisionProfiles = dolbyVision.ifEmpty { null },
+            atmos = runCatching { atmos(context) }.getOrNull(),
         )
     }.getOrNull()
+
+    /**
+     * The Dolby Vision profile number of a `MediaCodecInfo.CodecProfileLevel.DolbyVisionProfile*` value:
+     * each is one bit, from Dvav.Per (profile 0) up. Null for anything else.
+     */
+    fun dolbyVisionProfile(bit: Int): Int? =
+        if (bit > 0 && bit and (bit - 1) == 0) Integer.numberOfTrailingZeros(bit).takeIf { it <= 10 } else null
+
+    /** Whether an HDMI output takes Dolby Digital Plus with Atmos (E-AC-3 JOC), as the receiver or soundbar says it does. */
+    private fun atmos(context: Context): Boolean {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type == AudioDeviceInfo.TYPE_HDMI || it.type == AudioDeviceInfo.TYPE_HDMI_ARC || it.type == AudioDeviceInfo.TYPE_HDMI_EARC }
+            .any { device -> AudioFormat.ENCODING_E_AC3_JOC in device.encodings }
+    }
 
     /** The FFmpeg audio renderer is in this build (see SoftwareAudioRenderersFactory): it decodes the sound nothing else on the TV can. */
     private fun softwareAudio(): Boolean =

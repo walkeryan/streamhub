@@ -657,6 +657,8 @@ data class PlaybackRequest(
  * `dolby_vision`; sound `aac`, `ac3`, `eac3`, `dts`, `truehd`, `flac`, `opus`, `mp3`, `vorbis`, `mp2`,
  * `pcm` (decoded on the TV or passed through to a receiver). [hdr]: what the screen shows (`hdr10`, `hlg`,
  * `hdr10_plus`, `dolby_vision`): empty for an SDR screen, null when the TV could not tell.
+ * [dolbyVisionProfiles] and [atmos] let the hub tell a Dolby Vision profile the decoder does not play,
+ * and keep Atmos sound where it reaches a receiver that plays it.
  */
 @Serializable
 data class PlaybackDevice(
@@ -664,6 +666,10 @@ data class PlaybackDevice(
     @SerialName("hevc_main10") val hevcMain10: Boolean? = null,
     @SerialName("audio_codecs") val audioCodecs: List<String> = emptyList(),
     val hdr: List<String>? = null,
+    /** The Dolby Vision profiles the decoder plays (5, 7, 8…); null when there is no such decoder or it did not say. */
+    @SerialName("dolby_vision_profiles") val dolbyVisionProfiles: List<Int>? = null,
+    /** Whether the sound out to a receiver or soundbar carries Dolby Atmos (E-AC-3 JOC); null when the TV could not tell. */
+    val atmos: Boolean? = null,
 )
 
 /** This TV's [PlaybackDevice], read from the platform once at start; null until then (and in tests). */

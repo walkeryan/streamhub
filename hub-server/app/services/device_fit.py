@@ -70,15 +70,23 @@ def gaps(extra: dict[str, Any] | None, device: dict[str, Any]) -> list[str]:
     elif codec == "hevc" and device.get("hevc_main10") is False and _ten_bit(video, quality.get("video_profile")):
         found.append("hevc_10bit")
     # A Dolby Vision picture with no HDR10 or HLG base (profile 5): without a Dolby Vision decoder it
-    # plays, but in the wrong colours, so no decoder error ever says so.
+    # plays, but in the wrong colours, so no decoder error ever says so. The same happens with a decoder
+    # that does not list the file's profile, or on a screen that says it shows no Dolby Vision.
     if (
         codecs
         and video.get("dolby_vision")
         and video.get("transfer") not in HDR_TRANSFERS
-        and "dolby_vision" not in codecs
         and "video_codec" not in found
     ):
-        found.append("dolby_vision")
+        profiles = device.get("dolby_vision_profiles")
+        screen = device.get("hdr")
+        profile = video.get("dv_profile")
+        if (
+            "dolby_vision" not in codecs
+            or (isinstance(profiles, list) and profiles and isinstance(profile, int) and profile not in profiles)
+            or (isinstance(screen, list) and "dolby_vision" not in screen)
+        ):
+            found.append("dolby_vision")
     # Sound: only when not one of the file's tracks is something the TV decodes or passes through.
     plays = {str(c).lower() for c in device.get("audio_codecs") or []}
     tracks = [t for t in probe.get("audio") or [] if isinstance(t, dict)]

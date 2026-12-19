@@ -122,11 +122,17 @@ def parse_probe(raw: Any, now: datetime | None = None) -> dict[str, Any] | None:
                 if fps is not None:
                     video["fps"] = fps
                 transfer = str(stream.get("color_transfer") or "").lower()
-                if any(
-                    isinstance(side, dict) and side.get("dv_profile") is not None
+                dv = [
+                    side.get("dv_profile")
                     for side in stream.get("side_data_list") or []
-                ):
+                    if isinstance(side, dict) and side.get("dv_profile") is not None
+                ]
+                if dv:
                     video["dolby_vision"] = True
+                    # Which profile (5: no HDR base; 7: Blu-ray's two layers; 8: on an HDR10 or HLG base), for
+                    # TVs whose Dolby Vision decoder plays only some of them (``device_fit``).
+                    if (dv_profile := _int(dv[0])) is not None:
+                        video["dv_profile"] = dv_profile
                 if transfer:
                     video["transfer"] = transfer[:24]
         elif stream.get("codec_type") == "audio" and codec:

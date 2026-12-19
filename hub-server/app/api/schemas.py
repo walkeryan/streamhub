@@ -745,6 +745,12 @@ class PlaybackDevice(_M):
     # What the screen shows (``hdr10``, ``hlg``, ``dolby_vision``…); empty for an SDR screen, ``None`` when
     # the TV could not tell. A screen that shows no HDR is sent 4K tone-mapped here (``tv_quality``).
     hdr: list[Annotated[str, Field(max_length=24)]] | None = Field(default=None, max_length=8)
+    # The Dolby Vision profiles its decoder plays (5, 7, 8…); ``None`` when it did not say. A TV with a
+    # Dolby Vision decoder that lists them is held to them: many play 5 and 8 but not Blu-ray's 7.
+    dolby_vision_profiles: list[Annotated[int, Field(ge=0, le=20)]] | None = Field(default=None, max_length=16)
+    # Whether the sound out of the TV carries Dolby Atmos (E-AC-3 JOC or TrueHD to a receiver); ``None``
+    # when it could not tell.
+    atmos: bool | None = None
 
 
 class PlaybackRequest(_M):

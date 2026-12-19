@@ -19,6 +19,11 @@ class PlaybackDeviceTest {
         assertEquals(sdr, withDevice(PlaybackRequest(id = "lib:1", preferHls = true), sdr).device)
     }
 
+    @Test fun dolbyVisionProfilesAndAtmosGoWithTheRequest() {
+        val dv = tv.copy(dolbyVisionProfiles = listOf(5, 8), atmos = true)
+        assertEquals(dv, withDevice(PlaybackRequest(id = "lib:1"), dv).device)
+    }
+
     @Test fun notForAPreviewAnotherClientOrAnUnknownTv() {
         assertNull(withDevice(PlaybackRequest(id = "ch:1", previewOnly = true), tv).device)
         assertNull(withDevice(PlaybackRequest(id = "lib:1", client = "web"), tv).device)
