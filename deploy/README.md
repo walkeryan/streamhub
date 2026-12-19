@@ -27,7 +27,7 @@ docker run -d --name streamhub -p 8787:8787 \
   streamhub
 ```
 
-Health: `docker inspect -f '{{.State.Health.Status}}' streamhub` (checks `GET /api/v1/health` every 30 s).
+Health: `docker inspect -f '{{.State.Health.Status}}' streamhub` (checks `GET /api/v1/ready` every 30 s; it answers 503 when the database or the `/config` or `/transcode` folders stop working, and Unraid shows the container as unhealthy). `GET /api/v1/health` still answers 200 with a `degraded` status for people reading it.
 
 Publish (CI does this on pushes to `main` and on version tags):
 
