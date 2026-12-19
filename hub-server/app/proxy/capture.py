@@ -60,6 +60,7 @@ SLOW = "The recording could not keep up with the stream."
 OUTPUT = ["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-f", "matroska", "-y"]
 # After the stream drops mid-recording: wait this long before each try to take it up again (the last repeats).
 RESUME_DELAYS_S = (2.0, 5.0, 10.0, 20.0, 30.0)
+ADMIN_STOP = "Stopped: an administrator stopped all streams."
 GONE = "The stream dropped and did not come back before the recording ended."
 # Joining parts only copies them: allow for a slow disk with a long programme.
 JOIN_TIMEOUT_S = 600.0
@@ -113,6 +114,8 @@ class _Run:
     # Earlier parts of the recording, oldest first, kept when the source dropped and the capture went on in a new part.
     parts: list[Path] = field(default_factory=list)
     resuming: bool = False
+    # The watcher is done with it: no part runs and none will be taken up again.
+    over: bool = False
     interruptions: int = 0
     lost_s: float = 0.0
 
@@ -159,7 +162,9 @@ class Capture:
     def is_running(self, recording_id: str) -> bool:
         """Capturing, or waiting to take the stream up again after it dropped: either way not over."""
         run = self._runs.get(recording_id)
-        return run is not None and not run.stopping and (run.proc.returncode is None or run.resuming)
+        # Not the part's exit code alone: between a part ending and the watcher deciding to take the
+        # stream up again, the capture is still going.
+        return run is not None and not run.stopping and not run.over
 
     def user_streams(self, user_id: str) -> list[StreamRecord]:
         """This user's recordings that occupy a source connection by themselves (``StreamRegistry.external``)."""
@@ -246,7 +251,7 @@ class Capture:
         """Wire a freshly opened part: the administrator's stop, and the feeder for a shared upstream."""
         slot = run.slot
         if slot is not None:
-            slot.stop = lambda: self._halt(run, "Stopped: an administrator stopped all streams.")
+            slot.stop = lambda: self._halt(run, ADMIN_STOP)
         if run.tap is not None:
             run.feed = asyncio.create_task(self._feed(run, run.proc, run.tap))
             run.tasks.append(run.feed)
@@ -294,11 +299,14 @@ class Capture:
 
     async def _watch(self, run: _Run) -> None:
         """Watch each part until it ends; when the stream dropped (not a stop), go on in a new part."""
-        while True:
-            await self._watch_part(run)
-            # A recording that could not keep up with the stream would only fall behind again: that one ends.
-            if run.stopping or run.error is not None or not await self._resume(run):
-                return
+        try:
+            while True:
+                await self._watch_part(run)
+                # A recording that could not keep up with the stream would only fall behind again: that one ends.
+                if run.stopping or run.error is not None or not await self._resume(run):
+                    return
+        finally:
+            run.over = True
 
     async def _watch_part(self, run: _Run) -> None:
         """End the part when free space runs low; release what it holds at the end."""
@@ -342,6 +350,10 @@ class Capture:
         False when the capture is over: stopped meanwhile, the channel is gone, an administrator paused
         playback, or free space ran out.
         """
+        if self._proxy.paused:
+            # An administrator stopped all streams: that is the end of it, not a drop to wait out.
+            run.error = run.error or ADMIN_STOP
+            return False
         dropped_at = self._clock()
         run.resuming = True
         run.interruptions += 1
@@ -356,6 +368,9 @@ class Capture:
                 if run.stopping:
                     run.error = run.error or GONE
                     return False
+                if self._proxy.paused:
+                    run.error = run.error or ADMIN_STOP
+                    return False
                 if self._low_space():
                     run.error = f"Stopped: free space for recordings fell below {self.min_free_gb} GB."
                     return False
@@ -366,11 +381,7 @@ class Capture:
                     continue  # a viewer has the connection for now; keep asking
                 except ServiceError as exc:
                     if exc.code in ("channel_gone", "playback_paused"):
-                        run.error = run.error or (
-                            "Stopped: an administrator stopped all streams."
-                            if exc.code == "playback_paused"
-                            else exc.message
-                        )
+                        run.error = run.error or (ADMIN_STOP if exc.code == "playback_paused" else exc.message)
                         return False
                     continue
                 except Exception as exc:
