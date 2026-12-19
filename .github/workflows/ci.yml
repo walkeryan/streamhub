@@ -129,6 +129,16 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # Android installs only signed apps, and the repo's builds stay unsigned unless a signing file is
+      # given (app/build.gradle.kts). This job makes a throwaway key for itself alone: the app it signs is
+      # installed on the emulator and never uploaded or shipped.
+      - name: Make a throwaway signing key for the emulator
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/emulator.jks" -alias emulator -keyalg RSA -keysize 2048 \
+            -validity 1 -storepass emulator -keypass emulator -dname "CN=StreamHub emulator test" -noprompt
+          printf 'storeFile=%s\nstorePassword=emulator\nkeyAlias=emulator\nkeyPassword=emulator\n' \
+            "$RUNNER_TEMP/emulator.jks" > "$RUNNER_TEMP/emulator-signing.properties"
+          echo "STREAMHUB_SIGNING_PROPERTIES=$RUNNER_TEMP/emulator-signing.properties" >> "$GITHUB_ENV"
       - name: Build the app and its tests
         working-directory: tv-app
         run: chmod +x ./gradlew && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
