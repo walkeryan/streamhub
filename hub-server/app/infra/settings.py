@@ -65,6 +65,8 @@ class AppSettings(BaseSettings):
     iptv_org_channels_url: str = "https://iptv-org.github.io/api/channels.json"
     plex_product: str = "StreamHub"
     stream_token_ttl_s: int = 6 * 3600
+    # The event loop is watched for stalls; one longer than this is logged with where it was stuck.
+    loop_stall_warn_s: float = 1.0
     access_token_ttl_s: int = 15 * 60
     refresh_token_ttl_s: int = 30 * 24 * 3600
     http_timeout_s: float = 20.0

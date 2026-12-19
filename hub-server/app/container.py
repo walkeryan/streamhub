@@ -28,6 +28,7 @@ from app.infra.crypto import Crypto
 from app.infra.db import Database
 from app.infra.http import make_client
 from app.infra.image_cache import ImageCache
+from app.infra.loop_lag import LoopLagMonitor
 from app.infra.settings import AppSettings
 from app.proxy.capture import Capture
 from app.proxy.dvr import DvrManager
@@ -151,6 +152,7 @@ class Container:
     sports_facts: SportsFacts
     public_address: PublicAddress
     http_factory: Any
+    loop_lag: LoopLagMonitor
     capture: Capture | None = None
 
 
@@ -399,6 +401,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         sports_facts=sports_facts,
         public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
         http_factory=http_factory,
+        loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
         capture=capture,
     )
 
@@ -421,6 +424,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         )
     await c.sync.reset_stuck()
     if start_background:
+        c.loop_lag.start()
         c.proxy.start()
         c.rooms.start()
         c.matchup_art.start()
@@ -434,6 +438,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
 
 async def shutdown(c: Container) -> None:
     c.scheduler.shutdown()
+    await c.loop_lag.shutdown()
     await c.analysis.shutdown()
     await c.logos.shutdown()
     await c.rooms.shutdown()

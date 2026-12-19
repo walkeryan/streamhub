@@ -1849,3 +1849,18 @@ class RecordingRulePatch(_M):
     pad_before_s: int | None = Field(default=None, ge=0, le=21600)
     pad_after_s: int | None = Field(default=None, ge=0, le=21600)
     enabled: bool | None = None
+
+
+class LoopStall(_M):
+    at: float
+    quiet_ms: int
+    where: str
+
+
+class LoopLag(_M):
+    running: bool
+    recent_max_ms: float
+    recent_p99_ms: float
+    max_ms: float
+    stalls: int
+    last_stall: LoopStall | None = None

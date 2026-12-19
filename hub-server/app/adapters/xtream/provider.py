@@ -37,7 +37,7 @@ from app.domain.entities import (
 )
 from app.domain.ports import AdapterContext, CatalogSink
 from app.domain.release import release_date
-from app.infra.http import request_with_retry
+from app.infra.http import json_body, request_with_retry
 from app.infra.logging import redact_url
 from app.services.audio_selection import provider_audio_extra
 
@@ -121,7 +121,7 @@ class XtreamClient:
             raise XtreamError("unauthorized")
         resp.raise_for_status()
         try:
-            return resp.json()
+            return await json_body(resp)
         except ValueError as exc:
             raise XtreamError(f"invalid JSON from {redact_url(url)}") from exc
 
