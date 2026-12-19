@@ -969,6 +969,50 @@ def test_text_subtitles_are_read_from_before_the_start_and_picture_and_sound_tri
     assert "-copyts" not in args and args[args.index("-ss") + 1] == "600" and "webvtt" not in args
 
 
+def test_a_tvs_surround_is_copied_or_encoded_per_track(tmp_path: Path) -> None:
+    both = (("eng", "English"), ("fra", "French"), ("deu", "German"))
+    plan = VodPlan(
+        video="transcode", hw="none", codec="hevc", width=1920, audio_renditions=both, audio_out=("copy", "eac3/6", "")
+    )
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    assert after(args, "-c:a:0") == "copy" and "-ac:a:0" not in args and "-b:a:0" not in args
+    assert (after(args, "-c:a:1"), after(args, "-ac:a:1"), after(args, "-b:a:1")) == ("eac3", "6", "640k")
+    assert (after(args, "-c:a:2"), after(args, "-ac:a:2"), after(args, "-b:a:2")) == ("aac", "2", "160k")
+    assert "-c:a" not in args and "-ac" not in args  # no option for every stream overrides one stream's
+    # One track: the chosen track's own way.
+    one = VodPlan(video="transcode", hw="none", codec="hevc", width=1920, audio_track=1, audio_out=("", "aac/6"))
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, one, vaapi_device="")
+    assert (after(args, "-c:a:0"), after(args, "-ac:a:0"), after(args, "-b:a:0")) == ("aac", "6", "384k")
+    # Without a TV that said what it plays, nothing changes: stereo AAC for every stream.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(one, audio_out=()), vaapi_device=""
+    )
+    assert (after(args, "-c:a"), after(args, "-ac"), after(args, "-b:a")) == ("aac", "2", "160k")
+
+
+def test_copied_sound_is_never_trimmed_so_the_start_is_not_read_early(tmp_path: Path) -> None:
+    subs = ((0, "eng", "English", False),)
+    plan = VodPlan(
+        video="transcode",
+        hw="none",
+        codec="hevc",
+        width=1920,
+        start_s=600,
+        audio_renditions=(("eng", "English"), ("fra", "French")),
+        audio_out=("eac3/6", "aac/6"),
+        subtitle_tracks=subs,
+    )
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    # Encoded sound is trimmed stream by stream, like the picture.
+    assert after(args, "-ss") == "590" and after(args, "-filter:a:0") == after(args, "-filter:a:1") == "atrim=start=600"
+    assert "-af" not in args
+    # A copied track cannot be trimmed: the stream starts where it was asked to, as a copied picture does.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, audio_out=("copy", "aac/6")), vaapi_device=""
+    )
+    assert after(args, "-ss") == "600" and "atrim" not in " ".join(args) and "trim=" not in after(args, "-vf")
+
+
 def test_master_playlist_offers_the_subtitles_as_their_own_group() -> None:
     master = (
         "#EXTM3U\n"

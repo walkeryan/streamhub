@@ -11,6 +11,7 @@ import pytest
 
 from app.proxy.hls_subtitles import subtitle_playlist, subtitle_segment, windows
 from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master
+from app.services.device_fit import converted_sound
 from app.services.media_probe import MediaProbe
 from app.services.playback import web_vod_plan
 
@@ -109,6 +110,54 @@ async def test_real_converted_form_keeps_both_audio_tracks(tmp_path: Path) -> No
         sound = await probe.run(str(session.workdir / "audio_1_00000.ts"), {})
         assert picture is not None and picture["video"]["codec"] == "h264" and not picture["audio"]
         assert sound is not None and [(t["codec"], t["channels"]) for t in sound["audio"]] == [("aac", 2)]
+    finally:
+        await proxy.shutdown()
+
+
+async def test_real_converted_form_keeps_dolby_and_encodes_other_surround(tmp_path: Path) -> None:
+    assert FFMPEG and FFPROBE
+    clip = tmp_path / "film.mkv"
+    # 5.1 Dolby Digital and 5.1 lossless (FLAC, as a TrueHD or DTS-HD track would be): one is kept, one encoded.
+    generated = await asyncio.create_subprocess_exec(
+        FFMPEG,
+        *("-hide_banner", "-loglevel", "error", "-nostdin"),
+        *("-f", "lavfi", "-i", "testsrc=size=320x180:rate=10"),
+        *("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"),
+        *("-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000"),
+        *("-t", "6", "-map", "0:v", "-map", "1:a", "-map", "2:a"),
+        *("-c:v", "mpeg4", "-c:a:0", "ac3", "-c:a:1", "flac", "-ac", "6"),
+        *("-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre"),
+        str(clip),
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await generated.communicate()
+    assert generated.returncode == 0, stderr.decode(errors="replace")
+
+    probe = MediaProbe(FFPROBE)
+    probe.available = True
+    found = await probe.run(str(clip), {})
+    assert found is not None
+    sound = converted_sound(found["audio"], ["aac", "ac3", "eac3"])
+    assert sound == ["copy", "eac3/6"]
+    proxy = StreamProxy(lambda **kwargs: None, tmp_path / "transcode", ffmpeg=FFMPEG)
+    both = (("eng", "English"), ("fra", "French"))
+    plan = VodPlan(
+        video="transcode",
+        hw="none",
+        codec="mpeg4",
+        width=320,
+        family="tv",
+        audio_renditions=both,
+        audio_out=tuple(sound),
+    )
+    session = await proxy.hls_session("film", str(clip), {}, live=False, transcode="none", vod=plan)
+    try:
+        assert await asyncio.wait_for(session.proc.wait(), 60) == 0
+        kept = await probe.run(str(session.workdir / "audio_0_00000.ts"), {})
+        encoded = await probe.run(str(session.workdir / "audio_1_00000.ts"), {})
+        assert kept is not None and [(t["codec"], t["channels"]) for t in kept["audio"]] == [("ac3", 6)]
+        assert encoded is not None and [(t["codec"], t["channels"]) for t in encoded["audio"]] == [("eac3", 6)]
     finally:
         await proxy.shutdown()
 

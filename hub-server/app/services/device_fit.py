@@ -94,3 +94,34 @@ def gaps(extra: dict[str, Any] | None, device: dict[str, Any]) -> list[str]:
     if plays and tracks and len(known) == len(tracks) and not any(a in plays for a in known):
         found.append("audio")
     return found
+
+
+# Converted sound (``converted_sound``): kept as it is, or encoded to one of these at up to 5.1.
+SURROUND_CHANNELS = 6
+SURROUND = ("eac3", "ac3")  # what a receiver takes over HDMI, preferred in this order; else AAC 5.1
+KEPT = ("ac3", "eac3")  # copied untouched into the stream: E-AC-3 keeps its Dolby Atmos
+
+
+def converted_sound(tracks: list[dict[str, Any]], plays: list[str] | None) -> list[str]:
+    """How each of a file's audio tracks goes into a TV's converted stream, in the file's order: ``copy``
+    (Dolby Digital or Dolby Digital Plus the TV plays, untouched), ``<codec>/<channels>`` (surround encoded
+    to E-AC-3, AC-3 or AAC, whichever the TV plays first), or ``""`` (stereo AAC, as a browser gets).
+
+    Empty when every track is stereo AAC, and always for a TV that did not say what it plays: such a TV
+    gets what it always got."""
+    ok = {str(c).lower() for c in plays or []}
+    if not ok:
+        return []
+    out: list[str] = []
+    for track in tracks:
+        codec = _audio(track.get("codec"))
+        raw = track.get("channels")
+        channels = raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+        if codec in KEPT and codec in ok:
+            out.append("copy")
+        elif channels > 2:
+            encoder = next((c for c in SURROUND if c in ok), "aac")
+            out.append(f"{encoder}/{min(channels, SURROUND_CHANNELS)}")
+        else:
+            out.append("")
+    return out if any(out) else []
