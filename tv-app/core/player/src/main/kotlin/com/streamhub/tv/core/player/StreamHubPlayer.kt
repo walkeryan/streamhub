@@ -193,6 +193,10 @@ class StreamHubPlayer(
                 _state.value = _state.value.copy(error="A pane failed. Start a new pair to retry.")
             } else if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                 exoPlayer.seekToDefaultPosition(); exoPlayer.prepare()
+            } else if (d != null && resumesAfter(error.errorCode, httpStatus(error))) {
+                // A film or episode that lost the network (Wi-Fi dropped, the hub restarted) carries on
+                // from where it stopped once the stream is back, instead of ending on an error.
+                scheduleResume(error)
             } else {
                 _state.value = _state.value.copy(error = friendly(error), codecFailure = isCodecFailure(error.errorCode))
             }
@@ -349,10 +353,30 @@ class StreamHubPlayer(
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
             val attempt = _state.value.reconnectAttempt + 1
-            val backoff = min(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl min(attempt - 1, 5))
+            val backoff = resumeBackoffMs(attempt)
             _state.value = _state.value.copy(error = "Reconnecting… ($reason)", reconnectAttempt = attempt)
             delay(backoff)
             if (current === d) reload(d)
+        }
+    }
+
+    /**
+     * Prepares the same title again after a network failure: Media3 keeps the position, so it picks up
+     * where it stopped. Waits as a live reconnect does; after [MAX_RESUMES] tries in a row with no
+     * playback in between, the error stays on screen for the viewer.
+     */
+    private fun scheduleResume(error: PlaybackException) {
+        val d = current ?: return
+        if (reconnectJob?.isActive == true) return
+        val attempt = _state.value.reconnectAttempt + 1
+        if (attempt > MAX_RESUMES) {
+            _state.value = _state.value.copy(error = friendly(error), codecFailure = false, reconnectAttempt = 0)
+            return
+        }
+        reconnectJob = scope.launch {
+            _state.value = _state.value.copy(error = "Reconnecting… (${error.errorCodeName})", reconnectAttempt = attempt)
+            delay(resumeBackoffMs(attempt))
+            if (current === d) exoPlayer.prepare()
         }
     }
 
@@ -539,6 +563,8 @@ class StreamHubPlayer(
         const val FINAL_REPORT_GRACE_MS = 3_000L
         const val BASE_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
+        /** About two minutes of tries (1, 2, 4, 8, 16, 30, 30, 30 s) before a film's network error stays on screen. */
+        const val MAX_RESUMES = 8
         const val DEFAULT_UA = "StreamHub-AndroidTV/1.0 (Media3)"
     }
 }
@@ -551,6 +577,25 @@ class StreamHubPlayer(
  */
 internal fun refusedHevc(videoRefused: Boolean, videoMimes: List<String?>): Boolean =
     videoRefused && (videoMimes.isEmpty() || videoMimes.any { it == null || it.equals(MimeTypes.VIDEO_H265, ignoreCase = true) })
+
+/** Waits before reconnect try [attempt] (from 1): 1 s, doubling, at most [StreamHubPlayer.MAX_BACKOFF_MS]. */
+internal fun resumeBackoffMs(attempt: Int): Long =
+    min(StreamHubPlayer.MAX_BACKOFF_MS, StreamHubPlayer.BASE_BACKOFF_MS shl min(attempt - 1, 5).coerceAtLeast(0))
+
+/**
+ * Failures a film or episode recovers from by asking for the stream again: the network or the hub
+ * was away. A refusal from the hub (checked before this) and a decoder fault are not among them.
+ */
+internal fun resumesAfter(code: Int, httpStatus: Int? = null): Boolean = when (code) {
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+    PlaybackException.ERROR_CODE_TIMEOUT -> true
+    // A gateway in front of a restarting hub answers 502 or 503; a 404 or 410 will not change.
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+        httpStatus != null && (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429)
+    else -> false
+}
 
 /** Connectivity, authentication and policy errors keep their normal recovery paths. */
 internal fun isCodecFailure(code: Int): Boolean = when (code) {
