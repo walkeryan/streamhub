@@ -42,6 +42,7 @@ async def _settings(c: C, p: Principal, settings: dict[str, Any]) -> dict[str, A
             "home_shelves": None,
             "home_shelves_unknown": None,
             "direct_addresses": None,
+            "public_url": None,
         }
     seen = c.public_address.address if settings.get("home_public_address") else None
     return {

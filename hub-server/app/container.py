@@ -61,6 +61,7 @@ from app.services.recaps import RecapService
 from app.services.recorder import RecorderService
 from app.services.registry import SourceRegistry
 from app.services.release_dates import ReleaseDates
+from app.services.remote_check import RemoteAccessCheck
 from app.services.requests import RequestService
 from app.services.room_hub import RoomHub, RoomTokens
 from app.services.room_playback import RoomPlayback
@@ -150,6 +151,7 @@ class Container:
     matchup_art: MatchupArt
     sports_facts: SportsFacts
     public_address: PublicAddress
+    remote_check: RemoteAccessCheck
     http_factory: Any
     capture: Capture | None = None
 
@@ -398,6 +400,9 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         matchup_art=matchup_art,
         sports_facts=sports_facts,
         public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
+        remote_check=RemoteAccessCheck(
+            http_factory, trusted_proxies=settings.forwarded_allow_ips, setting=app_settings.get
+        ),
         http_factory=http_factory,
         capture=capture,
     )

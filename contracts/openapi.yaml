@@ -1876,6 +1876,7 @@ components:
         notify_webhook: {type: string, nullable: true, writeOnly: true, description: "PATCH only: http(s) address told about sign-ups waiting for approval; empty or null clears it"}
         home_networks: {type: string, nullable: true, description: "Comma-separated addresses and CIDR blocks a user without remote.access may use the server from. Null for callers without system.manage; PATCH null restores the defaults (private, loopback, link-local and 100.64.0.0/10 ranges)"}
         direct_addresses: {type: array, nullable: true, items: {type: string}, description: "Origins (http or https, no path) a player may fetch video from without the reverse proxy or tunnel in between, in the order to try them; at most 4. Null for callers without system.manage; PATCH null or [] clears it. See GET /connections."}
+        public_url: {type: string, nullable: true, maxLength: 255, description: "The address the household reaches the hub at from outside, through its reverse proxy or tunnel (https, a host and at most a path prefix; no credentials, query or fragment; never localhost, loopback or link-local). What POST /settings/remote_access/check asks itself through. Null when unset and for callers without system.manage; PATCH empty or null clears it."}
         home_public_address: {type: boolean, nullable: true, description: "Default false. When true the hub looks up the address it reaches the internet from (every ten minutes, and at once when switched on; the last address found is kept if a lookup fails) and counts that one address as home too, so a household device that opens the hub by its public name through a trusted tunnel or proxy is on the home network. Off where the internet address is shared with others (carrier-grade NAT). Null for callers without system.manage."}
         home_public_address_seen: {type: string, nullable: true, readOnly: true, description: "The household's internet address as last looked up; null while home_public_address is off, before a lookup succeeded, or for callers without system.manage."}
         home_shelves: {type: array, nullable: true, maxItems: 24, items: {type: string, maxLength: 200}, description: "The shelves Home shows after New Releases, in order (at most 12 are shown). An entry is a shelf (category) name, or movies:Name / shows:Name for one side only. Empty: Home chooses its shelves. Stored trimmed, without blanks or repeats. Null for callers without system.manage; PATCH null or [] clears it."}
@@ -1888,6 +1889,23 @@ components:
       properties:
         enabled: {type: boolean}
         states: {type: object, additionalProperties: {type: integer}, description: "titles by state: queued, running, fingerprinted, done, skipped, failed"}
+    RemoteAccessCheck:
+      type: object
+      required: [id, title, status, summary]
+      properties:
+        id: {type: string, enum: [public_url, reachable, client_address, https, trusted_proxies, websocket, throughput, overlay]}
+        title: {type: string}
+        status: {type: string, enum: [ok, warning, problem, skipped], description: "skipped: not run, because the public address is unset or the hub could not reach itself through it"}
+        summary: {type: string, description: What was found, in plain words}
+        fix: {type: string, nullable: true, description: What to change, when there is something to change}
+    RemoteAccessReport:
+      type: object
+      required: [public_url, detected_url, mbps, checks]
+      properties:
+        public_url: {type: string, nullable: true, description: The address checked (the public_url setting); null when unset}
+        detected_url: {type: string, nullable: true, description: "The https address the administrator's own browser reached the hub at, when it looks like a public one: offered as the public address"}
+        mbps: {type: number, nullable: true, description: Rough rate of the test download through the public address, in megabits a second}
+        checks: {type: array, items: { $ref: '#/components/schemas/RemoteAccessCheck' }}
     MediaAnalysisStatus:
       type: object
       required: [available, fingerprint, previews, intro, cache_bytes, cache_max_bytes, recent_failures]
@@ -3762,6 +3780,23 @@ paths:
         three tries), the job running now, how episode audio is fingerprinted and the preview cache's use.
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/MediaAnalysisStatus' } } } }
+  /settings/remote_access/check:
+    post:
+      summary: Check the public address the way a remote player uses it (system.manage)
+      description: >-
+        The hub asks itself, through the public_url setting and nowhere else, what a player outside the
+        home depends on: the address is set and https; GET /health answers there and it is this hub that
+        answers (a probe carrying a one-time nonce reaches GET /remote_access/probe/{nonce}); the proxy is
+        listed in FORWARDED_ALLOW_IPS and says whom it forwarded for, so client addresses are real;
+        FORWARDED_ALLOW_IPS is not '*'; the proxy says the visitor used HTTPS; a WebSocket upgrade reaches
+        the hub (/remote_access/probe/{nonce}/ws, as watch rooms need); an 8 MB test download
+        (/remote_access/probe/{nonce}/payload) comes back whole and unbuffered, timed; and whether
+        100.64.0.0/10 (Tailscale) counts as home. Redirects are not followed. Requests time out after 5 s,
+        the test download after 20 s. One check runs at a time.
+      responses:
+        '200': { description: one entry per check, in this order, content: { application/json: { schema: { $ref: '#/components/schemas/RemoteAccessReport' } } } }
+        '409': { description: check_running }
+        '429': { description: Too many checks from this address }
   /settings/request_manager:
     get: { summary: The API key is write-only (system.manage), responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/RequestManagerSettings' } } } } } }
     put:
@@ -3972,6 +4007,24 @@ paths:
       parameters: [{ name: nonce, in: query, required: true, schema: {type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$"} }]
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [answer], properties: { answer: {type: string, description: "hex HMAC-SHA256 of the nonce under the probe key"} } } } } }
+        '429': { description: Too many probes from this address }
+  /remote_access/probe/{nonce}:
+    get:
+      security: []
+      summary: The remote-access check's own probe; answers only while a check runs, and only to its nonce
+      parameters: [{ name: nonce, in: path, required: true, schema: {type: string, minLength: 32, maxLength: 32, pattern: "^[A-Za-z0-9_-]+$"} }]
+      responses:
+        '200': { description: the check noted how the probe arrived, content: { application/json: { schema: { type: object, required: [seen], properties: { seen: {type: boolean} } } } } }
+        '404': { description: No check is waiting for this nonce }
+        '429': { description: Too many probes from this address }
+  /remote_access/probe/{nonce}/payload:
+    get:
+      security: []
+      summary: The remote-access check's test download, 8 MB of random bytes, served once per check
+      parameters: [{ name: nonce, in: path, required: true, schema: {type: string, minLength: 32, maxLength: 32, pattern: "^[A-Za-z0-9_-]+$"} }]
+      responses:
+        '200': { description: ok, content: { application/octet-stream: {} } }
+        '404': { description: No check is waiting for this nonce, or its download was served }
         '429': { description: Too many probes from this address }
   /health:
     get: { security: [], responses: { '200': { description: ok } } }

@@ -1042,6 +1042,9 @@ class Settings(_M):
     direct_addresses: list[str] | None = Field(
         default=None, description="system.manage only: origins a player may fetch video from directly, in order"
     )
+    public_url: str | None = Field(
+        default=None, description="system.manage only: the address the hub is reached at from outside; null if unset"
+    )
 
 
 class Connections(_M):
@@ -1051,6 +1054,32 @@ class Connections(_M):
 
 class DirectProbe(_M):
     answer: str = Field(description="hex HMAC-SHA256 of the nonce under the probe key")
+
+
+RemoteCheckId = Literal[
+    "public_url", "reachable", "client_address", "https", "trusted_proxies", "websocket", "throughput", "overlay"
+]
+
+
+class RemoteAccessCheckItem(_M):
+    id: RemoteCheckId
+    title: str
+    status: Literal["ok", "warning", "problem", "skipped"]
+    summary: str = Field(description="what was found, in plain words")
+    fix: str | None = Field(default=None, description="what to change, when there is something to change")
+
+
+class RemoteAccessReport(_M):
+    public_url: str | None = Field(description="the address checked: the public_url setting; null when unset")
+    detected_url: str | None = Field(
+        description="the https address the administrator's own browser reached the hub at, when it looks public"
+    )
+    mbps: float | None = Field(description="rough rate of the test download through the public address")
+    checks: list[RemoteAccessCheckItem]
+
+
+class RemoteAccessProbe(_M):
+    seen: bool
 
 
 class SettingsPatch(_M):
@@ -1073,6 +1102,9 @@ class SettingsPatch(_M):
     intro_detection: StrictBool | None = None
     direct_addresses: list[Annotated[str, Field(max_length=255)]] | None = Field(
         default=None, max_length=4, description="null or empty: video is fetched from the address everything else is"
+    )
+    public_url: str | None = Field(
+        default=None, max_length=255, description="https address of the proxy or tunnel; empty or null clears it"
     )
 
 

@@ -138,6 +138,9 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "profiles": (60, 60),
     "qr": (60, 60),
     "direct_probe": (60, 60),
+    # The remote-access check (administrators) and the probes it sends itself through the proxy.
+    "remote_check": (6, 60),
+    "remote_probe": (30, 60),
 }
 
 
