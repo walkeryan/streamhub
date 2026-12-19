@@ -58,7 +58,10 @@ async def fresh(settings: AppSettings, caplog: pytest.LogCaptureFixture) -> Asyn
 
 
 def bootstrap_line(caplog: pytest.LogCaptureFixture) -> str:
-    lines = [r.getMessage() for r in caplog.records if "Generated admin password" in r.getMessage()]
+    # The first boot logs it while the ``fresh`` fixture starts the hub (pytest's setup phase), or, for a
+    # hub a test starts itself, during the test.
+    records = [*caplog.get_records("setup"), *caplog.records]
+    lines = [r.getMessage() for r in records if "Generated admin password" in r.getMessage()]
     assert len(lines) == 1, lines
     return lines[0]
 
