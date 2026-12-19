@@ -2084,6 +2084,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the web app shows the first-run setup wizard instead of the sign-in screen
+         * @description required is true on a fresh install whose owner has not chosen a password yet: the server was first started without ADMIN_PASSWORD (and without GOOGLE_AUTH_REQUIRED), and nobody has been issued a session since. It never becomes true again once false. allowed_here says whether this client may finish it, which is to say whether it is on the home network. Not cached (no-store).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose the owner's name and password on a fresh install, once, and be signed in as the owner
+         * @description Only while GET /setup says required, and only from the home network (403 home_network_only, judged before anything else). The first claim wins: of two sent at once exactly one succeeds, and every later one, like any after someone has signed in, answers 409 setup_closed. The password follows the usernames-and-passwords rules (at least 10 characters, not one of the most common: 400 weak_password); the name is 1 to 40 characters (400 invalid_name). A refusal spends nothing. The password generated at first boot and shown in the log stops working.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetupAdmin"];
+                };
+            };
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuthTokens"];
+                    };
+                };
+                /** @description weak_password or invalid_name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description home_network_only */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description setup_closed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/public-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The household's internet address, looked up now, for the setup wizard
+         * @description system.manage. Looks the address up as the home_public_address setting would (two independent lookups, the last address found kept when both fail) and says whether that setting is on. Looking it up changes nothing; PATCH /settings home_public_address switches it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupPublicAddress"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/refresh": {
         parameters: {
             query?: never;
@@ -8731,6 +8873,23 @@ export interface components {
             access_token: string;
             refresh_token: string;
             profile: components["schemas"]["Profile"];
+        };
+        SetupStatus: {
+            /** @description A fresh server: no owner password chosen and nobody signed in yet */
+            required: boolean;
+            /** @description This client may finish setup: it is on the home network */
+            allowed_here: boolean;
+        };
+        SetupAdmin: {
+            /** @description The owner's display name, 1 to 40 characters once trimmed */
+            name: string;
+            password: string;
+        };
+        SetupPublicAddress: {
+            /** @description The household's internet address as just looked up; null if no lookup has ever answered */
+            address: string | null;
+            /** @description The home_public_address setting */
+            counted_as_home: boolean;
         };
         PendingOwnerLogin: {
             /** @enum {boolean} */

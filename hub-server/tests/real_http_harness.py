@@ -39,6 +39,9 @@ MOVIES: dict[int, dict[str, Any]] = {
 }
 
 
+FRESH_PUBLIC_ADDRESS = "198.51.100.23"
+
+
 def outbound(request: httpx.Request) -> httpx.Response:
     """All upstream exchanges terminate in this process. Unknown requests fail."""
     path = request.url.path
@@ -62,6 +65,9 @@ def outbound(request: httpx.Request) -> httpx.Response:
             )
         if path.endswith("/videos"):
             return httpx.Response(200, json={"results": []})
+    if request.url.host == "www.cloudflare.com" and path == "/cdn-cgi/trace":
+        # The setup wizard's look-up of the household's internet address: a documentation address.
+        return httpx.Response(200, text=f"fl=1\nip={FRESH_PUBLIC_ADDRESS}\nts=1\n")
     if request.url.host == "iptv-org.invalid":
         return httpx.Response(200, json=[])
     if request.url.host == "127.0.0.1" and path == "/player_api.php":
@@ -202,7 +208,9 @@ async def seed(c: Any, base: str) -> None:
         await s.commit()
 
 
-def fixture_app(root: Path, dist: Path, base: str) -> FastAPI:
+def fixture_app(root: Path, dist: Path, base: str, *, fresh: bool = False) -> FastAPI:
+    """The seeded household, or with ``fresh`` a server just installed: no ADMIN_PASSWORD, nothing seeded,
+    so its first-run setup is open."""
     settings = AppSettings(
         config_dir=root / "config",
         web_dist=dist,
@@ -211,7 +219,7 @@ def fixture_app(root: Path, dist: Path, base: str) -> FastAPI:
         dvr_dir=root / "dvr",
         dvr_reserve_dir=root / "dvr-reserve",
         secret_key="fixture-only-not-a-production-secret",
-        admin_password="fixture-only-admin-password",
+        admin_password=None if fresh else "fixture-only-admin-password",
         google_auth_required=False,
         google_client_id="",
         google_client_secret="",
@@ -231,6 +239,9 @@ def fixture_app(root: Path, dist: Path, base: str) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with original(app):
+            if fresh:
+                yield
+                return
             await seed(c, base)
             await c.watchlist.put("fixture-refresh", "tmdb:movie:140607", playable=False)
             check_audio = c.home.watchlist_audio
@@ -253,11 +264,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--port", type=int, default=5187)
+    parser.add_argument("--fresh", action="store_true", help="a server just installed, with its setup open")
     args = parser.parse_args()
     if not (args.dist / "index.html").is_file():
         raise SystemExit("Build the non-MSW web distribution first.")
     with TemporaryDirectory(prefix="streamhub-http-e2e-") as directory:
-        app = fixture_app(Path(directory), args.dist.resolve(), f"http://127.0.0.1:{args.port}")
+        app = fixture_app(Path(directory), args.dist.resolve(), f"http://127.0.0.1:{args.port}", fresh=args.fresh)
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 

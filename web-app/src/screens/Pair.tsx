@@ -22,8 +22,10 @@ type Asking = { ip?: string | null; user_agent?: string | null } | null
  * with a code in it dangerous (someone else's device, one click from being signed in as you), so
  * approval is never one click from a link. The code is entered or checked first; then a second
  * screen says what is asking, from where, and as whom, and only there is it approved.
+ *
+ * `embedded`: the setup wizard's last step, inside the wizard's own frame and heading.
  */
-export function Pair() {
+export function Pair({ embedded = false }: { embedded?: boolean } = {}) {
   const [sp] = useSearchParams()
   const me = useSession((s) => s.profile)!
   const profiles = useProfiles()
@@ -70,13 +72,13 @@ export function Pair() {
   }
   const back = () => { setState('idle'); setErr(null); window.setTimeout(() => void setFocus('pair:code'), 30) }
   return (
-    <div className="page-pad pair-page" data-testid="pair">
+    <div className={embedded ? undefined : 'page-pad pair-page'} data-testid="pair">
       <div className="auth-col">
-      <h1 className="auth-title">Connect a TV</h1>
+      {!embedded && <h1 className="auth-title">Connect a TV</h1>}
       {state === 'done' ? (
         <div className="auth-panel" role="status" data-testid="pair-done">
           <h2>TV connected</h2>
-          <p>Your TV is signing in as {as}. You can close this page.</p>
+          <p>Your TV is signing in as {as}.{embedded ? '' : ' You can close this page.'}</p>
           {manages && shared && <p className="acct-note" data-testid="pair-shared">It is a shared household device: it opens on "Who's watching?".</p>}
           <div><Button focusKey="pair:again" primary onEnter={() => { setCode(''); setState('idle') }}>Connect another TV</Button></div>
         </div>

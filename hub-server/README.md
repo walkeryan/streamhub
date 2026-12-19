@@ -11,7 +11,7 @@ python3.12 -m venv .venv            # 3.12+ (3.13 tested)
 .venv/bin/pip install -e '.[dev]'
 
 export CONFIG_DIR=$PWD/dev-config   # default /config
-export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged ONCE on first boot
+export ADMIN_PASSWORD=change-me     # optional; otherwise the web UI's setup wizard sets it (a generated one is logged ONCE as a fallback)
 # export TMDB_API_KEY=...           # optional; can also be set via PUT /api/v1/settings/tmdb_key
 
 # demo content without real credentials (M3U fixture + generated 30 h XMLTV guide)
@@ -30,7 +30,7 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 |---|---|---|
 | `CONFIG_DIR` | `/config` | SQLite DB (WAL), secret key, playlists, caches |
 | `SECRET_KEY` | generated → `CONFIG_DIR/secret.key` | derives Fernet / JWT / signing keys; at least 32 characters when set, or the server does not start (`SECRET_KEY_ALLOW_SHORT=true` keeps a shorter one an existing install already encrypted with) |
-| `ADMIN_PASSWORD` | generated | admin profile password on first boot |
+| `ADMIN_PASSWORD` | generated | admin profile password on first boot; when unset, the first-run wizard lets the first person at home choose the owner's name and password (see Behaviour notes) |
 | `TMDB_API_KEY` | – | v3 key or v4 read token |
 | `MDBLIST_API_KEY` | – | critic and audience ratings on the title page (also `PUT /api/v1/settings/mdblist_key`) |
 | `WEB_DIST` | `/app/web-dist` | built web client |
@@ -78,6 +78,19 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
 `app/adapters/__init__.py`.
 
 ## Behaviour notes
+
+- **First-run setup.** On a fresh install without `ADMIN_PASSWORD` (and without `GOOGLE_AUTH_REQUIRED` or the legacy
+  owner-PIN mode, `CONTENT_POLICY_ENABLED`),
+  first boot creates the admin profile with a generated password, logs it once, and opens setup.
+  `GET /api/v1/setup` (no sign-in) answers `{required, allowed_here}`. While setup is open,
+  `POST /api/v1/setup/admin {name, password}` names the owner, sets their password (the same rules as
+  everywhere: 10+ characters, not a common one) and answers the owner's session. It is accepted only from a
+  home-network client address, judged exactly as profile sign-in judges it (`X-Forwarded-For` counts only from
+  `FORWARDED_ALLOW_IPS`), and only once: the open marker is deleted in the same statement that claims it, so of
+  two racing requests one wins and the other gets `409 setup_closed`. Setup also closes for good when anyone
+  signs in by any route (the logged password, Google's bootstrap address); restarts never reopen it, and
+  existing installs never see it. `GET /api/v1/setup/public-address` (`system.manage`) is the wizard's
+  look-up of the household's internet address; the `home_public_address` setting still switches its use.
 
 - **Ids**: `tmdb:movie:603`, `tmdb:tv:1399`, `lib:<source>:<ext>`, `ch:<source>:<ext>`, `prog:<n>`. Xtream panels
   number movies and series independently, so their series, seasons and episodes use `s:<id>`, `s:<id>:s<n>` and

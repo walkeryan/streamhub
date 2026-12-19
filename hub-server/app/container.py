@@ -41,6 +41,7 @@ from app.services.classification import ClassificationStore
 from app.services.classifier import ClassificationJob
 from app.services.content_policy import ContentPolicy
 from app.services.disclaimer import DisclaimerService
+from app.services.first_run import FirstRun
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
@@ -88,6 +89,11 @@ from app.services.users import UsersService
 
 log = logging.getLogger(__name__)
 
+WIZARD_HINT = (
+    "Easiest: open StreamHub in a browser on your home network, where the setup wizard lets you choose "
+    "the owner's name and password. "
+)
+
 
 @dataclass
 class Container:
@@ -106,6 +112,7 @@ class Container:
     google_auth: GoogleAuthService
     plex_auth: PlexAuthService
     passwords: PasswordAuth
+    first_run: FirstRun
     limiter: RateLimiter
     language: LanguageChain
     tmdb: TmdbClient
@@ -177,6 +184,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     auth.users = UsersService(db, sessions=auth.sessions, setting=app_settings.get, http_factory=http_factory)
     content_policy = ContentPolicy(db, settings)
     auth.content_policy = content_policy
+    first_run = FirstRun(db, available=lambda: not settings.google_auth_required and not content_policy.enabled)
+    auth.first_run = first_run
     owner_pin = OwnerPinService(auth, db, crypto)
     auth.owner_pin = owner_pin
     content_policy.owner_pin = owner_pin
@@ -353,6 +362,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         passwords=PasswordAuth(
             db, auth, app_settings.get, available=lambda: not content_policy.enabled, throttle=auth.throttle
         ),
+        first_run=first_run,
         language=language,
         tmdb=tmdb,
         ratings=ratings,
@@ -410,9 +420,11 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)
     if generated and not c.settings.google_auth_required:
+        # The wizard is the easy way in; the password stays for a server set up without a browser at home.
+        easier = WIZARD_HINT if await c.first_run.open() else ""
         # Logged exactly once, at first boot. Deliberately bypasses the redaction registry.
         logging.getLogger("streamhub.bootstrap").warning(
-            "Admin profile created. Generated admin password (shown once): %s", generated
+            "Admin profile created. %sGenerated admin password, for headless setups (shown once): %s", easier, generated
         )
     if "*" in [part.strip() for part in c.settings.forwarded_allow_ips.split(",")]:
         log.warning(

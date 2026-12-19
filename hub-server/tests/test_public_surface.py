@@ -129,6 +129,8 @@ async def test_the_other_ways_in_work_from_anywhere(api: Api) -> None:
         ("refresh", "POST", "/auth/refresh", {"refresh_token": "x"}),
         ("profiles", "GET", "/profiles", None),
         ("qr", "GET", "/qr?data=hello", None),
+        ("setup", "GET", "/setup", None),
+        ("setup", "POST", "/setup/admin", {"name": "Someone", "password": GOOD}),
     ],
 )
 async def test_every_unauthenticated_auth_route_is_limited_per_address(

@@ -194,6 +194,8 @@ export const handlers = [
     const chosen = remembered ? options.find(o => o.variant_id === remembered.variant) : options[0]
     return HttpResponse.json({ id, preferred_languages: ['eng'], options, automatic_variant_id: chosen?.variant_id ?? null, selection_required: !!remembered && !chosen, remembered: !!remembered, remembered_audio_track: remembered?.track ?? null })
   }),
+  // A mock server is always set up: the first-run wizard (GET /setup required) is the real hub's.
+  http.get(`${B}/setup`, () => HttpResponse.json({ required: false, allowed_here: true })),
   http.get(`${B}/auth/config`, () => HttpResponse.json({ google_enabled: false, google_required: false })),
   http.get(`${B}/health`, () => HttpResponse.json({ ok: true })),
   http.get(`${B}/profiles/:id/prefs`, ({ params }) => HttpResponse.json(JSON.parse(sessionStorage.getItem(`mock.prefs.${params.id}`) ?? '{}'))),

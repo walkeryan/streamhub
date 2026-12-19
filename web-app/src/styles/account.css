@@ -320,4 +320,18 @@
 }
 /* Connect a TV: the steps and the code in one card, centred in the page. */
 .pair-page { display: grid; justify-items: center; }
+
+/* ---------- first-run setup wizard: the sign-in page's frame, with the steps above the heading ---------- */
+.setup-col-wide { width: min(64rem, 100%); }
+.setup-steps { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 0; padding: 0; list-style: none; counter-reset: setup; color: var(--t-text-muted); font-size: var(--fs-small); }
+.setup-steps li { counter-increment: setup; display: flex; align-items: center; gap: 0.5rem; line-height: 1.4; }
+.setup-steps li::before {
+  content: counter(setup); display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+  border: 1px solid var(--glass-line); font-weight: 750; font-variant-numeric: tabular-nums;
+}
+.setup-steps li[data-state="current"] { color: var(--t-text); font-weight: 650; }
+.setup-steps li[data-state="current"]::before { background: color-mix(in srgb, var(--t-accent) 22%, transparent); border-color: color-mix(in srgb, var(--t-accent) 55%, transparent); }
+.setup-steps li[data-state="done"]::before { content: '\2713'; background: var(--t-accent); border-color: var(--t-accent); color: var(--t-accent-text); }
+.setup-sources { display: flex; flex-direction: column; gap: var(--gap-lg); min-width: 0; }
+.setup-summary { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.4rem; line-height: 1.5; }
 .acct-row .src-add-icon { margin-bottom: 0; }
