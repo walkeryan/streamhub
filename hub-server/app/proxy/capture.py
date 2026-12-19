@@ -58,6 +58,11 @@ ARCHIVE_MARGIN_S = 600.0
 INTERRUPTED = 255
 SLOW = "The recording could not keep up with the stream."
 OUTPUT = ["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-f", "matroska", "-y"]
+# After the stream drops mid-recording: wait this long before each try to take it up again (the last repeats).
+RESUME_DELAYS_S = (2.0, 5.0, 10.0, 20.0, 30.0)
+GONE = "The stream dropped and did not come back before the recording ended."
+# Joining parts only copies them: allow for a slow disk with a long programme.
+JOIN_TIMEOUT_S = 600.0
 
 
 def pipe_args(ffmpeg: str, out: Path, *, mpegts: bool = True) -> list[str]:
@@ -65,6 +70,21 @@ def pipe_args(ffmpeg: str, out: Path, *, mpegts: bool = True) -> list[str]:
     demux = ["-f", "mpegts"] if mpegts else []
     start = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts"]
     return [*start, *demux, "-i", "pipe:0", *OUTPUT, str(out)]
+
+
+def join_args(ffmpeg: str, listing: Path, out: Path) -> list[str]:
+    """ffmpeg joining a recording's parts, listed in ``listing``, into one file: copied, not converted."""
+    start = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat", "-safe", "0"]
+    return [*start, "-i", str(listing), "-map", "0", "-c", "copy", "-f", "matroska", "-y", str(out)]
+
+
+def concat_quote(path: Path) -> str:
+    """A path as the concat list's single-quoted string takes it."""
+    return str(path).replace("'", "'\\''")
+
+
+def _name(exc: BaseException) -> str:
+    return type(exc).__name__
 
 
 def url_args(ffmpeg: str, url: str, headers: dict[str, str], out: Path, *, live: bool) -> list[str]:
@@ -77,17 +97,28 @@ def url_args(ffmpeg: str, url: str, headers: dict[str, str], out: Path, *, live:
 
 @dataclass(eq=False)
 class _Run:
-    recording_id: str
+    recording: Recording
     tmp: Path
     proc: asyncio.subprocess.Process
     viewer: Viewer
     record: StreamRecord
     tap: Tap | None = None
     slot: CaptureSlot | None = None
+    feed: asyncio.Task[None] | None = None
     tasks: list[asyncio.Task[None]] = field(default_factory=list)
     error: str | None = None
     stopping: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    halted: asyncio.Event = field(default_factory=asyncio.Event)
+    # Earlier parts of the recording, oldest first, kept when the source dropped and the capture went on in a new part.
+    parts: list[Path] = field(default_factory=list)
+    resuming: bool = False
+    interruptions: int = 0
+    lost_s: float = 0.0
+
+    @property
+    def recording_id(self) -> str:
+        return self.recording.id
 
     @property
     def holds_connection(self) -> bool:
@@ -126,8 +157,9 @@ class Capture:
 
     # ------------------------------------------------------------------ what is being captured
     def is_running(self, recording_id: str) -> bool:
+        """Capturing, or waiting to take the stream up again after it dropped: either way not over."""
         run = self._runs.get(recording_id)
-        return run is not None and not run.stopping and run.proc.returncode is None
+        return run is not None and not run.stopping and (run.proc.returncode is None or run.resuming)
 
     def user_streams(self, user_id: str) -> list[StreamRecord]:
         """This user's recordings that occupy a source connection by themselves (``StreamRegistry.external``)."""
@@ -137,9 +169,9 @@ class Capture:
             if run.record.user_id == user_id and run.proc.returncode is None and run.holds_connection
         ]
 
-    def _tmp(self, recording_id: str, kind: str = "recording") -> Path:
+    def _tmp(self, recording_id: str, kind: str = "recording", part: int = 1) -> Path:
         # Hidden, so a library server watching the directory does not pick up a file in progress.
-        return self.root / f".{kind}-{recording_id}.part"
+        return self.root / f".{kind}-{recording_id}.part{'' if part == 1 else part}"
 
     async def _channel(self, recording: Recording) -> tuple[Any, Any, Channel]:
         parts = recording.channel_id.split(":", 2)
@@ -172,20 +204,19 @@ class Capture:
     def can_share_now(self, recording: Recording) -> bool:
         return self._proxy.can_tap_shared(recording.channel_id.removeprefix("ch:"))
 
-    async def start(self, recording: Recording) -> None:
-        if recording.id in self._runs:
-            return
+    async def _open(
+        self, recording: Recording, viewer: Viewer, out: Path
+    ) -> tuple[asyncio.subprocess.Process, Tap | None, CaptureSlot | None]:
+        """Start ffmpeg writing ``out``: fed from the channel's shared upstream, or on a connection of its own."""
         src, prov, channel = await self._channel(recording)
         target: StreamTarget = await prov.stream_for_channel(row_to_channel(channel))
-        viewer, record = self._tagged(recording, await self._owner(recording))
-        tmp = self._tmp(recording.id)
         tap = self._proxy.tap_shared(f"{src.id}:{channel.ext_id}", viewer)
         slot: CaptureSlot | None = None
         try:
             if tap is not None:
                 kind = tap.upstream.content_type.lower()
                 proc = await asyncio.create_subprocess_exec(
-                    *pipe_args(self.ffmpeg, tmp, mpegts="mp2t" in kind or "octet-stream" in kind),
+                    *pipe_args(self.ffmpeg, out, mpegts="mp2t" in kind or "octet-stream" in kind),
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
@@ -198,7 +229,7 @@ class Capture:
                         raise
                     raise SourceBusy(exc.message) from exc
                 proc = await asyncio.create_subprocess_exec(
-                    *url_args(self.ffmpeg, target.url, dict(target.headers), tmp, live=True),
+                    *url_args(self.ffmpeg, target.url, dict(target.headers), out, live=True),
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
@@ -209,18 +240,32 @@ class Capture:
             if slot is not None:
                 self._proxy.release_capture(slot)
             raise
-        run = _Run(recording.id, tmp, proc, viewer, record, tap=tap, slot=slot)
-        self._runs[recording.id] = run
+        return proc, tap, slot
+
+    def _attach(self, run: _Run) -> None:
+        """Wire a freshly opened part: the administrator's stop, and the feeder for a shared upstream."""
+        slot = run.slot
         if slot is not None:
             slot.stop = lambda: self._halt(run, "Stopped: an administrator stopped all streams.")
-        if tap is not None:
-            run.tasks.append(asyncio.create_task(self._feed(run, tap)))
+        if run.tap is not None:
+            run.feed = asyncio.create_task(self._feed(run, run.proc, run.tap))
+            run.tasks.append(run.feed)
+
+    async def start(self, recording: Recording) -> None:
+        if recording.id in self._runs:
+            return
+        viewer, record = self._tagged(recording, await self._owner(recording))
+        tmp = self._tmp(recording.id)
+        proc, tap, slot = await self._open(recording, viewer, tmp)
+        run = _Run(recording, tmp, proc, viewer, record, tap=tap, slot=slot)
+        self._runs[recording.id] = run
+        self._attach(run)
         run.tasks.append(asyncio.create_task(self._watch(run)))
         log.info("capture started", extra={"recording": recording.id, "shared": tap is not None})
 
-    async def _feed(self, run: _Run, tap: Tap) -> None:
+    async def _feed(self, run: _Run, proc: asyncio.subprocess.Process, tap: Tap) -> None:
         """Pipe the shared upstream's bytes into ffmpeg until the upstream ends, drops us, or the capture stops."""
-        stdin = run.proc.stdin
+        stdin = proc.stdin
         assert stdin is not None
         try:
             while True:
@@ -248,7 +293,15 @@ class Capture:
         return free < self.min_free_gb * 1024**3
 
     async def _watch(self, run: _Run) -> None:
-        """End the capture when free space runs low or the upstream dropped it; release what it holds at the end."""
+        """Watch each part until it ends; when the stream dropped (not a stop), go on in a new part."""
+        while True:
+            await self._watch_part(run)
+            # A recording that could not keep up with the stream would only fall behind again: that one ends.
+            if run.stopping or run.error is not None or not await self._resume(run):
+                return
+
+    async def _watch_part(self, run: _Run) -> None:
+        """End the part when free space runs low; release what it holds at the end."""
         waiting = asyncio.ensure_future(run.proc.wait())
         try:
             while not waiting.done():
@@ -256,18 +309,112 @@ class Capture:
                     await asyncio.wait_for(asyncio.shield(waiting), SPACE_CHECK_S)
                 if waiting.done() or run.stopping:
                     continue
-                note = None
                 if self._low_space():
                     note = f"Stopped: free space for recordings fell below {self.min_free_gb} GB."
-                elif run.tap is not None and run.tap.dropped:
-                    note = SLOW  # ffmpeg is not even reading: the feeder never saw the upstream let go
-                if note is not None:
                     run.tasks.append(asyncio.create_task(self._halt(run, note)))
+                elif run.tap is not None and run.tap.dropped:
+                    # ffmpeg is not even reading: the feeder never saw the upstream let go
+                    run.tasks.append(asyncio.create_task(self._halt(run, SLOW)))
             await waiting
         finally:
             if not waiting.done():
                 waiting.cancel()
             self._release(run)
+
+    def _end_part(self, run: _Run) -> None:
+        """Make the running part's ffmpeg finish its file (end of input, or interrupted)."""
+        if run.proc.returncode is not None:
+            return
+        if run.tap is not None:
+            run.tap.close()
+            if run.feed is not None:
+                run.feed.cancel()
+            if run.proc.stdin is not None:
+                with contextlib.suppress(Exception):
+                    run.proc.stdin.close()
+        else:
+            with contextlib.suppress(ProcessLookupError):
+                run.proc.send_signal(signal.SIGINT)
+
+    async def _resume(self, run: _Run) -> bool:
+        """The stream dropped mid-recording: wait, then capture on into a new part until it is back or stopped.
+
+        False when the capture is over: stopped meanwhile, the channel is gone, an administrator paused
+        playback, or free space ran out.
+        """
+        dropped_at = self._clock()
+        run.resuming = True
+        run.interruptions += 1
+        log.info("capture dropped, resuming", extra={"recording": run.recording_id, "code": run.proc.returncode})
+        try:
+            attempt = 0
+            while not run.stopping:
+                delay = RESUME_DELAYS_S[min(attempt, len(RESUME_DELAYS_S) - 1)]
+                attempt += 1
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(run.halted.wait(), delay)
+                if run.stopping:
+                    run.error = run.error or GONE
+                    return False
+                if self._low_space():
+                    run.error = f"Stopped: free space for recordings fell below {self.min_free_gb} GB."
+                    return False
+                out = self._tmp(run.recording_id, part=len(run.parts) + 2)
+                try:
+                    proc, tap, slot = await self._open(run.recording, run.viewer, out)
+                except SourceBusy:
+                    continue  # a viewer has the connection for now; keep asking
+                except ServiceError as exc:
+                    if exc.code in ("channel_gone", "playback_paused"):
+                        run.error = run.error or (
+                            "Stopped: an administrator stopped all streams."
+                            if exc.code == "playback_paused"
+                            else exc.message
+                        )
+                        return False
+                    continue
+                except Exception as exc:
+                    log.info("capture resume failed", extra={"recording": run.recording_id, "err": _name(exc)})
+                    continue
+                async with run.lock:
+                    if run.stopping:
+                        # Stopped while this part was opening: it never becomes part of the recording.
+                        await self._discard(proc, tap, slot, out)
+                        return False
+                    self._shelve(run)
+                    run.tmp, run.proc, run.tap, run.slot, run.feed = out, proc, tap, slot, None
+                    self._attach(run)
+                    run.lost_s += max(0.0, (self._clock() - dropped_at).total_seconds())
+                log.info("capture resumed", extra={"recording": run.recording_id, "part": len(run.parts) + 1})
+                return True
+            return False
+        finally:
+            run.resuming = False
+
+    def _shelve(self, run: _Run) -> None:
+        """Keep the finished part for joining, if it holds anything."""
+        try:
+            size = run.tmp.stat().st_size
+        except OSError:
+            return
+        if size > 0:
+            run.parts.append(run.tmp)
+        else:
+            run.tmp.unlink(missing_ok=True)
+
+    async def _discard(
+        self, proc: asyncio.subprocess.Process, tap: Tap | None, slot: CaptureSlot | None, out: Path
+    ) -> None:
+        if tap is not None:
+            tap.close()
+        if slot is not None:
+            self._proxy.release_capture(slot)
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(proc.wait(), KILL_TIMEOUT_S)
+        out.unlink(missing_ok=True)
 
     def _release(self, run: _Run) -> None:
         if run.tap is not None:
@@ -277,22 +424,14 @@ class Capture:
 
     # ------------------------------------------------------------------ stop
     async def _halt(self, run: _Run, error: str | None = None) -> None:
-        """Make ffmpeg finish its file and wait for it. Safe to call more than once."""
+        """Make ffmpeg finish its file and wait for it, and stop any resume. Safe to call more than once."""
         async with run.lock:
             run.stopping = True
+            run.halted.set()
             run.error = run.error or error
             proc = run.proc
             if proc.returncode is None:
-                if run.tap is not None:
-                    # End of input: the feeder (the first task) closes ffmpeg's stdin on its way out.
-                    run.tap.close()
-                    run.tasks[0].cancel()
-                    if proc.stdin is not None:
-                        with contextlib.suppress(Exception):
-                            proc.stdin.close()
-                else:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.send_signal(signal.SIGINT)
+                self._end_part(run)
                 try:
                     await asyncio.wait_for(proc.wait(), FINALIZE_TIMEOUT_S)
                 except TimeoutError:
@@ -312,17 +451,87 @@ class Capture:
         return f"The capture ended with an error (ffmpeg exit code {code})."
 
     async def stop(self, recording: Recording) -> CaptureResult:
-        """Finalise the capture, running or not, and report the file."""
+        """Finalise the capture, running or not, and report the file: its parts joined, if the stream dropped."""
         run = self._runs.pop(recording.id, None)
         error: str | None = None
-        if run is not None:
-            await self._halt(run)
-            await asyncio.gather(*run.tasks, return_exceptions=True)
-            error = run.error or self._exit_error(run)
-        tmp = run.tmp if run is not None else self._tmp(recording.id)
-        return self._keep(recording, tmp, error)
+        note: str | None = None
+        if run is None:
+            # A restart left parts behind: keep what was captured, in order.
+            parts = [p for p in self._leftover_parts(recording.id) if p.exists()]
+            return await self._keep_parts(recording, parts, None, None)
+        await self._halt(run)
+        await asyncio.gather(*run.tasks, return_exceptions=True)
+        error = run.error or self._exit_error(run)
+        if run.interruptions:
+            minutes = max(1, round(run.lost_s / 60))
+            times = "once" if run.interruptions == 1 else f"{run.interruptions} times"
+            note = f"The stream dropped {times}; about {minutes} min is missing."
+        self._shelve(run)
+        return await self._keep_parts(recording, run.parts, error, note)
 
-    def _keep(self, recording: Recording, tmp: Path, error: str | None) -> CaptureResult:
+    def _leftover_parts(self, recording_id: str) -> list[Path]:
+        first = self._tmp(recording_id)
+        rest = sorted(
+            self.root.glob(f".recording-{recording_id}.part[0-9]*"),
+            key=lambda p: int(p.name.rsplit(".part", 1)[1] or 1),
+        )
+        return [first, *[p for p in rest if p != first]]
+
+    async def _keep_parts(
+        self, recording: Recording, parts: list[Path], error: str | None, note: str | None
+    ) -> CaptureResult:
+        parts = [p for p in parts if p.exists() and p.stat().st_size > 0]
+        if not parts:
+            for p in self._leftover_parts(recording.id):
+                p.unlink(missing_ok=True)
+            return CaptureResult(error=error)
+        if len(parts) == 1:
+            result = self._keep(recording, parts[0], error)
+        else:
+            joined = self._tmp(recording.id, "joined")
+            if await self._join(parts, joined):
+                for p in parts:
+                    p.unlink(missing_ok=True)
+                result = self._keep(recording, joined, error)
+            else:
+                # Not joinable (a codec change mid-programme): the longest part is the recording,
+                # and the rest are kept beside it.
+                longest = max(parts, key=lambda p: p.stat().st_size)
+                result = self._keep(recording, longest, error)
+                for n, p in enumerate((p for p in parts if p != longest), start=2):
+                    self._keep(recording, p, None, part=n)
+                note = (note + " " if note else "") + "It is saved in parts that could not be joined."
+        return CaptureResult(path=result.path, size_bytes=result.size_bytes, error=result.error, note=note)
+
+    async def _join(self, parts: list[Path], out: Path) -> bool:
+        """Join a recording's parts, in order, into one Matroska file without converting them."""
+        listing = out.with_suffix(".txt")
+        listing.write_text("".join(f"file '{concat_quote(p)}'\n" for p in parts), encoding="utf-8")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *join_args(self.ffmpeg, listing, out),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                code = await asyncio.wait_for(proc.wait(), JOIN_TIMEOUT_S)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+                code = -1
+        except OSError:
+            code = -1
+        finally:
+            listing.unlink(missing_ok=True)
+        if code != 0 or not out.exists() or out.stat().st_size == 0:
+            out.unlink(missing_ok=True)
+            log.warning("recording parts not joined", extra={"parts": len(parts), "code": code})
+            return False
+        return True
+
+    def _keep(self, recording: Recording, tmp: Path, error: str | None, *, part: int | None = None) -> CaptureResult:
         """Move a finished temporary file to its name, never over a file that is already there."""
         try:
             size = tmp.stat().st_size
@@ -335,6 +544,8 @@ class Capture:
         wanted = (root / recording_filename(recording, self._tz)).resolve()
         if root not in wanted.parents:  # the name is sanitised; this is the last line, not the first
             wanted = root / f"{recording.id}.mkv"
+        if part is not None:
+            wanted = wanted.with_name(f"{wanted.stem} - part {part}{wanted.suffix}")
         try:
             wanted.parent.mkdir(parents=True, exist_ok=True)
             final, n = wanted, 2
