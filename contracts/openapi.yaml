@@ -1613,6 +1613,17 @@ components:
         rewind_at: {type: string, format: date-time, nullable: true, description: "Timezone-aware archive seek on a channel; mutually exclusive with catchup_programme_id."}
         recovery_generation: {type: string, nullable: true, description: "Web playback intent generation, captured once per deliberate Play or Retry and retained across automatic reconnects. Required for web clients."}
         replaces: {type: string, nullable: true, maxLength: 512, description: "The live channel (ch:…) this device is switching away from to another feed of the same game. Its stream on this server is stopped before the new one is resolved, instead of keeping the source's connection through its linger, when nobody else uses it (another viewer or device, a recording, a watch room, a multiview pair, a buffered session). For a browser explicitly switching canvas playback, or a TV switching between the file itself and its TV-compatible form, the same id releases that device’s previous stream, including VOD. Otherwise both ids must be different live channels."}
+        device:
+          nullable: true
+          description: "For android_tv playing a file itself: what this TV decodes. The descriptor's device_gaps then names what of the selected file it cannot play. Codec names: h264, hevc, vp9, av1, mpeg2, vc1, mpeg4, dolby_vision for video; aac, ac3, eac3, dts, dts_hd, truehd, flac, opus, mp3, vorbis, mp2, pcm for sound, decoded or passed through to a receiver."
+          allOf: [{$ref: '#/components/schemas/PlaybackDevice'}]
+    PlaybackDevice:
+      type: object
+      properties:
+        video_codecs: {type: array, maxItems: 32, items: {type: string, maxLength: 24}}
+        hevc_main10: {type: boolean, nullable: true, description: An HEVC decoder here takes 10-bit pictures.}
+        audio_codecs: {type: array, maxItems: 32, items: {type: string, maxLength: 24}}
+        hdr: {type: array, maxItems: 8, items: {type: string, maxLength: 24}, description: "What the display shows: dolby_vision, hdr10, hdr10_plus, hlg."}
     AlternateFeed:
       type: object
       required: [channel_id, channel_name, programme_id]
@@ -1728,6 +1739,7 @@ components:
         headers: { type: object, additionalProperties: {type: string} }
         live: {type: boolean, default: false}
         tv_compatible_available: {type: boolean, default: false, description: The TV can retry this file as H.264 and AAC if its decoder rejects direct playback.}
+        device_gaps: {type: array, items: {type: string, enum: [video_codec, hevc_10bit, dolby_vision, audio]}, description: "For a TV that sent device: what of this file it cannot play, judged from what the hub knows of the file (its probe, or the library server's details). video_codec: no decoder for the picture; hevc_10bit: a 10-bit HEVC picture and only an 8-bit decoder; dolby_vision: a Dolby Vision picture with no HDR10 or HLG base and no Dolby Vision decoder (it would play in the wrong colours); audio: not one sound track it decodes or passes through. With tv_compatible_available the TV asks for the converted form before it tries the file. Empty when nothing is known against it."}
         tv_hevc_available: {type: boolean, description: "The server can convert this file to HEVC for a TV that asks (PlaybackRequest.video_hevc): the 2160 quality, and HDR kept at every quality. Said with the file itself and with its converted form."}
         buffer_available: {type: boolean, default: false}
         archive_start: {type: string, format: date-time, nullable: true}

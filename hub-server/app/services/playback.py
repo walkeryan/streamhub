@@ -46,7 +46,7 @@ from app.domain.ports import (
 )
 from app.infra.crypto import Crypto
 from app.infra.models import Channel, Profile, Source, Title
-from app.services import ids
+from app.services import device_fit, ids
 from app.services.audio_selection import (
     audio_info,
     default_track,
@@ -647,6 +647,17 @@ class PlaybackResolver:
                 video_hevc=video_hevc,
             )
         raise NotFound("unknown id")
+
+    async def device_gaps(self, variant_id: str, device: dict[str, Any]) -> list[str]:
+        """What of a selected library file a TV cannot play, by what it says it decodes (``device_fit``)."""
+        try:
+            h = ids.parse(variant_id)
+        except ValueError:
+            return []
+        if h.scheme != "lib":
+            return []
+        row = await self._catalog.title_row(h.a, h.b)
+        return device_fit.gaps(row.extra, device) if row is not None else []
 
     # ------------------------------------------------------------------ media probe
     def _probe_applies(self, src: Source, target: StreamTarget) -> bool:

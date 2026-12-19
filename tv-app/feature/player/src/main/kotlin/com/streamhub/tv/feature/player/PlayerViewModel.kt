@@ -437,17 +437,9 @@ class PlayerViewModel @Inject constructor(
                     request != null && !request.preferHls && !currentStopped && seat == null) {
                     // Retry the file the server actually selected (including the exact episode), at the
                     // remembered cap when it offers that one. From here on its uncapped stream is the converted one.
-                    val key = titleKey(descriptor)
-                    convertedOnly = key
-                    capAppliedFor = key
                     // HEVC stays named unless it may be what the decoder refused: a Dolby Vision picture or the
                     // sound refused leaves a TV that plays 4K HDR its 4K rows and its HDR.
-                    if (player.state.value.incompatibleHevc) hevcRefused = key
-                    val source = sourceOf(descriptor)
-                    val rowsOnly = rowsOnly(key)
-                    val caps = QualityPolicy.caps(source, convertedOnly = !rowsOnly, fourK = fourK(descriptor, source))
-                    val cap = QualityPolicy.wanted(_state.value.quality, caps) ?: QualityPolicy.unrowed(caps, rowsOnly)
-                    currentRequest = QualityRequests.converted(request, descriptor, cap, hevc = tvHevc(key))
+                    currentRequest = convertedInstead(request, descriptor, hevcRefusedToo = player.state.value.incompatibleHevc)
                     retry()
                 }
             }
@@ -607,6 +599,17 @@ class PlayerViewModel @Inject constructor(
         // A room runs on the room clock: no private timeshift buffer, and it starts where the room is.
         val inRoom = seat != null
         val d = if (inRoom) descriptor.copy(bufferAvailable = false) else descriptor
+        val asked = currentRequest
+        if (!inRoom && asked != null && DeviceGaps.convertFirst(d, asked)) {
+            // The server says this TV cannot play the file (no decoder for the picture or any of its sound,
+            // or a Dolby Vision picture it would show in the wrong colours): the converted form, without
+            // trying the file first.
+            val converted = convertedInstead(asked, d, hevcRefusedToo = DeviceGaps.hevcRefused(d))
+            currentRequest = converted
+            val fresh = coordinator.resolveAgain(positioned(converted, startPositionMs ?: d.resumePositionMs.takeIf { it > 0 }))
+            currentCoroutineContext().ensureActive()
+            return start(fresh, startPositionMs)
+        }
         releaseCurrentBuffer()
         if (d.mode == PlaybackMode.HANDOFF) {
             d.handoff?.let { launcher.launch(it) }; _exit.tryEmit(Unit); return
@@ -1881,6 +1884,23 @@ class PlayerViewModel @Inject constructor(
     // ---- Quality (QualityPolicy) ---------------------------------------------------------------
 
     private fun titleKey(d: PlaybackDescriptor): String = d.variantId ?: d.id
+
+    /**
+     * The request for the converted form of the file [descriptor] selected, in place of the file: from
+     * here on that title's uncapped stream is the converted one. [hevcRefusedToo]: the converted form
+     * is not to be HEVC either (this TV's HEVC decoder is what cannot take the picture).
+     */
+    private fun convertedInstead(request: PlaybackRequest, descriptor: PlaybackDescriptor, hevcRefusedToo: Boolean): PlaybackRequest {
+        val key = titleKey(descriptor)
+        convertedOnly = key
+        capAppliedFor = key
+        if (hevcRefusedToo) hevcRefused = key
+        val source = sourceOf(descriptor)
+        val rowsOnly = rowsOnly(key)
+        val caps = QualityPolicy.caps(source, convertedOnly = !rowsOnly, fourK = fourK(descriptor, source))
+        val cap = QualityPolicy.wanted(_state.value.quality, caps) ?: QualityPolicy.unrowed(caps, rowsOnly)
+        return QualityRequests.converted(request, descriptor, cap, hevc = tvHevc(key))
+    }
 
     /** [d]'s key; what Quality remembers per title (Auto's stalls, the file's height, the file's request) starts afresh when it is another title. */
     private fun qualityTitleOf(d: PlaybackDescriptor): String {

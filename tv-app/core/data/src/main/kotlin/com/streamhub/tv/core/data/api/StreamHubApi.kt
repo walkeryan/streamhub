@@ -349,7 +349,7 @@ class StreamHubApi @Inject constructor(
     }
 
     suspend fun resolve(req: PlaybackRequest): PlaybackDescriptor =
-        client.post(url("/playback/resolve")) { setBody(req) }.ok()
+        client.post(url("/playback/resolve")) { setBody(withDevice(req)) }.ok()
 
     suspend fun playbackGeneration():PlaybackGeneration=get("/playback/generation")
     suspend fun reserveMultiview(request:MultiviewRequest,owner:Session):MultiviewDescriptor {
@@ -520,3 +520,7 @@ class StreamHubApi @Inject constructor(
     suspend fun setTmdbKey(key: String) =
         client.put(url("/settings/tmdb_key")) { setBody(JsonObject(mapOf("api_key" to kotlinx.serialization.json.JsonPrimitive(key)))) }.unit()
 }
+
+/** [req] with this TV's decoders when it asks for the file itself (the server then names what it cannot play). */
+internal fun withDevice(req: PlaybackRequest, device: PlaybackDevice? = PlaybackDeviceProfile.current): PlaybackRequest =
+    if (device == null || req.device != null || req.preferHls || req.client != "android_tv" || req.previewOnly) req else req.copy(device = device)

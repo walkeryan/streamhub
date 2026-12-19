@@ -9,12 +9,20 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
+import com.streamhub.tv.core.data.model.PlaybackDeviceProfile
 import dagger.hilt.android.HiltAndroidApp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 
 @HiltAndroidApp
 class StreamHubApp : Application(), SingletonImageLoader.Factory {
+
+    override fun onCreate() {
+        super.onCreate()
+        // What this TV decodes goes with every request for a file, so the hub can say up front
+        // what of it would not play. Read off the main thread: the codec list can take a moment.
+        Thread({ PlaybackDeviceProfile.current = DeviceCapabilities.playbackDevice(this) }, "device-profile").start()
+    }
 
     /**
      * Coil 3 image loader: memory cache capped at 15 % of the app heap (2 GB sticks), 128 MB disk

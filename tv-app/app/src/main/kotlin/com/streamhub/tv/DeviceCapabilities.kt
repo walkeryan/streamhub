@@ -4,9 +4,11 @@ import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.view.Display
 import android.view.WindowManager
+import com.streamhub.tv.core.data.model.PlaybackDevice
 import com.streamhub.tv.shell.PlayerLink
 import com.streamhub.tv.shell.capabilitiesJson
 
@@ -24,6 +26,53 @@ object DeviceCapabilities {
         host = host,
         nativePlayback = nativePlayer,
     )
+
+    /**
+     * What the native player can play, by the hub's names, sent with each request for a file
+     * ([PlaybackDevice]): the video decoders, whether HEVC decodes 10-bit, and the sound this TV
+     * decodes, passes through to a receiver or (with the optional FFmpeg renderer) decodes in software.
+     */
+    fun playbackDevice(context: Context): PlaybackDevice? = runCatching {
+        val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
+        val video = decoders.flatMap { it.supportedTypes.toList() }.mapNotNull { PLAYER_VIDEO[it.lowercase()] }.distinct()
+        val main10 = decoders.any { codec ->
+            codec.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) } &&
+                runCatching {
+                    codec.getCapabilitiesForType("video/hevc").profileLevels.any {
+                        it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+                    }
+                }.getOrDefault(false)
+        }
+        val decoded = decoders.flatMap { it.supportedTypes.toList() }.mapNotNull { AUDIO[it.lowercase()] }
+        val passed = runCatching { passthrough(context) }.getOrDefault(emptyList()).map { if (it == "dts_hd") "dts" else it }
+        val software = if (softwareAudio()) SOFTWARE_AUDIO else emptyList()
+        PlaybackDevice(
+            videoCodecs = video,
+            hevcMain10 = if ("hevc" in video) main10 else null,
+            audioCodecs = (decoded + passed + software).distinct(),
+            hdr = runCatching { hdr(context) }.getOrDefault(emptyList()),
+        )
+    }.getOrNull()
+
+    /** The FFmpeg audio renderer is in this build (see SoftwareAudioRenderersFactory): it decodes the sound nothing else on the TV can. */
+    private fun softwareAudio(): Boolean =
+        runCatching { Class.forName("io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer") }.isSuccess
+
+    private val PLAYER_VIDEO = mapOf(
+        "video/avc" to "h264", "video/hevc" to "hevc", "video/x-vnd.on2.vp9" to "vp9", "video/av01" to "av1",
+        "video/dolby-vision" to "dolby_vision", "video/mpeg2" to "mpeg2", "video/wvc1" to "vc1", "video/x-ms-wmv" to "vc1",
+        "video/mp4v-es" to "mpeg4",
+    )
+
+    private val AUDIO = mapOf(
+        "audio/mp4a-latm" to "aac", "audio/ac3" to "ac3", "audio/eac3" to "eac3", "audio/eac3-joc" to "eac3",
+        "audio/vnd.dts" to "dts", "audio/vnd.dts.hd" to "dts", "audio/true-hd" to "truehd", "audio/flac" to "flac",
+        "audio/opus" to "opus", "audio/mpeg" to "mp3", "audio/vorbis" to "vorbis", "audio/mpeg-l2" to "mp2", "audio/raw" to "pcm",
+    )
+
+    private val SOFTWARE_AUDIO = listOf("aac", "ac3", "eac3", "dts", "truehd", "flac", "opus", "mp3", "vorbis", "mp2", "pcm")
 
     @Suppress("DEPRECATION")
     private fun hdr(context: Context): List<String> {

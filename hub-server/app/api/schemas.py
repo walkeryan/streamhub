@@ -736,6 +736,15 @@ class SearchResults(_M):
     attribution: str
 
 
+class PlaybackDevice(_M):
+    """What a TV decodes, sent with each request so the hub can say what of a file it cannot play."""
+
+    video_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    hevc_main10: bool | None = None
+    audio_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    hdr: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=8)
+
+
 class PlaybackRequest(_M):
     preview_only: bool = False
     id: str
@@ -760,6 +769,8 @@ class PlaybackRequest(_M):
     # The live channel this device is switching away from (another feed of the same game): its stream
     # here is stopped at once when nobody else uses it, instead of keeping the source's connection.
     replaces: str | None = Field(default=None, max_length=512)
+    # A TV playing a file itself: what it decodes (see PlaybackDescriptor.device_gaps).
+    device: PlaybackDevice | None = None
 
 
 class AlternateFeed(_M):
@@ -947,6 +958,7 @@ class PlaybackDescriptor(_M):
     headers: dict[str, str] = Field(default_factory=dict)
     live: bool = False
     tv_compatible_available: bool = False
+    device_gaps: list[str] = Field(default_factory=list)
     tv_hevc_available: bool = False
     buffer_available: bool = False
     archive_start: datetime | None = None

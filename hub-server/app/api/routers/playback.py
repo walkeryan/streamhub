@@ -87,6 +87,9 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         video_hevc=body.video_hevc,
     )
     c.proxy.ensure_running(generation)
+    if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):
+        # The TV playing the file itself: what it cannot play of it, so it asks for the converted form first.
+        result["device_gaps"] = await c.playback.device_gaps(result["variant_id"], body.device.model_dump())
     result["buffer_available"] = False
     if c.proxy.dvr.enabled and result.get("mode") == "hls" and result.get("live") and body.id.startswith("ch:"):
         result["buffer_available"] = not body.preview_only

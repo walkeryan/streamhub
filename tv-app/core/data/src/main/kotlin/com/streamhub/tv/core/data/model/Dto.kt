@@ -642,7 +642,32 @@ data class PlaybackRequest(
      */
     val replaces: String? = null,
     @kotlinx.serialization.Transient val bufferAt: String? = null,
+    /**
+     * What this TV decodes, sent with requests for the file itself: the server answers with
+     * [PlaybackDescriptor.deviceGaps]. Left out when unknown and with [preferHls].
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val device: PlaybackDevice? = null,
 )
+
+/**
+ * What a TV decodes, by the hub's names: video `h264`, `hevc`, `vp9`, `av1`, `mpeg2`, `vc1`, `mpeg4`,
+ * `dolby_vision`; sound `aac`, `ac3`, `eac3`, `dts`, `truehd`, `flac`, `opus`, `mp3`, `vorbis`, `mp2`,
+ * `pcm` (decoded on the TV or passed through to a receiver). [hdr]: what the screen shows.
+ */
+@Serializable
+data class PlaybackDevice(
+    @SerialName("video_codecs") val videoCodecs: List<String> = emptyList(),
+    @SerialName("hevc_main10") val hevcMain10: Boolean? = null,
+    @SerialName("audio_codecs") val audioCodecs: List<String> = emptyList(),
+    val hdr: List<String> = emptyList(),
+)
+
+/** This TV's [PlaybackDevice], read from the platform once at start; null until then (and in tests). */
+object PlaybackDeviceProfile {
+    @Volatile var current: PlaybackDevice? = null
+}
 
 @Serializable
 enum class PlaybackMode {
@@ -693,6 +718,12 @@ data class PlaybackDescriptor(
     @SerialName("tv_compatible_available") val tvCompatibleAvailable: Boolean = false,
     /** The server can encode HEVC: with a TV that decodes it at that size, the 4K qualities can be had. */
     @SerialName("tv_hevc_available") val tvHevcAvailable: Boolean = false,
+    /**
+     * Of the file itself, what this TV cannot play by what it said it decodes ([PlaybackRequest.device]):
+     * `video_codec`, `hevc_10bit`, `dolby_vision`, `audio`. With [tvCompatibleAvailable] the player
+     * asks for the converted form before it tries the file.
+     */
+    @SerialName("device_gaps") val deviceGaps: List<String> = emptyList(),
     @SerialName("buffer_available") val bufferAvailable: Boolean = false,
     @SerialName("preferred_audio_languages") val preferredAudioLanguages: List<String> = emptyList(),
     @SerialName("audio_language_required") val audioLanguageRequired: Boolean = false,
