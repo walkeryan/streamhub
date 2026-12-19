@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import urllib.request
 from typing import Any
 
 import httpx
 
+from app.infra.breaker import Breakers, CircuitOpen, GuardedClient
 from app.infra.logging import redact_url
 
 log = logging.getLogger(__name__)
@@ -16,21 +18,74 @@ DEFAULT_UA = "StreamHub/1.0 (+https://github.com/streamhub)"
 REDIRECTS = (301, 302, 303, 307, 308)
 
 
-def make_client(timeout: float | httpx.Timeout | None = 20.0, **kw: Any) -> httpx.AsyncClient:
+def make_client(
+    timeout: float | httpx.Timeout | None = 20.0, *, breakers: Breakers | None = None, **kw: Any
+) -> httpx.AsyncClient:
     """Build the shared outbound client.
 
     ``timeout`` may be a number (seconds; ``None`` = no limit) or a ready-made ``httpx.Timeout``,
-    which is used as-is. A plain number gets a 10 s connect timeout.
+    which is used as-is. A plain number gets a 10 s connect timeout. With ``breakers``, a host
+    that keeps failing is skipped for a while (see ``app.infra.breaker``).
     """
     headers = {"User-Agent": DEFAULT_UA}
     headers.update(kw.pop("headers", {}) or {})
     to = timeout if isinstance(timeout, httpx.Timeout) else httpx.Timeout(timeout, connect=10.0)
+    if breakers is not None:
+        return GuardedClient(timeout=to, follow_redirects=True, headers=headers, breakers=breakers, **kw)
     return httpx.AsyncClient(
         timeout=to,
         follow_redirects=True,
         headers=headers,
         **kw,
     )
+
+
+class _Borrowed(httpx.AsyncBaseTransport):
+    """The shared pool, lent to one client: closing the client leaves the pool open for the next."""
+
+    def __init__(self, pool: httpx.AsyncHTTPTransport) -> None:
+        self._pool = pool
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._pool.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        return None
+
+
+# Options that change how connections are made; a client given any of these gets its own pool.
+_OWN_POOL = frozenset({"transport", "mounts", "verify", "cert", "http1", "http2", "limits", "proxy", "trust_env"})
+
+
+class Outbound:
+    """Every outbound client the hub makes: one connection pool, and one breaker per upstream host.
+
+    Adapters still open a client per call (``async with ctx.http_factory(...)``), but the clients
+    share kept-alive connections instead of each paying for a new connection and TLS handshake,
+    and a host that keeps failing is skipped for all of them at once. When the environment sets a
+    proxy, each client keeps its own pool so httpx still routes it through the proxy.
+    """
+
+    def __init__(self, breakers: Breakers | None = None, *, pool: bool = True) -> None:
+        self.breakers = breakers or Breakers()
+        self._pool: httpx.AsyncHTTPTransport | None = None
+        if pool and not _env_proxies():
+            # Streams hold their connection for as long as someone watches, so the pool has no cap.
+            limits = httpx.Limits(max_connections=None, max_keepalive_connections=32, keepalive_expiry=30.0)
+            self._pool = httpx.AsyncHTTPTransport(limits=limits)
+
+    def client(self, timeout: float | httpx.Timeout | None = 20.0, **kw: Any) -> httpx.AsyncClient:
+        if self._pool is not None and not (kw.keys() & _OWN_POOL):
+            kw["transport"] = _Borrowed(self._pool)
+        return make_client(timeout, breakers=self.breakers, **kw)
+
+    async def aclose(self) -> None:
+        if self._pool is not None:
+            await self._pool.aclose()
+
+
+def _env_proxies() -> bool:
+    return any(k in ("http", "https", "all") for k in urllib.request.getproxies())
 
 
 async def request_with_retry(
@@ -49,7 +104,8 @@ async def request_with_retry(
         try:
             resp = await client.request(method, url, **kw)
         except httpx.TransportError as exc:
-            if attempt >= retries:
+            # A skipped host is skipped for every attempt; waiting out the backoff would only slow the page.
+            if attempt >= retries or isinstance(exc, CircuitOpen):
                 raise
             delay = backoff * (2**attempt)
             log.warning("http transport error, retrying", extra={"url": redact_url(url), "err": str(exc)})
