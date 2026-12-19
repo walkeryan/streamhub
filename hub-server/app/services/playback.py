@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, quote_plus
 
+from app.adapters.language.data import LANG_NAMES
 from app.adapters.language.inferrer import normalise_code
 from app.domain.entities import (
     IPTV_SOURCE_TYPES,
@@ -128,6 +129,9 @@ class StreamGrant:
     max_kbps: int | None = None
     hevc: str | None = None
     audio_track: int | None = None
+    # A TV's converted form of a file with several audio tracks: every track, each as (language, name),
+    # offered as alternative audio in the playlist (``audio_track`` is the one it starts with).
+    audio_renditions: list[list[str]] | None = None
     start_s: int = 0
     # The descriptor gave the client the film's length, so it can tell a stream that stopped short
     # from one that ended, and carry on from there (what a parked session relies on).
@@ -169,6 +173,25 @@ class WebVod:
     hdr: bool = False
     deep: bool = False
     dolby_only: bool = False
+    # Every audio track goes into the stream as an alternative (a TV's converted form; ``rendition_names``).
+    renditions: bool = False
+
+
+def rendition_names(tracks: list[dict[str, Any]]) -> list[list[str]]:
+    """Each audio track as (language, the name a player shows): its own title, else its language."""
+    out: list[list[str]] = []
+    for i, track in enumerate(tracks[:MAX_RENDITIONS]):
+        language = str(track.get("language") or "und")
+        title = str(track.get("title") or "").strip()[:40]
+        name = title or LANG_NAMES.get(language) or f"Track {i + 1}"
+        out.append([language, name])
+    return out
+
+
+def _renditions(raw: Any) -> list[list[str]] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    return [[str(r[0]), str(r[1])] for r in raw if isinstance(r, list) and len(r) == 2]
 
 
 @dataclass(slots=True)
@@ -197,6 +220,10 @@ def vod_start_s(position_ms: int | None, duration_ms: int | None) -> int:
     """Where a restart-at-offset session starts for a position: on the ``VOD_START_STEP_S`` grid."""
     start_s = max(0, int(position_ms or 0)) // 1000 // VOD_START_STEP_S * VOD_START_STEP_S
     return 0 if duration_ms and start_s * 1000 >= duration_ms else start_s
+
+
+# A converted stream carries at most this many audio tracks (each is encoded): more is not a film.
+MAX_RENDITIONS = 12
 
 
 class StreamTokens:
@@ -239,6 +266,7 @@ class StreamTokens:
                 "mb": grant.max_kbps,
                 "hv": grant.hevc,
                 "atr": grant.audio_track,
+                "ar": grant.audio_renditions,
                 "ss": grant.start_s,
                 "lk": grant.length_known,
                 "ti": grant.title,
@@ -285,6 +313,7 @@ class StreamTokens:
             max_kbps=d.get("mb"),
             hevc=d.get("hv"),
             audio_track=d.get("atr"),
+            audio_renditions=_renditions(d.get("ar")),
             start_s=int(d.get("ss") or 0),
             length_known=bool(d.get("lk")),
             title=d.get("ti"),
@@ -1299,6 +1328,9 @@ class PlaybackResolver:
             )
             if audio_track is not None:
                 vod.audio_track = audio_track
+            # Every language the file has, not only the one it starts in: the TV switches among them
+            # itself, as it does in the file.
+            vod.renditions = len(vod.tracks) > 1
             client = "android_tv"
         elif room is not None and self._room_shares(src, target):
             # One session for every member, whatever their client: planned as for a browser, opened
@@ -2048,6 +2080,7 @@ class PlaybackResolver:
                     max_kbps=plan.max_kbps if plan else None,
                     hevc=plan.hevc if plan else None,
                     audio_track=plan.audio_track if plan else None,
+                    audio_renditions=rendition_names(plan.tracks) if plan and plan.renditions else None,
                     start_s=plan.start_s if plan else 0,
                     length_known=bool(plan and plan.duration_ms),
                     title=shown,

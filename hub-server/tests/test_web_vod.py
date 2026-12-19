@@ -17,11 +17,11 @@ from sqlalchemy import select
 
 from app.domain.entities import CatalogItem, MediaKind
 from app.infra.models import Profile, Source, Title
-from app.proxy.stream_proxy import StreamProxy, VodPlan, vod_ffmpeg_attempts
+from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master, rendition_map, vod_ffmpeg_attempts
 from app.services import media_probe
 from app.services.audio_selection import audio_info, default_track, preferred_track, probe_tracks
 from app.services.media_probe import MediaProbe, cached_probe, ffprobe_args, parse_probe
-from app.services.playback import web_vod_plan
+from app.services.playback import rendition_names, web_vod_plan
 from app.services.sources import LAZY_GEN, item_row, upsert_titles
 from tests.conftest import Api
 
@@ -293,6 +293,57 @@ def test_copy_video_encodes_only_the_chosen_audio_track(tmp_path: Path) -> None:
     assert "-ss" not in start and "0:a:0?" in start
 
 
+def test_converted_form_keeps_every_audio_track_as_an_alternative(tmp_path: Path) -> None:
+    both = (("fra", "Français 5.1"), ("eng", "English"))
+    chain = attempts(tmp_path, video="transcode", hw="nvenc", codec="hevc", audio_track=1, audio_renditions=both)
+    assert [label for label, _ in chain] == ["nvenc+cuda", "nvenc", "libx264"]
+    for _, args in chain:
+        assert [args[i + 1] for i, a in enumerate(args) if a == "-map"] == ["0:V:0?", "0:a:0", "0:a:1"]
+        assert after(args, "-master_pl_name") == "master.m3u8"
+        assert after(args, "-var_stream_map") == (
+            "v:0,agroup:audio,name:index a:0,agroup:audio,language:fra,name:audio_0 "
+            "a:1,agroup:audio,language:eng,name:audio_1,default:yes"
+        )
+        assert after(args, "-hls_segment_filename") == str(tmp_path / "%v_%05d.ts")
+        assert args[-1] == str(tmp_path / "%v.m3u8")
+    # The picture's playlist keeps its name, which readiness, parking and the watchdog read.
+    assert rendition_map(VodPlan(video="transcode", audio_renditions=(("", "x"),))).startswith(
+        "v:0,agroup:audio,name:index "
+    )
+    # A track number past the list, or none, starts on the first; a language is never more than a code.
+    assert "language:und,name:audio_0,default:yes" in rendition_map(
+        VodPlan(video="transcode", audio_track=7, audio_renditions=(("", "x"), ("e n,g", "y")))
+    )
+    assert "language:eng,name:audio_1" in rendition_map(
+        VodPlan(video="transcode", audio_renditions=(("", "x"), ("e n,g", "y")))
+    )
+
+
+def test_master_playlist_names_each_track_as_the_file_does() -> None:
+    master = (
+        "#EXTM3U\n#EXT-X-VERSION:6\n"
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",DEFAULT=NO,LANGUAGE="fra",URI="audio_0.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_2",DEFAULT=YES,LANGUAGE="eng",URI="audio_1.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_3",DEFAULT=NO,LANGUAGE="eng",URI="audio_2.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=140800,AUDIO="group_audio"\nindex.m3u8\n'
+    )
+    named = named_master(master, ['Director "cut"', "English", "English"])
+    names = [line.split('NAME="', 1)[1].split('"', 1)[0] for line in named.splitlines() if "NAME=" in line]
+    # Quotes would end the attribute early; names in one group must differ.
+    assert names == ["Director cut", "English", "English 2"]
+    assert named.splitlines()[-1] == "index.m3u8" and 'URI="audio_1.m3u8"' in named
+
+
+def test_rendition_names_prefer_the_tracks_own_title() -> None:
+    tracks = [
+        {"index": 0, "language": "fra", "title": "Français 5.1"},
+        {"index": 1, "language": "eng", "title": None},
+        {"index": 2, "language": "und", "title": "  "},
+    ]
+    assert rendition_names(tracks) == [["fra", "Français 5.1"], ["eng", "English"], ["und", "Track 3"]]
+    assert len(rendition_names([{"language": "eng"}] * 20)) == 12
+
+
 def test_nvenc_transcode_falls_back_to_software_decode_then_libx264(tmp_path: Path) -> None:
     chain = attempts(tmp_path, video="transcode", hw="nvenc", codec="hevc", width=3840)
     assert [label for label, _ in chain] == ["nvenc+cuda", "nvenc", "libx264"]
@@ -495,6 +546,8 @@ async def test_selected_plex_tv_file_retries_with_compatible_video_and_keeps_aud
         0,
         1080 if probe_available else None,
     )
+    # Every language the file has stays in the converted form, the chosen one first to play.
+    assert g.audio_renditions == ([["fra", "French"], ["eng", "English"]] if probe_available else None)
     await add_film(api)
     rejected = await api.post(
         "/playback/resolve",
@@ -576,6 +629,67 @@ async def test_hls_session_is_keyed_by_audio_track_and_start(api: Api, spawned: 
     assert "0:a:0?" in args and args[args.index("-ss") + 1] == "600"
     # The viewer's previous session is replaced at once; it does not wait out the switch grace.
     assert first.stopped and len(api.c.proxy._hls) == 1 and not second.stopped
+    await api.c.proxy.shutdown()
+
+
+async def test_tv_converted_form_serves_every_audio_track_under_a_master_playlist(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.accept_disclaimer()
+    key = "lib:library:7"
+    async with api.c.db.session() as session:
+        config = api.c.crypto.encrypt_json({"server_url": MANAGER, "token": "fixture"})
+        session.add(Source(id="library", type="plex", name="Library", config_enc=config))
+        session.add(
+            Title(
+                source_id="library",
+                ext_id="7",
+                kind="movie",
+                title="The Mill",
+                extra={"part_key": "/library/parts/7/file.mkv", "container": "mkv"},
+            )
+        )
+        await session.commit()
+    api.c.playback.probe = FakeProbe(probe())
+    runs: list[list[str]] = []
+
+    async def spawn(*args: Any, **kwargs: Any) -> Process:
+        # What ffmpeg writes for ``rendition_map``: the picture, each sound and the master joining them.
+        runs.append(list(args))
+        out = Path(args[-1]).parent
+        media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\n{0}_00000.ts\n"
+        for name in ("index", "audio_0", "audio_1"):
+            (out / f"{name}.m3u8").write_text(media.format(name))
+        (out / "master.m3u8").write_text(
+            "#EXTM3U\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",DEFAULT=NO,LANGUAGE="fra",URI="audio_0.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_2",DEFAULT=YES,LANGUAGE="eng",URI="audio_1.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=140800,AUDIO="group_audio"\nindex.m3u8\n'
+        )
+        (out / "audio_1_00000.ts").write_bytes(b"\x47" * 188)
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    request = {"id": key, "client": "android_tv", "variant_id": key, "source_id": "library"}
+    d = (await api.post("/playback/resolve", json={**request, "prefer_hls": True, "replaces": key})).json()
+    response = await api.client.get(local(d["url"]))
+    assert response.status_code == 200, response.text
+    [args] = runs
+    assert [args[i + 1] for i, a in enumerate(args) if a == "-map"] == ["0:V:0?", "0:a:0", "0:a:1"]
+    lines = response.text.splitlines()
+    base = local(d["url"]).removesuffix("index.m3u8") + "hls/"
+    media = [line for line in lines if line.startswith("#EXT-X-MEDIA")]
+    assert ['NAME="French"' in media[0], 'NAME="English"' in media[1]] == [True, True]
+    assert all(f'URI="{base}' in line for line in media) and lines[-1].startswith(base)
+    assert lines[-1].endswith("/index.m3u8")
+    # Each playlist under it begins at its first segment, as the single playlist does, and is never cached.
+    sound = media[1].split('URI="', 1)[1].split('"', 1)[0]
+    track = await api.client.get(sound)
+    assert track.status_code == 200 and track.headers["cache-control"] == "no-cache"
+    assert track.text.splitlines()[:2] == ["#EXTM3U", "#EXT-X-START:TIME-OFFSET=0"]
+    assert "audio_1_00000.ts" in track.text
+    segment = sound.rsplit("/", 1)[0] + "/audio_1_00000.ts"
+    assert (await api.client.get(segment)).content == b"\x47" * 188
     await api.c.proxy.shutdown()
 
 

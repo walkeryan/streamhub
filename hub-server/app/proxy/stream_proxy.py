@@ -418,6 +418,9 @@ class VodPlan:
     start_s: int = 0
     color_convert: bool = False
     family: str = ""  # sessions of one viewer for one file replace each other
+    # Every audio track as (language, name), each its own alternative audio playlist under a master
+    # playlist (``MASTER_PLAYLIST``); ``audio_track`` is the default. Empty: one track, as before.
+    audio_renditions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -633,6 +636,50 @@ def ffmpeg_args(
     return args
 
 
+MASTER_PLAYLIST = "master.m3u8"
+AUDIO_GROUP = "audio"
+
+
+def _quoted(value: str) -> str:
+    """A value for a quoted playlist attribute: no quotes or line breaks, which would end it early."""
+    return "".join(ch for ch in value if ch not in '"\r\n') or "Track"
+
+
+def rendition_map(plan: VodPlan) -> str:
+    """ffmpeg's ``-var_stream_map`` for a plan's audio renditions: the video ``index`` (its playlist
+    stays ``index.m3u8``, which the rest of the session reads) and one ``audio_N`` per track."""
+    default = plan.audio_track if plan.audio_track is not None and plan.audio_track < len(plan.audio_renditions) else 0
+    parts = [f"v:0,agroup:{AUDIO_GROUP},name:index"]
+    for i, (language, _name) in enumerate(plan.audio_renditions):
+        lang = "".join(ch for ch in language if ch.isalnum())[:8] or "und"
+        flag = ",default:yes" if i == default else ""
+        parts.append(f"a:{i},agroup:{AUDIO_GROUP},language:{lang},name:audio_{i}{flag}")
+    return " ".join(parts)
+
+
+def named_master(text: str, plan_names: list[str]) -> str:
+    """ffmpeg's master playlist with each audio rendition given its track's name (ffmpeg writes ``audio_N``)."""
+
+    names: list[str] = []
+    for name in plan_names:
+        # A group's names must differ: two tracks both called "English" become "English" and "English 2".
+        unique, n = _quoted(name), 1
+        while unique in names:
+            n += 1
+            unique = f"{_quoted(name)} {n}"
+        names.append(unique)
+
+    def rename(line: str) -> str:
+        if not line.startswith("#EXT-X-MEDIA:") or "TYPE=AUDIO" not in line:
+            return line
+        uri = re.search(r'URI="audio_(\d+)\.m3u8"', line)
+        if uri is None or int(uri.group(1)) >= len(names):
+            return line
+        return re.sub(r'NAME="[^"]*"', f'NAME="{names[int(uri.group(1))]}"', line)
+
+    return "\n".join(rename(line) for line in text.splitlines())
+
+
 def vod_ffmpeg_attempts(
     ffmpeg: str, url: str, headers: dict[str, str], outdir: Path, plan: VodPlan, *, vaapi_device: str
 ) -> list[tuple[str, list[str]]]:
@@ -649,26 +696,24 @@ def vod_ffmpeg_attempts(
         # Faster than playback so seeking a little ahead is free, yet bounded: unthrottled, a remux
         # would pull the whole film from the source and onto disk within minutes.
         args += ["-readrate", VOD_READRATE, "-readrate_initial_burst", VOD_BURST_S]
-        # "V" skips cover art; one audio track only, since the browser is given no way to switch.
-        args += ["-fflags", "+genpts", "-i", url, "-map", "0:V:0?", "-map", f"0:a:{plan.audio_track or 0}?"]
+        # "V" skips cover art. A browser gets one audio track, since it is given no way to switch; a
+        # TV's converted form gets them all, as alternative audio (``rendition_map``).
+        args += ["-fflags", "+genpts", "-i", url, "-map", "0:V:0?"]
+        if plan.audio_renditions:
+            for i in range(len(plan.audio_renditions)):
+                args += ["-map", f"0:a:{i}"]
+        else:
+            args += ["-map", f"0:a:{plan.audio_track or 0}?"]
         args += video
         args += ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]
-        return [
-            *args,
-            "-f",
-            "hls",
-            "-hls_time",
-            str(VOD_SEGMENT_S),
-            "-hls_list_size",
-            "0",
-            "-hls_playlist_type",
-            "event",
-            "-hls_flags",
-            "independent_segments",
-            "-hls_segment_filename",
-            str(outdir / "seg_%05d.ts"),
-            str(outdir / "index.m3u8"),
-        ]
+        hls = ["-f", "hls", "-hls_time", str(VOD_SEGMENT_S), "-hls_list_size", "0", "-hls_playlist_type", "event"]
+        hls += ["-hls_flags", "independent_segments"]
+        if plan.audio_renditions:
+            hls += ["-master_pl_name", MASTER_PLAYLIST, "-var_stream_map", rendition_map(plan)]
+            hls += ["-hls_segment_filename", str(outdir / "%v_%05d.ts"), str(outdir / "%v.m3u8")]
+        else:
+            hls += ["-hls_segment_filename", str(outdir / "seg_%05d.ts"), str(outdir / "index.m3u8")]
+        return [*args, *hls]
 
     if plan.video == "copy":
         return [("copy", command([], ["-c:v", "copy"]))]
@@ -1857,7 +1902,10 @@ class StreamProxy:
                     raise ConnectionError("HLS session stopped")
                 sess = current
             sess.last_access = self._clock()  # An outstanding startup request is active.
-            if playlist.exists() and "#EXTINF" in playlist.read_text(errors="ignore"):
+            # With every audio track (``rendition_map``) ``index.m3u8`` is the picture alone: the
+            # master playlist that joins it to the sound is what a player is given.
+            joined = vod is None or not vod.audio_renditions or (sess.workdir / MASTER_PLAYLIST).exists()
+            if joined and playlist.exists() and "#EXTINF" in playlist.read_text(errors="ignore"):
                 return sess
             if sess.proc.returncode is not None:
                 code = sess.proc.returncode
