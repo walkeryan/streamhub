@@ -268,8 +268,28 @@ refuses anyone.
 - `home_networks` (Settings) says which client addresses count as home. An overlay network's range is in the
   defaults (`100.64.0.0/10`); remove it there if devices on the overlay should count as remote.
 
-To check: sign in as a user without `remote.access` from outside; every call but `GET /auth/me` should answer 403
-`remote_access_denied`, and that user's row in the session list should show the outside address.
+**Check it from Settings, Remote access.** Enter the address you open StreamHub at from outside (the `public_url`
+setting) and press Check. `POST /api/v1/settings/remote_access/check` (`system.manage`, `services/remote_check.py`) has
+the hub ask itself through that address, and nowhere else, everything a player away from home depends on, and answers
+each with `ok`, `warning`, `problem` or `skipped`, what it found and the fix:
+
+| check | what it asks |
+|---|---|
+| `public_url` | an address is set, and it is `https://` (unset: the https address the administrator's browser is using is offered) |
+| `reachable` | `GET /api/v1/health` answers there within 5 s, without a redirect, and it is this hub: a probe carrying a one-time nonce the hub made arrives at `/api/v1/remote_access/probe/{nonce}`. A warning when it came back from a home address (the public name resolves to the proxy at home, so this proves nothing about the outside) |
+| `client_address` | the probe came through a proxy listed in `FORWARDED_ALLOW_IPS` that named the client in `X-Forwarded-For`, so client addresses and `remote.access` are real |
+| `https` | the proxy sent `X-Forwarded-Proto: https` |
+| `trusted_proxies` | `FORWARDED_ALLOW_IPS` is not `*` |
+| `websocket` | a WebSocket upgrade to `/api/v1/remote_access/probe/{nonce}/ws` gets through (watch rooms need it) |
+| `throughput` | an 8 MB test download (`/api/v1/remote_access/probe/{nonce}/payload`, served once a check) comes back whole, unbuffered and in at most 20 s; the rough Mbps is in the answer. StreamHub puts no cap on it: the limit is the home connection's upload speed |
+| `overlay` | whether `100.64.0.0/10` (Tailscale, Headscale, NetBird) counts as home |
+
+The probe routes need no sign-in, answer only the running check's nonce and are rate limited; one check runs at a time.
+Settings, Remote access also has copy-paste configuration for Caddy, nginx, Traefik and Cloudflare Tunnel. The check
+runs from the hub, so it cannot stand in for a device that is really outside: if it warns that the way back was
+through home, open the address on a phone with Wi-Fi off. By hand: sign in as a user without `remote.access` from
+outside; every call but `GET /auth/me` should answer 403 `remote_access_denied`, and that user's row in the session
+list should show the outside address.
 
 ## TV app release manifest
 
