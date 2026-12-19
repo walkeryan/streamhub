@@ -89,6 +89,7 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         video_hevc=body.video_hevc,
         screen_hdr=None if body.device is None or body.device.hdr is None else bool(body.device.hdr),
         device_audio=body.device.audio_codecs if body.device is not None else None,
+        burn_subtitle=body.burn_subtitle,
     )
     c.proxy.ensure_running(generation)
     if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):
@@ -602,6 +603,8 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
                 for index, lang, name, forced in g.subtitle_renditions or []
             ),
             audio_out=tuple(g.audio_out or ()),
+            burn_subtitle=g.burn_subtitle,
+            burn_hdr=g.burn_hdr,
         )
         # The quality is part of the key: output encoded for one is never served as another.
         variant = (
@@ -615,6 +618,8 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
             tracks += "+" + ".".join(how.replace("/", "c") or "st" for how in plan.audio_out)
         if plan.subtitle_tracks:
             tracks += f"+s{len(plan.subtitle_tracks)}"  # written in the film's own times (``-copyts``)
+        if plan.burn_subtitle is not None:
+            tracks += f"+b{plan.burn_subtitle}"  # a subtitle drawn into the picture is another picture
         key = f"{family}:vod:{variant}:{plan.hw}:{tracks}:{plan.start_s}:{quality}"
         return key, "none", plan
     if g.canvas:

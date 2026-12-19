@@ -774,6 +774,8 @@ class PlaybackRequest(_M):
     # the TV's HEVC decoder takes at 2160p ("main": 8-bit, "main10": 10-bit too).
     max_bitrate_kbps: int | None = Field(default=None, ge=300, le=80000)
     video_hevc: Literal["main", "main10"] | None = None
+    # The converted form only: a picture subtitle (``picture_subtitles``) to draw into the picture.
+    burn_subtitle: int | None = Field(default=None, ge=0, le=255)
     # The live channel this device is switching away from (another feed of the same game): its stream
     # here is stopped at once when nobody else uses it, instead of keeping the source's connection.
     replaces: str | None = Field(default=None, max_length=512)
@@ -861,6 +863,15 @@ class RewindCapability(_M):
     recording_enabled: bool = False
     granularity_seconds: int = 60
     reason: str
+
+
+class PictureSubtitle(_M):
+    """A subtitle that is pictures (PGS, VobSub): the converted form can draw it into the picture."""
+
+    number: int  # among the file's subtitles; ask for it as ``burn_subtitle``
+    language: str = "und"
+    name: str = ""
+    forced: bool = False
 
 
 class AudioTrack(_M):
@@ -952,6 +963,8 @@ class PlaybackDescriptor(_M):
     audio_tracks: list[AudioTrack] = Field(default_factory=list)
     audio_track: int | None = None
     start_position_ms: int | None = None
+    picture_subtitles: list[PictureSubtitle] = Field(default_factory=list)
+    burned_subtitle: int | None = None
     stream_epoch: int | None = None
     preferred_audio_languages: list[str] = Field(default_factory=list)
     audio_language_required: bool = True

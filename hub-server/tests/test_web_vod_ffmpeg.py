@@ -13,7 +13,8 @@ from app.proxy.hls_subtitles import subtitle_playlist, subtitle_segment, windows
 from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master
 from app.services.device_fit import converted_sound
 from app.services.media_probe import MediaProbe
-from app.services.playback import web_vod_plan
+from app.services.playback import picture_subtitle_names, web_vod_plan
+from tests.vobsub import write_vobsub
 
 FFMPEG = os.environ.get("STREAMHUB_TEST_FFMPEG") or shutil.which("ffmpeg")
 FFPROBE = os.environ.get("STREAMHUB_TEST_FFPROBE") or shutil.which("ffprobe")
@@ -224,5 +225,57 @@ async def test_real_converted_form_serves_text_subtitles_in_step_with_the_pictur
         out, _ = await first.communicate()
         assert 2.5 < float(out.decode().split()[0].strip(",")) < 3.5
         assert "sub_0_00000.vtt" in subtitle_playlist(index, 0)
+    finally:
+        await proxy.shutdown()
+
+
+async def _brightness(ffmpeg: str, playlist: Path, at_s: float) -> float:
+    """How bright the strip where the subtitle is drawn is, at ``at_s`` into the stream (0 black, 255 white)."""
+    grab = await asyncio.create_subprocess_exec(
+        ffmpeg,
+        *("-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(playlist), "-ss", str(at_s)),
+        *("-frames:v", "1", "-vf", "crop=200:30:60:140,format=gray", "-f", "rawvideo", "-"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    out, _ = await grab.communicate()
+    assert out
+    return sum(out) / len(out)
+
+
+async def test_real_converted_form_draws_a_dvd_subtitle_into_the_picture(tmp_path: Path) -> None:
+    assert FFMPEG and FFPROBE
+    # A white box from 1 s to 2.5 s on a DVD's 720x480 canvas, over a black 320x180 picture.
+    idx = write_vobsub(tmp_path / "subs", at_s=1.0, show_s=1.5, box=(260, 380, 200, 40))
+    clip = tmp_path / "film.mkv"
+    generated = await asyncio.create_subprocess_exec(
+        FFMPEG,
+        *("-hide_banner", "-loglevel", "error", "-nostdin"),
+        *("-f", "lavfi", "-i", "color=c=black:size=320x180:rate=10"),
+        *("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"),
+        *("-i", str(idx)),
+        *("-t", "4", "-map", "0:v", "-map", "1:a", "-map", "2:s"),
+        *("-c:v", "mpeg4", "-c:a", "ac3", "-c:s", "copy"),
+        str(clip),
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await generated.communicate()
+    assert generated.returncode == 0, stderr.decode(errors="replace")
+    probe = MediaProbe(FFPROBE)
+    probe.available = True
+    found = await probe.run(str(clip), {})
+    assert found is not None
+    assert picture_subtitle_names(found["subtitles"]) == [[0, "eng", "English", False]]
+
+    proxy = StreamProxy(lambda **kwargs: None, tmp_path / "transcode", ffmpeg=FFMPEG)
+    plan = VodPlan(video="transcode", hw="none", codec="mpeg4", width=320, height=180, family="tv", burn_subtitle=0)
+    session = await proxy.hls_session("film", str(clip), {}, live=False, transcode="none", vod=plan)
+    try:
+        assert await asyncio.wait_for(session.proc.wait(), 60) == 0
+        playlist = session.workdir / "index.m3u8"
+        # Drawn only while it shows, and never waited on before its first line.
+        assert await _brightness(FFMPEG, playlist, 0.5) < 2
+        assert await _brightness(FFMPEG, playlist, 1.5) > 30
+        assert await _brightness(FFMPEG, playlist, 3.5) < 2
     finally:
         await proxy.shutdown()
