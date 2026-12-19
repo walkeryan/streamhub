@@ -594,11 +594,29 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], Process]]:
     async def spawn(*args: Any, **kwargs: Any) -> Process:
         proc = Process()
         runs.append((list(args), proc))
-        Path(args[-1]).write_text("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\nseg_00000.ts\n")
+        write_started(list(args))
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     return runs
+
+
+def write_started(args: list[str]) -> None:
+    """What ffmpeg writes once a session has started: a one-segment playlist, and for a stream with every
+    audio track (``-master_pl_name``) the picture's ``index.m3u8``, each sound's and the master joining them."""
+    media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\n{0}_00000.ts\n"
+    if "-master_pl_name" not in args:
+        Path(args[-1]).write_text(media.format("seg"))
+        return
+    out = Path(after(args, "-hls_segment_filename")).parent
+    names = [part.split("name:", 1)[1].split(",", 1)[0] for part in after(args, "-var_stream_map").split()]
+    for name in names:
+        (out / f"{name}.m3u8").write_text(media.format(name))
+    audio = [n for n in names if n != "index"]
+    lines = ["#EXTM3U"]
+    lines += [f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="{n}",URI="{n}.m3u8"' for n in audio]
+    lines += ['#EXT-X-STREAM-INF:BANDWIDTH=140800,AUDIO="group_audio"', "index.m3u8", ""]
+    (out / after(args, "-master_pl_name")).write_text("\n".join(lines))
 
 
 def local(url: str) -> str:

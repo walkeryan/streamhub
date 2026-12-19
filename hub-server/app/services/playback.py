@@ -181,13 +181,18 @@ class WebVod:
     subtitles: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _language_name(code: str) -> str | None:
+    """A language's name for a track label; none for "und", whose name ("Unknown") says nothing."""
+    return None if code == "und" else LANG_NAMES.get(code)
+
+
 def rendition_names(tracks: list[dict[str, Any]]) -> list[list[str]]:
     """Each audio track as (language, the name a player shows): its own title, else its language."""
     out: list[list[str]] = []
     for i, track in enumerate(tracks[:MAX_RENDITIONS]):
         language = str(track.get("language") or "und")
         title = str(track.get("title") or "").strip()[:40]
-        name = title or LANG_NAMES.get(language) or f"Track {i + 1}"
+        name = title or _language_name(language) or f"Track {i + 1}"
         out.append([language, name])
     return out
 
@@ -203,7 +208,7 @@ def subtitle_names(subtitles: list[dict[str, Any]]) -> list[list[Any]]:
         if str(sub.get("codec") or "").lower() not in TEXT_SUBTITLES:
             continue
         language = str(sub.get("language") or "und")
-        name = str(sub.get("title") or "").strip()[:40] or LANG_NAMES.get(language) or f"Subtitles {len(out) + 1}"
+        name = str(sub.get("title") or "").strip()[:40] or _language_name(language) or f"Subtitles {len(out) + 1}"
         out.append([i, language, name, bool(sub.get("forced"))])
         if len(out) >= MAX_RENDITIONS:
             break
