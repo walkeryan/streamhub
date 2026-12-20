@@ -47,6 +47,20 @@ test('tap plays here; long-press plays on another open browser, which this one t
         syncs.push(`${Date.now() - started}ms (took ${Math.round(request.timing().responseEnd)}ms) sent ack=${sent?.ack ?? '-'} playing=${sent?.playback?.playing ?? '-'} -> last_ack=${answer?.session?.last_ack ?? '-'} command=${answer?.command ? `${answer.command.seq}:${answer.command.action}` : '-'}`)
       }).catch(() => syncs.push(`${Date.now() - started}ms answer unreadable`))
     })
+    // And what the remote asked the hub, and when (or whether) it heard back.
+    const remoteCall = (url: string) => url.includes('/cast/session') || url.endsWith('/cast/commands')
+    sender.on('request', (request) => {
+      if (remoteCall(request.url())) syncs.push(`${Date.now() - started}ms remote ${request.method()} ${new URL(request.url()).pathname.split('/cast/')[1]} sent`)
+    })
+    sender.on('requestfinished', (request) => {
+      if (!remoteCall(request.url())) return
+      void request.response().then((r) => r?.json()).then((answer: { seq?: number; session?: { last_ack?: number; playback?: { playing?: boolean } } | null } | undefined) => {
+        syncs.push(`${Date.now() - started}ms remote ${request.method()} answered${answer?.seq !== undefined ? ` seq=${answer.seq}` : ''}${answer?.session ? ` last_ack=${answer.session.last_ack} playing=${answer.session.playback?.playing}` : ''}`)
+      }).catch(() => syncs.push(`${Date.now() - started}ms remote answer unreadable`))
+    })
+    sender.on('requestfailed', (request) => {
+      if (remoteCall(request.url())) syncs.push(`${Date.now() - started}ms remote ${request.method()} failed: ${request.failure()?.errorText ?? 'unknown'}`)
+    })
     receiver.on('requestfailed', (request) => {
       if (request.url().endsWith('/cast/receiver/sync')) syncs.push(`${Date.now() - started}ms failed: ${request.failure()?.errorText ?? 'unknown'}`)
     })
@@ -89,6 +103,9 @@ test('tap plays here; long-press plays on another open browser, which this one t
     // The other browser plays it in its own player; this one stays where it was and becomes the remote.
     await expect(receiver).toHaveURL(new RegExp(`/play/${encodeURIComponent(FILM)}`), { timeout: 15_000 })
     await expect.poll(() => receiverVideo(receiver).evaluate((v) => !(v as HTMLVideoElement).paused), { timeout: 20_000 }).toBe(true)
+    // The stand-in clip lasts six seconds, less than the steps below on a busy runner: a film would not end
+    // under them, so neither does the clip.
+    await receiverVideo(receiver).evaluate((v) => { (v as HTMLVideoElement).loop = true })
     await expect(sender).toHaveURL(new RegExp(`/title/${encodeURIComponent(FILM)}`))
     const remote = sender.getByTestId('play-on-remote')
     await expect(remote).toBeVisible()
@@ -114,7 +131,7 @@ test('tap plays here; long-press plays on another open browser, which this one t
     await sender.getByTestId('title-play').click()
     await expect(sender).toHaveURL(/\/play\//)
   } finally {
-    console.log(`receiver syncs, last 30:\n${syncs.slice(-30).join('\n')}`)
+    console.log(`receiver syncs and remote calls, last 60:\n${syncs.slice(-60).join('\n')}`)
     await phone.close()
     await laptop.close()
   }

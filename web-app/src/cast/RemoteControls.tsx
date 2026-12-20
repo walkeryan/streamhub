@@ -3,7 +3,7 @@ import { Icon } from '../components/Icon'
 import { Button } from '../components/ui'
 import { FocusGroup } from '../nav/Focusable'
 import { useUi } from '../store/ui'
-import { castRequest, sendCastCommand, setCastSession, useCastController, type CastSession } from './controller'
+import { CAST_REQUEST_TIMEOUT_MS, castRequest, sendCastCommand, setCastSession, useCastController, within, type CastSession } from './controller'
 
 const clock = (ms: number) => {
   const sec = Math.floor(Math.max(0, ms) / 1000)
@@ -31,7 +31,9 @@ export function RemoteControls() {
     const abort = new AbortController()
     const poll = async () => {
       try {
-        const state = await castRequest<{ session: CastSession | null }>('session', 'GET', undefined, abort.signal)
+        // A poll that never answers would stop the remote hearing that its command was done: give it up and poll again.
+        const limit = within(abort.signal, CAST_REQUEST_TIMEOUT_MS)
+        const state = await castRequest<{ session: CastSession | null }>('session', 'GET', undefined, limit.signal).finally(limit.done)
         if (alive) setCastSession(state.session)
       } catch { /* the next poll tries again; a lasting failure ends the session at the hub */ }
       finally { if (alive) timer = window.setTimeout(() => void poll(), 1500) }
