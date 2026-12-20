@@ -33,7 +33,7 @@ from app.domain.entities import (
     WatchState,
 )
 from app.domain.ports import AdapterContext, CatalogSink
-from app.infra.http import request_with_retry
+from app.infra.http import json_body, request_with_retry
 from app.services.audio_selection import provider_audio_extra
 from app.services.video_quality import plex_av, plex_av_streams
 
@@ -218,7 +218,7 @@ class PlexSource:
         if resp.status_code == 401:
             raise PermissionError("plex unauthorized")
         resp.raise_for_status()
-        data = resp.json()
+        data = await json_body(resp)
         return data.get("MediaContainer") or {} if isinstance(data, dict) else {}
 
     async def test(self) -> TestResult:

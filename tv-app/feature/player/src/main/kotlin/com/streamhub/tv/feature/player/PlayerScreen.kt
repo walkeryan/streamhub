@@ -174,7 +174,11 @@ private class OkPress {
  *         (`back_minimises`, off by default: Back closes the player). [inPip] shows the picture alone
  */
 @Composable
-fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false) {
+fun PlayerScreen(
+    onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false,
+    /** "Split screen" in the control row: what is playing stays on while the viewer browses for a second picture. Null: no button. */
+    onTwoChannels: ((PaneTitle) -> Unit)? = null,
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     val playback = vm.player.state.collectAsStateWithLifecycle()
     val ps by remember(playback) { derivedStateOf { playback.value.indicators() } }
@@ -404,7 +408,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise, onTwoChannels), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
         }
         // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
         val origin = s.scrubOriginMs
@@ -576,11 +580,12 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
     )
 }
 
-private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: () -> Unit, onMinimise: (() -> Unit)?) = ControlsActions(
+private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: () -> Unit, onMinimise: (() -> Unit)?, onTwoChannels: ((PaneTitle) -> Unit)?) = ControlsActions(
     onClose = onExit,
     onScrub = vm::scrubBy,
     onLive = vm::goLive.takeIf { s.roomCode == null && s.live },
     onChannels = vm::openMiniList.takeIf { s.roomCode == null && s.live && s.channels.isNotEmpty() },
+    onTwoChannels = splitStart(s)?.let { start -> onTwoChannels?.let { open -> { open(start) } } },
     onTogglePlay = vm::togglePlayPause,
     onBack10 = { vm.scrubBy(-PlayerKeyMap.SEEK_STEP_MS) },
     onForward30 = { vm.scrubBy(PlayerKeyMap.MEDIA_SEEK_STEP_MS) },
@@ -680,9 +685,21 @@ private fun TrackPickerDialog(vm: PlayerViewModel, picker: TrackPicker, ps: Play
 
 private const val SUBTITLES_OFF = "off"
 
+/**
+ * What "Split screen" keeps on while the other picture is chosen, or null where it is not offered: in
+ * a room (a room is one picture for everyone) and in catch-up.
+ */
+internal fun splitStart(s: PlayerScreenState): PaneTitle? {
+    val d = s.descriptor ?: return null
+    if (s.roomCode != null || s.room != null || d.archiveStart != null) return null
+    if (!s.live) return PaneTitle(d.id, d.title, variantId = d.variantId)
+    val channel = s.channels.getOrNull(s.index)?.takeIf { it.id.startsWith("ch:") }
+    return if (channel != null) PaneTitle(channel.id, channel.name, channel.sourceId) else d.id.takeIf { it.startsWith("ch:") }?.let { PaneTitle(it, d.title) }
+}
+
 /** Channels in the live control row: compact channel list overlay; focus starts on the playing channel. */
 @Composable
-private fun MiniList(channels: List<Channel>, currentId: String?, onPick: (Channel) -> Unit) {
+internal fun MiniList(channels: List<Channel>, currentId: String?, onPick: (Channel) -> Unit) {
     val t = LocalThemeTokens.current
     val g = glass
     val startIdx = channels.indexOfFirst { it.id == currentId }.coerceAtLeast(0)

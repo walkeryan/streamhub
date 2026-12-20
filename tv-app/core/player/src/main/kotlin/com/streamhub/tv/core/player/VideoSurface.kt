@@ -41,7 +41,11 @@ enum class AspectMode(val label: String, val resizeMode: Int, val ratio: Float? 
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(player: StreamHubPlayer, modifier: Modifier = Modifier, aspect: AspectMode = AspectMode.FIT, captions: CaptionAppearance? = null) {
+fun VideoSurface(
+    player: StreamHubPlayer, modifier: Modifier = Modifier, aspect: AspectMode = AspectMode.FIT, captions: CaptionAppearance? = null,
+    /** This picture may lie over another one (the small picture of two): its surface is kept above the other's. */
+    onTop: Boolean = false,
+) {
     Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView(
             // A fixed shape is a box of that shape, centred, with the picture stretched to it.
@@ -54,6 +58,8 @@ fun VideoSurface(player: StreamHubPlayer, modifier: Modifier = Modifier, aspect:
                     isFocusableInTouchMode = false
                     keepScreenOn = player.exoPlayer.isPlaying
                     setKeepContentOnPlayerReset(true)
+                    // Decided before the surface is attached to the window; it cannot be changed after.
+                    if (onTop) (videoSurfaceView as? android.view.SurfaceView)?.setZOrderMediaOverlay(true)
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     this.player = player.exoPlayer
                     val awake = object : Player.Listener {

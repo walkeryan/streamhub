@@ -79,11 +79,25 @@ CLIENT_QUEUE = 256  # ~16 MB of backlog per client before it's dropped
 LINGER_S = 10.0
 MAX_BACKOFF = 15.0
 HLS_IDLE_S = 60.0
+# A running ffmpeg whose playlist hasn't changed for this long is stuck (a provider that stopped
+# sending without closing the connection): it is stopped, and the player's next request starts it again.
+HLS_STALL_S = 45.0
+# How long an upstream read may wait for a byte before the connection counts as stalled and is retried.
+UPSTREAM_READ_TIMEOUT_S = 30.0
+# The same for ffmpeg's own reads (-rw_timeout, in microseconds).
+FFMPEG_RW_TIMEOUT_US = "15000000"
+TRANSFER_TIMEOUT = httpx.Timeout(30.0, connect=10.0, read=UPSTREAM_READ_TIMEOUT_S)
 HLS_READY_TIMEOUT = 20.0
 HLS_SWITCH_GRACE_S = 5.0
 HLS_ADMISSION_WAIT_S = 5.0
 HLS_STOP_TIMEOUT_S = 0.5
 PAIR_TTL_S = 60.0
+# Segments a live playlist lists (2 s each); older ones are deleted.
+LIVE_SEGMENTS = 6
+# A pane of a pair is listed for longer. A source that opens with a burst of backlog rolls a short
+# list past its first segments before a player has fetched them, and a pane that falls out of the
+# list has no second connection to rejoin on: half a minute keeps it inside.
+PAIR_SEGMENTS = 15
 MAX_PAIR_LEASES = 16
 VOD_SEGMENT_S = 4
 VOD_READRATE = "2"
@@ -324,7 +338,9 @@ class SharedUpstream:
     async def _pump(self) -> None:
         attempt = 0
         try:
-            async with self._client_factory(timeout=None, headers=self.headers) as client:
+            # No overall limit on a live stream, but a read that waits too long is a stall: reconnect.
+            timeout = httpx.Timeout(None, connect=10.0, read=UPSTREAM_READ_TIMEOUT_S)
+            async with self._client_factory(timeout=timeout, headers=self.headers) as client:
                 while self._subs:
                     try:
                         async with client.stream("GET", self.url) as resp:
@@ -388,6 +404,7 @@ class HlsSession:
     lets_go: bool = False
     last_segment: float = field(default_factory=time.monotonic)
     parked: bool = False
+    started: float = field(default_factory=time.monotonic)
 
     @property
     def complete(self) -> bool:
@@ -469,6 +486,8 @@ def _upstream_args(url: str, headers: dict[str, str], *, live: bool = False) -> 
         if other:
             args += ["-headers", other]
     if url.startswith("http"):
+        # A read that waits longer than -rw_timeout is a network error, and network errors reconnect.
+        args += ["-rw_timeout", FFMPEG_RW_TIMEOUT_US, "-reconnect_on_network_error", "1"]
         args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
         # A manifest and each of its segments must end normally for the demuxer to advance.
         # Retry a clean EOF only on a known continuous transport stream.
@@ -588,6 +607,7 @@ def ffmpeg_args(
     vaapi_device: str,
     buffered: bool = False,
     segment_limit: int = MAX_SEGMENTS,
+    window: int = LIVE_SEGMENTS,
 ) -> list[str]:
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if transcode == "vaapi":
@@ -623,7 +643,7 @@ def ffmpeg_args(
         "-hls_time",
         "2",
         "-hls_list_size",
-        str(segment_limit) if buffered else "6" if live else "0",
+        str(segment_limit) if buffered else str(window) if live else "0",
         "-hls_flags",
         flags,
         "-hls_segment_filename",
@@ -792,6 +812,7 @@ class StreamProxy:
         # HLS sessions someone answers for while nobody polls them (a watch room's): never reaped as idle.
         self._kept: set[str] = set()
         self._captures: set[CaptureSlot] = set()
+        self.stalls = 0  # stuck sessions stopped by the sweep since start
 
     def ensure_running(self, generation: int | None = None) -> None:
         if self.paused or (generation is not None and generation != self.generation):
@@ -949,6 +970,15 @@ class StreamProxy:
                     await self._park_hls(key, sess)
                     if self._hls.get(key) is not sess:
                         continue
+                if running and not sess.parked and self._stalled(sess, now):
+                    log.warning(
+                        "stream stalled; stopping it so the next request starts it again",
+                        extra={"session": sess.sid, "label": sess.label, "source": sess.source_id},
+                    )
+                    self.stalls += 1
+                    await self._stop_hls(key, expected=sess)
+                    self._forget_pin(sess)
+                    continue
                 idle = VOD_DONE_IDLE_S if sess.complete else HLS_IDLE_S
                 if (
                     abandoned
@@ -961,6 +991,21 @@ class StreamProxy:
                 waiting = transfer.waiting_since
                 if transfer.lets_go and waiting is not None and now - waiting >= PAUSED_RELEASE_S:
                     await self._park_http(transfer)
+
+    @staticmethod
+    def _playlist_age(sess: HlsSession) -> float | None:
+        try:
+            return time.time() - (sess.workdir / "index.m3u8").stat().st_mtime
+        except OSError:
+            return None
+
+    def _stalled(self, sess: HlsSession, now: float) -> bool:
+        """ffmpeg is running but its playlist hasn't moved for ``HLS_STALL_S``. A playlist that never
+        appeared is the start-up wait's to judge (``HLS_READY_TIMEOUT``), not this one's."""
+        if now - sess.started < HLS_STALL_S:
+            return False
+        age = self._playlist_age(sess)
+        return age is not None and age >= HLS_STALL_S
 
     @property
     def stats(self) -> dict[str, Any]:
@@ -1444,7 +1489,7 @@ class StreamProxy:
                     return None  # the same player has asked for another part of the file since
                 self._admit_source(sess.source_id, max_connections)
                 asked = {**headers, "Range": f"bytes={first}-{'' if last is None else last}"}
-                sess.client = self._client_factory(timeout=httpx.Timeout(30.0, connect=10.0, read=None), headers=asked)
+                sess.client = self._client_factory(timeout=TRANSFER_TIMEOUT, headers=asked)
                 sess.response, sess.parked, sess.waiting_since = None, False, None
                 self._http.add(sess)
             resp = await self._open_http(sess, url, headers, pin_key)
@@ -1506,7 +1551,7 @@ class StreamProxy:
                 for previous in [s for s in self._http if s.pin_key == pin_key]:
                     await self._close_http(previous)
             self._admit_source(source_id, max_connections)
-            client = self._client_factory(timeout=httpx.Timeout(30.0, connect=10.0, read=None), headers=req_headers)
+            client = self._client_factory(timeout=TRANSFER_TIMEOUT, headers=req_headers)
             sess = HttpSession(client, asyncio.current_task(), source_id=source_id, viewer=viewer, pin_key=pin_key)
             self._http.add(sess)
         try:
@@ -1677,6 +1722,7 @@ class StreamProxy:
                 pin_key=pin_key,
                 lets_go=lets_go and family is not None,
                 last_segment=self._clock(),
+                started=self._clock(),
             )
             sess.stderr_task = asyncio.create_task(self._drain_hls_stderr(sess))
             self._hls[key] = sess
@@ -1776,6 +1822,7 @@ class StreamProxy:
                 vaapi_device=self.vaapi_device,
                 buffered=buffered,
                 segment_limit=WATCHED_SEGMENTS if self.dvr.watched_session else MAX_SEGMENTS,
+                window=PAIR_SEGMENTS if pair_lease_id else LIVE_SEGMENTS,
             )
             return [("", legacy)]
 

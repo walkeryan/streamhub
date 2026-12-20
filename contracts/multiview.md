@@ -11,7 +11,11 @@ Admission supports two distinct new live codec-copy HLS producers only. Direct,
 external-app, transcoded, archive, and DVR playback are unsupported. Both provider
 capacities must be known. Capacity one on a shared source rejects the whole pair
 without starting either stream. An already-active requested producer must be
-stopped before reserving a pair. No capacity values are changed by admission.
+stopped before reserving a pair; the requesting device's own ordinary stream of a
+requested channel (the channel it was watching when it asked for a second) is
+stopped by admission itself, as a feed switch's `replaces` is. A stream another
+device or viewer, a recording, a room or the buffer uses is not, and the pair is
+rejected with `source_busy`. No capacity values are changed by admission.
 
 The shared lock counts HLS producers, HTTP proxy requests (including playlists),
 shared-live upstreams, and pending pair reservations. Multiple ordinary viewers
@@ -33,6 +37,18 @@ and session. Release is idempotent and stops both producers. Startup failure,
 authorization failure, or Stop all streams releases both. Failed process termination
 retains the occupied slots and rejects further playback until cleanup succeeds.
 
+A pane's playlist lists the last 30 seconds (15 segments) rather than an ordinary
+live playlist's 12, and its address stays good while the lease is renewed: a pane
+that failed prepares the same address again; it never resolves alone.
+
 Local buffer recording is not offered for a pair. Ordinary playback and its existing
 DVR authorization remain separate. Production capacity remains unchanged; capacity
 two is covered only by synthetic tests, not a production playback acceptance test.
+
+## Pairs that are not two live channels
+
+The TV's split screen also shows a channel beside a film or an episode, or two
+titles. Those are not admitted here: each pane is an ordinary
+`POST /playback/resolve`, counted and limited like any other play (at most one
+of them holds a provider connection for a live channel). This endpoint stays
+for two live channels only and still answers `multiview_live_only` otherwise.

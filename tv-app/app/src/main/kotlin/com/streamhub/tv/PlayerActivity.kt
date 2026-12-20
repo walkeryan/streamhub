@@ -25,6 +25,9 @@ import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MiniPlayerCommand
+import com.streamhub.tv.feature.player.MultiviewHandoff
+import com.streamhub.tv.feature.player.MultiviewPick
+import com.streamhub.tv.feature.player.PaneTitle
 import com.streamhub.tv.feature.player.PlayerScreen
 import com.streamhub.tv.feature.player.PlayerViewModel
 import com.streamhub.tv.feature.player.miniPlayerInfo
@@ -91,7 +94,7 @@ class PlayerActivity : ComponentActivity() {
             val selected by themes.selectedThemeId.collectAsStateWithLifecycle(ThemeRepository.DEFAULT_THEME)
             val inPip by pip.collectAsStateWithLifecycle()
             StreamHubTheme(tokens = themes.tokens(selected)) {
-                PlayerScreen(onExit = ::close, vm = vm, onMinimise = if (pipSupported) ::minimise else null, inPip = inPip)
+                PlayerScreen(onExit = ::close, vm = vm, onMinimise = if (pipSupported) ::minimise else null, inPip = inPip, onTwoChannels = ::openTwoChannels)
             }
         }
         if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { setPictureInPictureParams(pipParams()) }
@@ -230,12 +233,28 @@ class PlayerActivity : ComponentActivity() {
         if (pip.value && !isChangingConfigurations) close()
     }
 
-    /** Stops playback and leaves; a player in a task of its own takes that task with it. */
+    /**
+     * "Split screen": this player closes and the app's browse comes back with a banner; what the viewer
+     * plays there next opens beside this title ([MultiviewPick], taken up by MainActivity). The stream is
+     * let go first (the coordinator stops the registered player), and a film keeps its place.
+     */
+    private fun openTwoChannels(first: PaneTitle) {
+        if (isFinishing || isInPictureInPictureMode) return
+        lifecycleScope.launch {
+            val at = vm.player.state.value.positionMs.takeIf { !first.live && it > 0 }
+            vm.player.stop()
+            coordinator.clearForProfileSwitch()
+            MultiviewHandoff.pick.value = MultiviewPick(first.copy(startMs = at))
+            close()
+        }
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         CastReceiver.interactionAt = System.currentTimeMillis()
     }
 
+    /** Stops playback and leaves; a player in a task of its own takes that task with it. */
     private fun close() {
         if (isFinishing) return
         if (isTaskRoot) finishAndRemoveTask() else finish()

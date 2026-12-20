@@ -321,8 +321,42 @@ Screenshots for review: `./gradlew :feature:browse:testDebugUnitTest --tests '*B
 The native browsing screens (`feature/home`, `details`, `livetv`, `guide`, `search`, `favorites`,
 `recordings`, `requests`, `settings`, `sources`) were deleted with version 1.2.0: the web app is those
 screens now. Left in the code but not reachable: the native "Who's watching?" picker in
-`feature/onboarding`, the two-pane `MultiviewScreen` in `feature/player`, and the rail and tile
-components in `core/ui`.
+`feature/onboarding`, and the rail and tile components in `core/ui`.
+
+### Split screen: two at once
+
+The player's control row has **Split screen**, on a channel, a film or an episode (not in a watch room,
+not in catch-up). The player closes and the app's own browse and search come back with a banner: what
+is played there next, a channel, a film or an episode, opens beside the one that was on
+(`MultiviewPick` in `MultiviewHandoff`, taken up by `MainActivity.play`; then `MultiviewActivity`,
+`MultiviewScreen` and `MultiviewViewModel` in `feature/player`). Back from the first screen calls the
+choice off and goes back to what was on. One of the two is heard.
+
+Two live channels are admitted by the hub together or not at all (`contracts/multiview.md`). A pair
+with a film or an episode in it is two ordinary plays (`POST /playback/resolve` each); the film reports
+its progress as in the player and goes on from where it was whenever the pair restarts. A title that
+plays in another app cannot be half of a pair, nor can a programme from earlier (catch-up).
+
+| Remote | Does |
+| --- | --- |
+| Left / Right | The sound goes to the picture on that side, at once. In picture in picture (and top and bottom) either key gives it to the other one. |
+| Up / Down | The layout: side by side, 70 / 30 (the one with sound larger), top and bottom, corner to corner, picture in picture, then "My layout" once there is one. |
+| OK | Options, in the player's side panel: watch only this, change either picture (browse comes back for it), layout, move and resize, swap places, close both. A film or an episode that has the sound adds pause, back 10 s and forward 30 s. |
+| Play/Pause | Pauses or plays a film or an episode that has the sound. |
+| Back | Closes what is open, then both. |
+
+**Move and resize** (in the options): the arrows move the picture with the white frame, OK goes on to
+its size (Up or Right larger, Down or Left smaller), OK again to the other picture, OK again when done.
+The result is kept as "My layout", and the layout last used is the one the screen opens with.
+
+Both players decode their own sound (nothing is passed through to a receiver while two play), so the
+one not heard is simply at volume zero and the switch is instant. Giving a pane something else stops
+both and starts the new pair. A live pane in trouble is helped the cheapest way first: it joins its own stream again at the live edge (a
+failure, or a picture that stands still for 8 s), which leaves the other pane alone; if that does not
+bring it back it moves to another feed of the same game when the hub knows one, and says so; with no
+other feed the pair is started again, three times before the viewer is told. A pane loads only 12 s
+ahead (`LoadingPolicy.PANE_BUFFER_MS`) and the hub lists half a minute for a pair's channel, so it does
+not fall out of its own playlist.
 
 ## Design tokens
 

@@ -110,3 +110,36 @@ async def test_pair_http_revoked_session_stops_reserved_pair(api, monkeypatch):
     assert response.status_code == 403
     assert not api.c.proxy._pairs and api.c.proxy._source_use(source) == 0
     start.assert_not_awaited()
+
+
+async def test_pair_http_frees_this_devices_own_stream_of_each_channel_first(api, monkeypatch):
+    _, request = await fixture_pair(api)
+    order: list[str] = []
+    released = AsyncMock(side_effect=lambda *a, **k: order.append(f"release {a[2]}") or 0)
+    reserve = api.c.proxy.reserve_pair
+
+    async def reserved(*a, **k):
+        order.append("reserve")
+        return await reserve(*a, **k)
+
+    monkeypatch.setattr(api.c.proxy, "release_replaced", released)
+    monkeypatch.setattr(api.c.proxy, "reserve_pair", reserved)
+    r = await api.post("/playback/multiview", json=request)
+    assert r.status_code == 200, r.text
+    # The channel already playing on this device lets go before the two are reserved together.
+    assert order == [f"release {pane['id']}" for pane in request["panes"]] + ["reserve"]
+    assert all(call.args[0] == api.profile_id for call in released.await_args_list)
+    await api.post("/playback/multiview/release", json={"lease_id": r.json()["lease_id"]})
+
+
+def test_a_panes_playlist_lists_half_a_minute_so_a_startup_burst_does_not_roll_past_it(tmp_path):
+    from app.proxy.stream_proxy import LIVE_SEGMENTS, PAIR_SEGMENTS, ffmpeg_args
+
+    def listed(**extra):
+        args = ffmpeg_args(
+            "ffmpeg", "http://src/1.ts", {}, tmp_path, live=True, transcode="none", vaapi_device="", **extra
+        )
+        return int(args[args.index("-hls_list_size") + 1])
+
+    assert listed() == LIVE_SEGMENTS == 6
+    assert listed(window=PAIR_SEGMENTS) == 15

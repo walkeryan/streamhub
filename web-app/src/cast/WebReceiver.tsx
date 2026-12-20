@@ -6,13 +6,14 @@ import type { CastCommand, CastPlayback } from '../player/castNative'
 import { remotePlayer, type RemoteSnapshot } from '../player/remotePlayer'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
-import { castRequest, type ReceiverSync } from './controller'
+import { CAST_REQUEST_TIMEOUT_MS, castRequest, within, type ReceiverSync } from './controller'
 import { guessDevice } from './deviceName'
 import { receiverName, useReceiverPrefs } from './receiverPrefs'
 
 const IDLE_MS = 3000
 const ACTIVE_MS = 1500
 const LOAD_MS = 60_000
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const EMPTY: CastPlayback = { id: null, title: '', poster: null, playing: false, position_ms: 0, duration_ms: null, live: false }
 
@@ -118,6 +119,9 @@ export function WebReceiver() {
     if (!lead || !profile) return
     let alive = true
     let timer = 0
+    // A sync on its way, and whether the next should follow it at once (a command just finished).
+    let syncing = false
+    let soon = false
     const abort = new AbortController()
     const guess = guessDevice(navigator.userAgent, profileName, navigator.maxTouchPoints)
     const apply = async (command: CastCommand) => {
@@ -141,15 +145,24 @@ export function WebReceiver() {
       }
       await sleep(300)
     }
+    // Report a finished command now, not a poll later: the remote holds its buttons until it hears.
+    const syncNow = () => {
+      if (!alive) return
+      if (syncing) { soon = true; return }
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void sync(), 0)
+    }
     async function sync() {
       let delay = active.current ? ACTIVE_MS : IDLE_MS
+      syncing = true
       try {
         const receipt = ack.current
+        const limit = within(abort.signal, CAST_REQUEST_TIMEOUT_MS)
         const next = await castRequest<ReceiverSync>('receiver/sync', 'POST', {
           enabled: true, name: receiverName(guess.name), kind: guess.kind, auto_accept: !prefs.ask,
           session_id: active.current || undefined, playback: playback(remotePlayer()?.snapshot()),
           ...(receipt && (!active.current || receipt.session === active.current) ? { session_id: receipt.session, ack: receipt.seq, error: receipt.error } : {}),
-        }, abort.signal)
+        }, limit.signal).finally(limit.done)
         if (!alive) return
         active.current = next.session?.id ?? ''
         setInfo(next)
@@ -165,12 +178,19 @@ export function WebReceiver() {
           void (async () => {
             let failure: string | undefined
             try { await apply(command) } catch (e) { failure = (e as Error).message || 'This device could not apply the command.' }
-            if (active.current === sessionId && useSession.getState().profile?.id === profile) ack.current = { session: sessionId, seq: command.seq, error: failure }
+            if (active.current === sessionId && useSession.getState().profile?.id === profile) {
+              ack.current = { session: sessionId, seq: command.seq, error: failure }
+              syncNow()
+            }
             if (running.current === key) running.current = ''
           })()
         }
-      } catch { delay = 5000 }
-      finally { if (alive) timer = window.setTimeout(() => void sync(), delay) }
+      } catch { delay = active.current ? 2000 : 5000 }
+      finally {
+        syncing = false
+        if (alive) timer = window.setTimeout(() => void sync(), soon ? 0 : delay)
+        soon = false
+      }
     }
     void sync()
     return () => {
