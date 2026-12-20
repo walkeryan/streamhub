@@ -342,8 +342,12 @@ The result is kept as "My layout", and the layout last used is the one the scree
 
 Both players decode their own sound (nothing is passed through to a receiver while two play), so the
 one not heard is simply at volume zero and the switch is instant. Giving a pane another channel stops
-both and asks the hub for the new pair. A pane that fails restarts the pair, three times before the
-viewer is told.
+both and asks the hub for the new pair. A pane in trouble is helped the cheapest way first: it joins its own stream again at the live edge (a
+failure, or a picture that stands still for 8 s), which leaves the other pane alone; if that does not
+bring it back it moves to another feed of the same game when the hub knows one, and says so; with no
+other feed the pair is asked for again, three times before the viewer is told. A pane loads only 12 s
+ahead (`LoadingPolicy.PANE_BUFFER_MS`) and the hub lists half a minute for it, so it does not fall out
+of its own playlist.
 
 ## Design tokens
 

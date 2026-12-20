@@ -62,6 +62,7 @@ class MultiviewScreenshotTest {
     @Test fun myLayout() = shot("my-layout", pair.copy(layout = MultiviewLayout.Custom, custom = mine))
     @Test fun moving() = shot("moving", pair.copy(layout = MultiviewLayout.Custom, custom = mine, arrange = Arrange(1)))
     @Test fun optionsWithMyLayout() = shot("options-my-layout", pair.copy(menu = true, layout = MultiviewLayout.Custom, custom = mine))
+    @Test fun switchedFeed() = shot("switched-feed", pair.copy(notice = "Harbour Sports 2 stopped. Now on Field One, the same game."))
     @Test fun options() = shot("options", pair.copy(menu = true))
     @Test fun choosing() = shot("choose-second", MultiviewState(selected = listOf(channels[0], null), channels = channels, picker = 1))
     @Test fun starting() = shot("starting", pair.copy(active = false, busy = true))
