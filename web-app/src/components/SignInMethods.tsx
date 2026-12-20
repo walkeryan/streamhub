@@ -76,12 +76,11 @@ export function SignInMethods() {
   }
   const shown = ORDER.filter(offered)
   if (!shown.length) return null
-  return (
-    <GlassPanel as="section" className="acct-group" testId="signin-methods">
-      <SectionHeader title="Sign-in methods" />
-      <p className="acct-note">How you prove who you are from anywhere. Link more than one and any of them signs you in. The last one cannot be removed.</p>
-      <FocusGroup focusKey="signin:list" className="acct-list">
-        {shown.map((m) => {
+  // With one linked method and nothing else on offer every control here is disabled, and a group with nothing
+  // to focus is still a stop for the arrows: Down from the section above put focus on nothing. Then it is a plain list.
+  const reachable = shown.some((m) => !held.includes(m) || m === 'password' || held.length > 1)
+  const rows = (
+    shown.map((m) => {
           const linked = held.includes(m)
           const only = linked && held.length === 1
           return (
@@ -98,8 +97,13 @@ export function SignInMethods() {
               </span>
             </div>
           )
-        })}
-      </FocusGroup>
+        })
+  )
+  return (
+    <GlassPanel as="section" className="acct-group" testId="signin-methods">
+      <SectionHeader title="Sign-in methods" />
+      <p className="acct-note">How you prove who you are from anywhere. Link more than one and any of them signs you in. The last one cannot be removed.</p>
+      {reachable ? <FocusGroup focusKey="signin:list" className="acct-list">{rows}</FocusGroup> : <div className="acct-list">{rows}</div>}
       {editing && <PasswordDialog has={held.includes('password')} username={user.username ?? null} onClose={() => setEditing(false)}
         onSaved={(changed) => { setEditing(false); toast(changed ? 'Password changed. Your other devices were signed out.' : 'Password set. You can sign in with it from now on.', 'success'); refreshMe() }} />}
       <Modal open={!!removing} onClose={() => setRemoving(null)} title={removing ? `Remove ${METHOD_NAME[removing]} sign-in?` : ''} firstFocusKey="signin:keep">

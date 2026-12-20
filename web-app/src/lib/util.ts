@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 
 export const cn = (...a: Array<string | false | null | undefined>) => a.filter(Boolean).join(' ')
 
-export function useNow(intervalMs = 30_000): number {
+export function useNow(intervalMs: number | null = 30_000): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (intervalMs === null) return
     const id = window.setInterval(() => setNow(Date.now()), intervalMs)
     return () => window.clearInterval(id)
   }, [intervalMs])

@@ -528,6 +528,8 @@ class StreamHubApi @Inject constructor(
     suspend fun settings(): Settings = get("/settings")
     /** Newest TV build on offer. Servers without the update service answer 404 (see UpdateRepository). */
     suspend fun tvAppRelease(): TvAppRelease = get("/app/tv")
+    /** Direct addresses for video and the key that proves one is this server. Older servers answer 404. */
+    suspend fun connections(): com.streamhub.tv.core.data.model.Connections = get("/connections")
     suspend fun patchSettings(s: Settings) = client.patch(url("/settings")) { setBody(s) }.unit()
     suspend fun setTmdbKey(key: String) =
         client.put(url("/settings/tmdb_key")) { setBody(JsonObject(mapOf("api_key" to kotlinx.serialization.json.JsonPrimitive(key)))) }.unit()

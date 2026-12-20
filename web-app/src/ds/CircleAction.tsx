@@ -11,7 +11,7 @@ import './circleAction.css'
  * glide aside. `label` is also what assistive tech reads.
  *
  * Only transform and opacity move, so a TV's compositor does the work and nothing is laid out again: the
- * white pill is two caps and a middle that stretches (scaleX), the words fade in, and the row's later
+ * white pill is two caps and a middle that grows to the label's width (scaleX), the words fade in, and the row's later
  * actions slide by the label's width (put the actions in a `.ds-circle-row`). The label's width is
  * measured once, after the font is in.
  *
@@ -35,7 +35,8 @@ function labels(): ResizeObserver {
       ref.current = w
       const host = entry.target.parentElement
       host?.style.setProperty('--lw', `${w}px`)
-      host?.style.setProperty('--lwn', String(w))
+      // Measured while it already has focus (the page had only just appeared): the row slides aside now.
+      if (host?.dataset.focused === 'true' && !host.classList.contains('ds-circle-pill')) host.parentElement?.style.setProperty('--shift', `${w}px`)
     }
   })
 }
@@ -65,7 +66,17 @@ export function CircleAction(p: {
     <Focusable ref={setRef} focusKey={p.focusKey} onEnter={p.onEnter} disabled={p.disabled} label={p.label} aria-pressed={p.pressed}
       data-testid={p.testId} className={cn('ds-circle', p.pill && 'ds-circle-pill', p.className)}
       // The row's later actions slide aside by this one's label (ds-circle-row reads --shift).
-      onFocus={() => { if (!p.pill) host.current?.el?.parentElement?.style.setProperty('--shift', `${width.current}px`) }}
+      onFocus={() => {
+        if (p.pill) return
+        const el = host.current?.el
+        // Focus can come before the observer's first report (a page that has just appeared, focus put back
+        // after a dialog): the label is read once here, or the pill would open over the actions after it.
+        if (!width.current && labelRef.current) {
+          width.current = Math.ceil(labelRef.current.offsetWidth)
+          el?.style.setProperty('--lw', `${width.current}px`)
+        }
+        el?.parentElement?.style.setProperty('--shift', `${width.current}px`)
+      }}
       aria={p.expanded === undefined ? undefined : { haspopup: p.popup ?? 'dialog', expanded: p.expanded }}>
       {!p.pill && <span className="ds-circle-fill" aria-hidden="true"><i /><i /><i /></span>}
       <span className="ds-circle-icon" aria-hidden="true">{p.lead ?? (p.icon && <Icon name={p.icon} filled={p.fillWhenPressed && p.pressed ? true : undefined} />)}</span>

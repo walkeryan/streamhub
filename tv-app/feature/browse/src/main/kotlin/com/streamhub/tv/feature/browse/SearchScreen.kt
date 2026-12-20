@@ -389,7 +389,7 @@ private fun BroadcastCard(p: SearchProgramme, live: Boolean, modifier: Modifier,
             .testTag("broadcast:${p.id}").padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChannelLogo(p.channelName, p.channelLogo, Modifier.size(40.dp, 30.dp))
+        ChannelLogo(p.channelName, p.channelLogo, Modifier.size(40.dp, 30.dp), ink = if (focused) Look.Ink else Color.White)
         Column(Modifier.padding(start = 10.dp)) {
             val ink = if (focused) Look.Ink else Color.White
             Text(p.title, style = Look.Caption.copy(color = ink, fontSize = 12.sp), maxLines = 1, overflow = Look.Ellipsis)
@@ -402,12 +402,12 @@ private fun BroadcastCard(p: SearchProgramme, live: Boolean, modifier: Modifier,
     }
 }
 
-/** A channel's logo, or its name in a box when it has none. */
+/** A channel's logo, or its name in a box when it has none ([ink]: dark on a focused, white row). */
 @Composable
-internal fun ChannelLogo(name: String, logo: String?, modifier: Modifier = Modifier) {
+internal fun ChannelLogo(name: String, logo: String?, modifier: Modifier = Modifier, ink: Color = Color.White) {
     Box(modifier, contentAlignment = Alignment.Center) {
         if (logo != null) AsyncImage(sized(logo, 64.dp, 40.dp), name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else Text(name, style = Look.Small.copy(color = Color.White, fontSize = 9.sp), maxLines = 2, textAlign = TextAlign.Center, overflow = Look.Ellipsis)
+        else Text(name, style = Look.Small.copy(color = ink, fontSize = 9.sp), maxLines = 2, textAlign = TextAlign.Center, overflow = Look.Ellipsis)
     }
 }
 

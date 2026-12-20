@@ -28,13 +28,18 @@ function playableRange(v: HTMLMediaElement, first: number, furthest: number): Bo
   return null
 }
 
-export function LocalBufferControls({ window: lease, media, programmeTime, playbackAt, seekServer, resume, control }: {
+export function LocalBufferControls({ window: lease, media, programmeTime, playbackAt, seekServer, resume, control, timeshifted, markLocalSeek, livePosition }: {
   window: BufferWindow | null; media: RefObject<HTMLMediaElement | null>; programmeTime: () => number | undefined
+  timeshifted: boolean; markLocalSeek: (behind: boolean) => void; livePosition: () => number | null
   playbackAt: string | null; seekServer: (at: string | null) => unknown; resume: () => void; control: Ref<LiveSeek>
 }) {
   const [local, setLocal] = useState<Bounds | null>(null)
   const [utc, setUtc] = useState<number | null>(null)
   const [target, setTarget] = useState<number | null>(null)
+  const pending = useRef<number | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelStep = () => { clearTimeout(timer.current); pending.current = null }
+  useEffect(() => () => clearTimeout(timer.current), [])
   const clock = useRef(programmeTime)
   clock.current = programmeTime
   useEffect(() => {
@@ -43,10 +48,10 @@ export function LocalBufferControls({ window: lease, media, programmeTime, playb
     let first: number | null = null
     let furthest = 0
     let playbackStart: number | null = null
-    const reset = () => { first = null; furthest = 0; playbackStart = null; setLocal(null); setUtc(null); setTarget(null) }
+    const reset = () => { cancelStep(); first = null; furthest = 0; playbackStart = null; setLocal(null); setUtc(null); setTarget(null) }
     const sample = () => {
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return
-      first ??= video.buffered.length ? Math.min(video.currentTime, video.buffered.start(0)) : video.currentTime
+      first ??= video.currentTime
       furthest = Math.max(furthest, video.currentTime)
       playbackStart ??= video.currentTime
       setLocal(playableRange(video, first, furthest))
@@ -61,35 +66,63 @@ export function LocalBufferControls({ window: lease, media, programmeTime, playb
     return () => { for (const name of events) video.removeEventListener(name, sample); video.removeEventListener('emptied', reset) }
   }, [media, playbackAt])
   const start = lease?.start ? Date.parse(lease.start) / 1000 : NaN
-  const end = lease?.end ? Date.parse(lease.end) / 1000 : NaN
-  const server = end > start
-  const bounds = server ? { start, end, position: clamp(utc ?? (playbackAt ? Date.parse(playbackAt) / 1000 : end), start, end) } : local
+  const advertisedEnd = lease?.end ? Date.parse(lease.end) / 1000 : NaN
+  const video = media.current
+  const sync = livePosition()
+  const playableEdge = utc != null && video && sync != null ? utc + sync - video.currentTime : NaN
+  const end = Number.isFinite(playableEdge) ? playableEdge : advertisedEnd
+  const server = advertisedEnd > start && end > start
+  const following = !timeshifted && video && !video.paused
+  const bounds = server ? { start, end, position: following ? end : clamp(utc ?? (playbackAt ? Date.parse(playbackAt) / 1000 : end), start, end) } : local
   const duration = bounds ? bounds.end - bounds.start : 0
   const elapsed = bounds ? bounds.position - bounds.start : 0
   const goLive = () => {
+    cancelStep()
     setTarget(null)
-    if (server || playbackAt) { void seekServer(null); return }
-    if (media.current && local) { media.current.currentTime = Math.max(local.start, local.end - .1); resume() }
+    const video = media.current
+    if (playbackAt || server && (!video || !local)) { void seekServer(null); return }
+    if (video && local) {
+      video.currentTime = clamp(livePosition() ?? local.end - .1, local.start, local.end)
+      markLocalSeek(false)
+      resume()
+    }
   }
-  const commit = (seconds: number) => {
+  const seekAt = (at: number, edge: boolean) => {
+    cancelStep()
+    setTarget(null)
     if (!bounds) return
-    setTarget(null)
-    const to = clamp(seconds, 0, duration)
-    if (to >= duration - .25) { goLive(); return }
-    if (server) { void seekServer(new Date((bounds.start + to) * 1000).toISOString()); return }
-    if (media.current && local) media.current.currentTime = clamp(bounds.start + to, local.start, local.end)
+    if (edge || at >= bounds.end - .25) { goLive(); return }
+    const point = clamp(at, bounds.start, bounds.end)
+    const video = media.current
+    const mapped = server ? utc != null && video ? video.currentTime + point - utc : null : point
+    if (video && local && mapped != null && mapped >= local.start && mapped <= local.end) {
+      video.currentTime = mapped
+      markLocalSeek(true)
+    } else if (server) { void seekServer(new Date(point * 1000).toISOString()) }
   }
-  useImperativeHandle(control, () => ({ available: !!bounds, step: s => commit(elapsed + s), start: () => commit(0), goLive }))
+  const commit = (seconds: number) => { if (bounds) seekAt(bounds.start + seconds, seconds >= duration - .25) }
+  const latestSeek = useRef(seekAt)
+  latestSeek.current = seekAt
+  const step = (seconds: number) => {
+    if (!bounds) return
+    const point = clamp((pending.current ?? bounds.position) + seconds, bounds.start, bounds.end)
+    clearTimeout(timer.current)
+    pending.current = point
+    setTarget(point)
+    const edge = point >= bounds.end - .25
+    timer.current = setTimeout(() => latestSeek.current(point, edge), 300)
+  }
+  useImperativeHandle(control, () => ({ available: !!bounds, step, start: () => commit(0), goLive }))
   const label = (s: number) => duration - s <= 1 ? 'Live' : fmtDuration(Math.ceil(duration - s)) + ' behind live'
   const preview = bounds && target !== null ? clamp(target - bounds.start, 0, duration) : null
   return <div data-testid="local-buffer-controls" className="watched-rewind">
     <Scrubber label="Rewind watched channel" format={label} position={elapsed} duration={duration} loaded={bounds ? [[0, duration]] : []}
       target={preview} hint={null} busy={false} disabled={!bounds} onSeek={commit}
-      onStep={dir => { if (bounds) setTarget(t => clamp((t ?? bounds.position) + dir * 10, bounds.start, bounds.end)) }}
+      onStep={dir => step(dir * 10)}
       onEnter={() => { if (preview !== null) commit(preview) }} />
-    {/* The times line is laid out for words alone: with Go Live in it they are centred on the button's height. */}
+    {/* The times line is laid out for words alone: with Live in it they are centred on the button's height. */}
     <div className="ptimes items-center"><span>{bounds ? fmtDuration(Math.floor(duration)) + ' available' : 'Building rewind window…'}</span>
-      {bounds && <><span>{label(elapsed)}</span><Button focusKey="buffer:live" ghost onEnter={goLive}>Go Live</Button></>}
+      {bounds && <><span>{label(elapsed)}</span><Button focusKey="buffer:live" ghost onEnter={goLive}>Live</Button></>}
     </div>
   </div>
 }

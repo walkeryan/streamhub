@@ -24,7 +24,7 @@
 .mini-titles { flex: 0 1 16.5rem; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; padding: 0.3rem 0.5rem; margin-left: -0.5rem; border-radius: 0.5rem; cursor: pointer; }
 .mini-titles b { font-size: 0.85rem; font-weight: 650; }
 .mini-titles small { color: #a7b0cf; font-size: 0.7rem; font-variant-numeric: tabular-nums; }
-.mini-titles.fx[data-focused='true'] { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
+:where(html:not([data-input='touch'])) .mini-titles.fx[data-focused='true'] { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
 .mini-dot { margin: 0 0.4rem; }
 .mini-transport { flex: 1; display: flex; justify-content: center; align-items: center; gap: 1rem; }
 .mini-end, .mini-controls { display: flex; align-items: center; gap: 0.6rem; }
