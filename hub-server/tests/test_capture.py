@@ -81,12 +81,28 @@ class Ffmpeg:
         return self.returncode
 
 
+# What the stub answers when asked to join a recording's parts; a test sets it to 1 to make the join fail.
+JOIN_CODE = [0]
+joins: list[Ffmpeg] = []
+
+
 @pytest.fixture
 def ffmpeg(monkeypatch: pytest.MonkeyPatch) -> list[Ffmpeg]:
     started: list[Ffmpeg] = []
+    JOIN_CODE[0] = 0
+    joins.clear()
 
     async def spawn(*args: Any, **kwargs: Any) -> Ffmpeg:
-        started.append(Ffmpeg(list(args), kwargs.get("stdin") == asyncio.subprocess.PIPE))
+        proc = Ffmpeg(list(args), kwargs.get("stdin") == asyncio.subprocess.PIPE)
+        if "concat" in args:
+            # Joining parts: the stub writes the parts one after another, as the real one joins them.
+            listing = Path(args[args.index("-i") + 1]).read_text().splitlines()
+            proc.out.write_bytes(b"".join(Path(line[6:-1]).read_bytes() for line in listing))
+            proc.returncode = JOIN_CODE[0]
+            proc.done.set()
+            joins.append(proc)
+            return proc
+        started.append(proc)
         return started[-1]
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
@@ -210,6 +226,7 @@ async def rig(
 
     monkeypatch.setattr(api.c.proxy, "_admit_source", counted)
     monkeypatch.setattr(stream_proxy, "LINGER_S", 0.05)
+    monkeypatch.setattr(capture_module, "RESUME_DELAYS_S", (0.01,))
     Live.opened = 0
     with respx.mock(assert_all_mocked=False, assert_all_called=False) as router:
         router.route(host="hub.test").pass_through()
@@ -329,16 +346,71 @@ async def test_slow_recording_is_dropped_and_fails_without_touching_viewers(
     await viewer.aclose()
 
 
-async def test_upstream_ending_ends_the_capture_and_keeps_the_file(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
+async def test_an_administrators_stop_ends_a_shared_capture_for_good(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
     channel = rig.channels[0]
     viewer = await rig.watch(channel)
     row = await rig.recording(channel)
     await rig.capture.start(row)
-    await rig.api.c.proxy.stop_owned()  # an administrator stops all streams
+    rig.api.c.proxy.pause()  # Stop all streams pauses playback first, then stops what is running
+    await rig.api.c.proxy.stop_owned()
     await until(lambda: not rig.capture.is_running(row.id))
-    assert ffmpeg[0].returncode == 0
+    assert ffmpeg[0].returncode == 0 and len(ffmpeg) == 1  # not taken up again while playback is paused
     result = await rig.capture.stop(row)
-    assert result.path is not None and result.error is None  # the recorder marks it as ended early
+    assert result.path is not None and "administrator" in str(result.error)
+    await viewer.aclose()
+
+
+async def test_a_dropped_stream_is_taken_up_again_and_the_parts_joined(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
+    channel = rig.channels[0]
+    viewer = await rig.watch(channel)
+    row = await rig.recording(channel)
+    await rig.capture.start(row)
+    await rig.api.c.proxy.stop_owned()  # the shared upstream ends, as when the source drops it
+    # The recording is not over: it takes the stream up again on a connection of its own, into a second part.
+    await until(lambda: len(ffmpeg) == 2)
+    assert rig.capture.is_running(row.id) and ffmpeg[0].returncode == 0
+    assert ffmpeg[1].out == rig.root / f".recording-{row.id}.part2" and rig.use == 1
+    result = await rig.capture.stop(row)
+    assert result.error is None and result.note is not None and result.note.startswith("The stream dropped once")
+    # One file, the two parts in order; nothing left behind.
+    [join] = joins
+    assert result.path == "Evening News (2026-03-01 2000).mkv"
+    assert (rig.root / result.path).read_bytes() == b"matroska+cues" * 2
+    assert "-c" in join.args and join.args[join.args.index("-c") + 1] == "copy"
+    assert not list(rig.root.glob(".*")) and rig.use == 0
+    await viewer.aclose()
+
+
+async def test_parts_that_cannot_be_joined_are_kept_beside_the_recording(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
+    row = await rig.recording(rig.channels[0])
+    await rig.capture.start(row)
+    ffmpeg[0].end(1)
+    await until(lambda: len(ffmpeg) == 2)
+    ffmpeg[1].out.write_bytes(b"a longer second part")
+    JOIN_CODE[0] = 1
+    result = await rig.capture.stop(row)
+    assert result.error is None and "could not be joined" in str(result.note)
+    assert result.path == "Evening News (2026-03-01 2000).mkv"
+    assert (rig.root / result.path).read_bytes().startswith(b"a longer second part")
+    assert (rig.root / "Evening News (2026-03-01 2000) - part 2.mkv").read_bytes() == b"matroska"
+    assert not list(rig.root.glob(".*"))
+
+
+async def test_a_stream_that_never_comes_back_fails_the_recording_and_keeps_what_was_captured(
+    rig: Rig, ffmpeg: list[Ffmpeg], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(capture_module, "RESUME_DELAYS_S", (0.2,))
+    channel, other = rig.channels[0], rig.channels[1]
+    row = await rig.recording(channel)
+    await rig.capture.start(row)
+    ffmpeg[0].end(1)
+    await until(lambda: rig.use == 0)
+    viewer = await rig.watch(other)  # someone else takes the source's only connection meanwhile
+    await asyncio.sleep(0.5)
+    assert rig.capture.is_running(row.id) and len(ffmpeg) == 1  # still waiting for a connection
+    result = await rig.capture.stop(row)
+    assert result.error == capture_module.GONE and result.path == "Evening News (2026-03-01 2000).mkv"
+    assert len(ffmpeg) == 1 and rig.use == 1
     await viewer.aclose()
 
 
@@ -379,14 +451,18 @@ async def test_recording_alone_is_admitted_like_a_viewer(rig: Rig, ffmpeg: list[
     assert (await rig.capture.stop(second)).path == "Late Film (2026-03-01 2000).mkv"
 
 
-async def test_ffmpeg_dying_releases_the_connection_and_reports_how(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
+async def test_ffmpeg_dying_releases_the_connection_and_the_capture_goes_on(
+    rig: Rig, ffmpeg: list[Ffmpeg], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(capture_module, "RESUME_DELAYS_S", (0.2,))
     row = await rig.recording(rig.channels[0])
     await rig.capture.start(row)
     ffmpeg[0].end(1)
-    await until(lambda: rig.use == 0)
-    assert not rig.capture.is_running(row.id)
+    await until(lambda: rig.use == 0)  # the connection is let go while it waits to try again
+    assert rig.capture.is_running(row.id)
+    await until(lambda: len(ffmpeg) == 2 and rig.use == 1)
     result = await rig.capture.stop(row)
-    assert result.error == "The capture ended with an error (ffmpeg exit code 1)." and result.path is not None
+    assert result.error is None and result.note is not None and result.path is not None
 
 
 async def test_stop_all_streams_ends_a_recording_on_its_own_connection(rig: Rig, ffmpeg: list[Ffmpeg]) -> None:
@@ -430,6 +506,12 @@ async def test_stop_without_a_running_capture_keeps_what_a_restart_left(rig: Rig
     kept = await rig.capture.stop(row)
     assert (kept.path, kept.size_bytes) == ("Evening News (2026-03-01 2000).mkv", 7)
     assert ffmpeg == []
+    # A restart in the middle of a resumed recording leaves its parts: they are joined in order.
+    again = await rig.recording(rig.channels[0], "Late Film")
+    for name, data in ((".part10", b"-ten"), (".part2", b"-two"), (".part", b"one")):
+        (rig.root / f".recording-{again.id}{name}").write_bytes(data)
+    joined = await rig.capture.stop(again)
+    assert (rig.root / str(joined.path)).read_bytes() == b"one-two-ten" and not list(rig.root.glob(".*"))
 
 
 async def test_capture_stops_when_free_space_falls_below_the_floor(
@@ -553,18 +635,39 @@ async def test_recorder_runs_a_programme_through_the_capture(rig: Rig, ffmpeg: l
     assert done.path is not None and done.path.startswith("Evening News (") and (rig.root / done.path).is_file()
     assert ffmpeg[0].signals == [signal.SIGINT] and rig.use == 0
 
-    # A capture that dies is noticed on the next tick and keeps what it wrote.
+    # A capture whose stream drops goes on in a new part; the finished recording is whole, with a note of the gap.
     again = await rig.recording(
         rig.channels[0], "Late Film", starts_at=now, ends_at=now + timedelta(minutes=30), state="scheduled"
     )
     await recorder.tick(now)
     ffmpeg[1].end(1)
-    await until(lambda: not rig.capture.is_running(again.id))
+    await until(lambda: len(ffmpeg) == 3)
     await recorder.tick(now + timedelta(minutes=1))
-    async with rig.api.c.db.session() as s:
-        failed = await s.get(Recording, again.id)
-    assert failed is not None and failed.state == "failed" and "exit code 1" in str(failed.error)
+    assert (await stored_row(rig, again.id)).state == "recording"
+    await recorder.tick(now + timedelta(minutes=31))
+    finished = await stored_row(rig, again.id)
+    assert finished.state == "done" and str(finished.error).startswith("The stream dropped once")
+    assert finished.path is not None and (rig.root / finished.path).is_file()
+
+    # One whose stream never comes back fails at the programme's end, keeping what it captured.
+    lost = await rig.recording(
+        rig.channels[0], "Night Film", starts_at=now, ends_at=now + timedelta(minutes=30), state="scheduled"
+    )
+    await recorder.tick(now)
+    rig.api.c.proxy.pause()
+    ffmpeg[3].end(1)
+    await until(lambda: not rig.capture.is_running(lost.id))
+    await recorder.tick(now + timedelta(minutes=1))
+    failed = await stored_row(rig, lost.id)
+    assert failed.state == "failed" and "administrator" in str(failed.error)
     assert failed.path is not None and (rig.root / failed.path).is_file()
+
+
+async def stored_row(rig: Rig, recording_id: str) -> Recording:
+    async with rig.api.c.db.session() as s:
+        found = await s.get(Recording, recording_id)
+    assert found is not None
+    return found
 
 
 # ---------------------------------------------------------------- wiring
