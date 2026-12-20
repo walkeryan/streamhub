@@ -21,7 +21,7 @@ docker build -f deploy/Dockerfile -t streamhub .
 Run the image:
 
 ```bash
-docker run -d --name streamhub -p 8787:8787 \
+docker run -d --name streamhub -p 8787:8787 -p 8788:8788 \
   -v "$PWD/config:/config" --tmpfs /transcode \
   -e SECRET_KEY="$(openssl rand -hex 32)" \
   streamhub
@@ -49,10 +49,11 @@ docker push ghcr.io/walkeryan/streamhub:latest
 | `XAI_API_KEY` | none | Optional. Generated helmet art for football matchup cards (about 6 cents per image). See `docs/SPORTS_MATCHUP_CARDS.md`. |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | Matchup art requests per UTC day. |
 | `SPORTS_FACTS_ENABLED` | `true` | `false` stops the public scoreboard lookups behind the matchup cards. |
+| `HTTPS_ENABLED` | `true` | The pinned HTTPS home route on `HTTPS_PORT` (default `8788`). See `docs/DEPLOYING-THE-UNIFIED-HUB.md`. |
 
 Volumes: `/config` (persistent state, back it up) and `/transcode` (scratch, use tmpfs).
 Optional device: `/dev/dri` for VA-API. The entrypoint adds the app user to the render node's group automatically.
-Port: `8787`.
+Ports: `8787` (HTTP) and `8788` (HTTPS home route, self-signed certificate pinned by the TV app; LAN only).
 
 If the container is started with `--user`, the entrypoint skips ID remapping and runs the command as that user directly.
 

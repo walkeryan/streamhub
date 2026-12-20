@@ -44,6 +44,7 @@ from app.services.disclaimer import DisclaimerService
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
+from app.services.home_https import HomeHttps
 from app.services.intro_detection import Fingerprinter
 from app.services.invites import InvitesService
 from app.services.matchup_art import MatchupArt
@@ -150,6 +151,7 @@ class Container:
     matchup_art: MatchupArt
     sports_facts: SportsFacts
     public_address: PublicAddress
+    home_https: HomeHttps
     http_factory: Any
     capture: Capture | None = None
 
@@ -398,6 +400,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         matchup_art=matchup_art,
         sports_facts=sports_facts,
         public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
+        home_https=HomeHttps(settings, crypto.hub_id),
         http_factory=http_factory,
         capture=capture,
     )

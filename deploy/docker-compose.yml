@@ -13,6 +13,9 @@ services:
     container_name: streamhub
     ports:
       - "8787:8787"
+      # Pinned HTTPS home route for the TV app (HTTPS_ENABLED=false turns it off). Home network only:
+      # publish it on the LAN address ("192.168.1.10:8788:8788"), not to the internet.
+      - "8788:8788"
     volumes:
       - ./config:/config
     tmpfs:

@@ -36,6 +36,7 @@ from app.infra.logging import configure_logging
 from app.infra.settings import APP_VERSION, AppSettings
 from app.services.context import is_https, public_base
 from app.services.errors import PermissionDenied, ServiceError
+from app.services.home_https import PINNED_SCOPE_KEY
 from app.services.named_proxies import NamedProxies, NamedProxyMiddleware
 from app.services.network import is_trusted_proxy, vouched_for
 
@@ -107,10 +108,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await startup(c, start_background=start_background)
+        if start_background:
+            # The pinned HTTPS home route: this same app on a second port (services/home_https.py).
+            await c.home_https.start(app)
         log.info("StreamHub started", extra={"version": APP_VERSION})
         try:
             yield
         finally:
+            await c.home_https.stop()
             await shutdown(c)
 
     app = FastAPI(
@@ -146,9 +151,12 @@ def create_app(
         prefix = said.get("x-forwarded-prefix", "").rstrip("/")
         t1 = public_base.set(f"{proto}://{host.split(',')[0].strip()}{prefix}")
         t2 = is_https.set(proto == "https")
-        request.state.https = proto == "https"
+        # No HSTS from the pinned home route: browsers remember it per host name, not per port, and the
+        # same name's plain HTTP port would then be unreachable to them.
+        hsts = proto == "https" and not request.scope.get(PINNED_SCOPE_KEY)
+        request.state.hsts = hsts
         try:
-            return secure(await call_next(request), proto == "https")
+            return secure(await call_next(request), hsts)
         finally:
             public_base.reset(t1)
             is_https.reset(t2)
@@ -181,8 +189,8 @@ def create_app(
     async def unhandled(request: Request, exc: Exception) -> Response:
         log.exception("unhandled error")
         # Answered outside the middleware above, so the headers are put on here.
-        https = bool(getattr(request.state, "https", False))
-        return secure(_err(500, "internal_error", "internal server error"), https)
+        hsts = bool(getattr(request.state, "hsts", False))
+        return secure(_err(500, "internal_error", "internal server error"), hsts)
 
     for r in (
         auth.router,

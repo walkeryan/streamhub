@@ -83,6 +83,11 @@ class AppSettings(BaseSettings):
     xai_api_key: str | None = Field(default=None, repr=False)
     matchup_art_model: str = "grok-imagine-image-2.0"
     matchup_art_daily_limit: int = 100  # new images per UTC day, at about 6 cents each with the default model
+    # The pinned HTTPS home route (services/home_https.py): the same app over TLS with the hub's own
+    # self-signed certificate, beside the plain HTTP port, for clients at home that pin it.
+    https_enabled: bool = True
+    https_host: str = "0.0.0.0"
+    https_port: int = 8788
 
     @cached_property
     def resolved_secret_key(self) -> str:
@@ -148,6 +153,10 @@ class AppSettings(BaseSettings):
     @property
     def helmet_overrides_path(self) -> Path:
         return self.config_dir / "art" / "helmets.json"
+
+    @property
+    def tls_dir(self) -> Path:
+        return self.config_dir / "tls"
 
     @property
     def playlist_dir(self) -> Path:

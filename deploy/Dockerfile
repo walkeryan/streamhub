@@ -98,7 +98,9 @@ COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 VOLUME ["/config"]
-EXPOSE 8787
+# 8787: HTTP (web app and API). 8788: the same over HTTPS with the hub's own certificate, for apps at
+# home that pin it (HTTPS_ENABLED=false turns it off).
+EXPOSE 8787 8788
 
 # Liveness: the API must answer on its health route (no auth required).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

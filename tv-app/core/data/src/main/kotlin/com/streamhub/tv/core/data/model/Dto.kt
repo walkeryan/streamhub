@@ -814,11 +814,16 @@ data class Settings(
     @SerialName("proxy_mode") val proxyMode: String? = null,
 )
 
-/** GET /connections: addresses to try for video before the paired one, and the key a real one answers with. */
+/**
+ * GET /connections: addresses to try for video before the paired one, and the key a real one answers with.
+ * [httpsPort] and [certSha256] describe the hub's pinned HTTPS home route while it is up (null otherwise).
+ */
 @Serializable
 data class Connections(
     val direct: List<String> = emptyList(),
     @SerialName("probe_key") val probeKey: String = "",
+    @SerialName("https_port") val httpsPort: Int? = null,
+    @SerialName("cert_sha256") val certSha256: String? = null,
 )
 
 /** GET /app/tv: the newest TV build the server can hand out. Every field is defaulted so a partial answer decodes. */

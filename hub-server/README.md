@@ -51,6 +51,8 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 | `XAI_API_KEY` | – | turns on generated matchup art (xAI image API); never logged |
 | `MATCHUP_ART_MODEL` | `grok-imagine-image-2.0` | xAI image model for matchup art |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | matchup art requests per UTC day (about 6 cents each with the default model); `0` turns generation off |
+| `HTTPS_ENABLED` | `true` | the pinned HTTPS home route: the same app over TLS with a self-signed certificate made once in `CONFIG_DIR/tls`, reported to signed-in clients by `GET /connections` (`https_port`, `cert_sha256`) |
+| `HTTPS_HOST` / `HTTPS_PORT` | `0.0.0.0` / `8788` | where that route listens; a port already in use logs a warning and leaves the route off |
 
 Migrations run automatically at startup (`alembic upgrade head`). Manual: `.venv/bin/alembic upgrade head`
 (uses `sqlalchemy.url` from `alembic.ini`, override with `-x` or edit for your DB path).

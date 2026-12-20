@@ -52,6 +52,8 @@ def settings(tmp_path: Path) -> AppSettings:
         # No test asks the public scoreboard or the image API; the facts and art tests mock them.
         sports_facts_enabled=False,
         xai_api_key=None,
+        # No test listens on a real port unless it asks to (test_home_https.py).
+        https_enabled=False,
     )
 
 

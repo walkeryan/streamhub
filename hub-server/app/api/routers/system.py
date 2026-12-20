@@ -118,9 +118,16 @@ async def connections(c: C, p: P, response: Response) -> dict[str, Any]:
     A player asks each address ``/direct/probe`` with a nonce of its own and takes the first whose answer
     the probe key confirms; stream addresses (``/stream/...``) are then fetched there instead. An address
     that does not answer, or answers wrongly, is some other machine: the player keeps to this one.
+
+    While the pinned HTTPS home route is up, ``https_port`` and ``cert_sha256`` say where it listens and the
+    one certificate to trust there; a native player tries ``https://<host>:<https_port>`` first.
     """
     response.headers["Cache-Control"] = "no-store"
-    return {"direct": list(c.app_settings.get("direct_addresses") or []), "probe_key": c.crypto.probe_key}
+    return {
+        "direct": list(c.app_settings.get("direct_addresses") or []),
+        "probe_key": c.crypto.probe_key,
+        **c.home_https.connection_fields(),
+    }
 
 
 @router.get("/direct/probe", response_model=S.DirectProbe, tags=["system"], dependencies=[limited("direct_probe")])
