@@ -168,8 +168,10 @@ jobs:
           retention-days: 14
 
   docker:
-    name: Docker image (build; push to GHCR on main and tags)
+    name: Docker image (build, start and check /ready; push to GHCR on main and tags)
     runs-on: ubuntu-latest
+    # Nothing is published unless the server and web checks passed on the same commit.
+    needs: [backend, web]
     permissions:
       contents: read
       packages: write
@@ -194,6 +196,51 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
             type=sha
+      # Build once into the local daemon and start it the way a user would. A push happens only
+      # after the container answers 200 on /api/v1/ready (database up, /config and /transcode writable).
+      - name: Build for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: streamhub:ci
+          cache-from: type=gha
+      - name: Start the image and wait for /ready
+        run: |
+          docker run -d --name streamhub-ci -p 8787:8787 --tmpfs /transcode \
+            -e SECRET_KEY="$(openssl rand -hex 32)" streamhub:ci
+          for i in $(seq 1 45); do
+            code=$(curl -s -o /tmp/ready.json -w '%{http_code}' http://127.0.0.1:8787/api/v1/ready || true)
+            if [ "$code" = "200" ]; then
+              echo "ready after ${i} tries:"; cat /tmp/ready.json; echo
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' streamhub-ci)" != "true" ]; then
+              echo "container exited"; break
+            fi
+            sleep 2
+          done
+          echo "::error::the image never became ready (last status ${code:-none})"
+          cat /tmp/ready.json 2>/dev/null || true
+          docker logs streamhub-ci || true
+          exit 1
+      - name: Check the image's own health check agrees
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' streamhub-ci)
+            [ "$status" = "healthy" ] && exit 0
+            [ "$status" = "unhealthy" ] && break
+            sleep 3
+          done
+          echo "::error::Docker health status is ${status}"
+          docker logs streamhub-ci || true
+          exit 1
+      - name: Stop the smoke-test container
+        if: always()
+        run: docker rm -f streamhub-ci || true
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

@@ -139,6 +139,7 @@ export function Recordings() {
               <span className="lib-row-line"><span className="lib-row-title">{r.title}</span>{r.protected && <span className="badge">Protected</span>}{r.recovered_at && <span className="badge">Full rerun available</span>}{r.state !== 'done' && <RecordingBadge state={r.state} />}</span>
               <span className="label">{[r.subtitle, episodeLabel(r), sidesLabel(r.teams), r.channel_name, when(r), recordingSize(r.size_bytes)].filter(Boolean).join(' · ')}</span>
               {r.state !== 'done' && <span className="muted" data-testid="recording-reason">{r.error ?? (r.state === 'missed' ? 'No connection was free when it started.' : 'The recording did not finish.')}</span>}
+              {r.state === 'done' && r.error && <span className="muted" data-testid="recording-note">{r.error}</span>}
             </div>
             <div className="lib-row-actions">
               {(r.has_file ?? r.state === 'done') && <GlassIconButton focusKey={`rec:${r.id}:play`} icon="play" label={`${r.state === 'failed' ? 'Play partial' : 'Play'}: ${r.title}`} tip="Play" onEnter={() => go(`/play/${encodeURIComponent(`rec:${r.id}`)}`)} testId="recording-play" />}

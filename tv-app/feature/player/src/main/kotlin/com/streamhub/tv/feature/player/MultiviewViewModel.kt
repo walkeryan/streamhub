@@ -12,155 +12,490 @@ import com.streamhub.tv.core.data.api.StreamHubApi
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.sameSwitchSession
-import com.streamhub.tv.core.data.model.*
+import com.streamhub.tv.core.data.model.Channel
+import com.streamhub.tv.core.data.model.MultiviewRequest
+import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.repo.AtomicMultiviewLease
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.player.PlayerFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-internal data class MultiviewState(
-    val selected:List<Channel?> = listOf(null,null),val picker:Int?=null,val query:String="",val allLanguages:Boolean=false,
-    val channels:ChannelList=ChannelList(),val listing:Boolean=false,val busy:Boolean=false,val active:Boolean=false,
-    val audioPane:Int=0,val message:String?=null,
+/** How the two pictures share the screen. */
+enum class MultiviewLayout(val label: String) {
+    /** Side by side, the same size. */
+    Equal("Side by side"),
+    /** Side by side, the channel that has the sound the larger one. */
+    Large("70 / 30"),
+    /** One above the other. */
+    Stacked("Top and bottom"),
+    /** One in the top left corner, one in the bottom right, their inner corners overlapping a little. */
+    Diagonal("Corner to corner"),
+    /** The channel that has the sound fills the screen, the other is a small picture in its corner. */
+    Pip("Picture in picture"),
+    /** Where the viewer put them ("Move and resize"). Offered once there is one. */
+    Custom("My layout");
+
+    /** The next one round, for Up and Down on the remote; "My layout" is in the round only when there is one. */
+    fun step(by: Int, hasCustom: Boolean): MultiviewLayout {
+        val round = offered(hasCustom)
+        return round[(round.indexOf(this).coerceAtLeast(0) + by).mod(round.size)]
+    }
+
+    companion object {
+        fun offered(hasCustom: Boolean): List<MultiviewLayout> = entries.filter { it != Custom || hasCustom }
+    }
+}
+
+/**
+ * A picture where the viewer put it: its centre and its width as fractions of the screen (its height
+ * follows, 16:9). Kept as fractions so it means the same on every TV.
+ */
+data class CustomPane(val cx: Float, val cy: Float, val w: Float) {
+    /** Moved by [dx], [dy] steps, kept wholly on a screen of [screen] width to height. */
+    fun moved(dx: Int, dy: Int, screen: Float = 16f / 9f): CustomPane = copy(cx = cx + dx * MOVE_STEP, cy = cy + dy * MOVE_STEP * screen).onScreen(screen)
+    /** Made larger ([by] > 0) or smaller about its centre, between a fifth of the screen's width and all of it. */
+    fun resized(by: Int, screen: Float = 16f / 9f): CustomPane = copy(w = (w + by * SIZE_STEP).coerceIn(MIN_W, minOf(1f, 16f / 9f / screen))).onScreen(screen)
+    private fun onScreen(screen: Float): CustomPane {
+        val halfW = w / 2f; val halfH = w * 9f / 16f * screen / 2f
+        return copy(cx = cx.coerceIn(halfW, 1f - halfW), cy = cy.coerceIn(halfH, 1f - halfH))
+    }
+    fun rect(width: Float, height: Float): PaneRect { val pw = w * width; val ph = pw * 9f / 16f; return PaneRect(cx * width - pw / 2f, cy * height - ph / 2f, pw, ph) }
+
+    companion object {
+        const val MOVE_STEP = 0.02f
+        const val SIZE_STEP = 0.03f
+        const val MIN_W = 0.2f
+        fun of(r: PaneRect, width: Float, height: Float) = CustomPane((r.x + r.width / 2f) / width, (r.y + r.height / 2f) / height, r.width / width)
+    }
+}
+
+/** "Move and resize": which picture the arrows work on, and whether they move it or size it. */
+data class Arrange(val slot: Int, val resize: Boolean = false, /** The second picture's turn: OK after its sizing is "done". */ val second: Boolean = false)
+
+/** What the two-channel screen opens with: the channel that was playing and the list it was chosen from. */
+data class MultiviewStart(val first: Channel, val channels: List<Channel>)
+
+/**
+ * Carries [MultiviewStart] from the player to the two-channel screen. Process-wide: the two activities
+ * share the process, and a channel list is too large for an intent.
+ */
+object MultiviewHandoff {
+    @Volatile var start: MultiviewStart? = null
+}
+
+data class MultiviewState(
+    /** The channel of each pane; pane 0 is the one the screen was opened from. */
+    val selected: List<Channel?> = listOf(null, null),
+    /** The channels a pane can be given. */
+    val channels: List<Channel> = emptyList(),
+    /** The pane a channel is being chosen for, or null. */
+    val picker: Int? = null,
+    /** Starting or stopping; nothing can be changed meanwhile. */
+    val busy: Boolean = false,
+    /** Both channels are playing. */
+    val active: Boolean = false,
+    /** The pane that is heard. */
+    val audioPane: Int = 0,
+    /** Pane 1 is drawn on the left. */
+    val swapped: Boolean = false,
+    val layout: MultiviewLayout = MultiviewLayout.Equal,
+    /** "My layout": each slot's place, or null before the viewer has arranged them. */
+    val custom: List<CustomPane>? = null,
+    /** "Move and resize" is under way. */
+    val arrange: Arrange? = null,
+    val menu: Boolean = false,
+    /** Why the pair is not playing, when it should be. */
+    val failure: String? = null,
+    /** Nothing here can go on (signed out, another profile): the screen closes. */
+    val gone: Boolean = false,
 )
 
+/** The panes from left to right. */
+fun paneOrder(swapped: Boolean): List<Int> = if (swapped) listOf(1, 0) else listOf(0, 1)
+
+/**
+ * Which pane each of the screen's two picture slots shows. Side by side the slots are left and right.
+ * In picture-in-picture slot 0 is the whole screen and slot 1 the small picture, and the pane that is
+ * heard is always the one on the whole screen.
+ */
+fun slotPanes(s: MultiviewState): List<Int> = if (s.layout == MultiviewLayout.Pip) listOf(s.audioPane, 1 - s.audioPane) else paneOrder(s.swapped)
+
+/** A picture's place on screen, in dp. */
+data class PaneRect(val x: Float, val y: Float, val width: Float, val height: Float)
+
+/**
+ * Where the two slots are drawn on a [width] x [height] screen; every picture is 16:9. [heardSlot] is
+ * the slot of the pane with the sound: in 70 / 30 it is the larger one, wherever it is. Slot 1 is drawn
+ * over slot 0 where they overlap (corner to corner, picture in picture, "My layout").
+ */
+fun slotRects(layout: MultiviewLayout, heardSlot: Int, width: Float, height: Float, custom: List<CustomPane>? = null, gap: Float = 6f): List<PaneRect> {
+    fun fitted(w: Float, x: Float, h: Float = height, y: Float = 0f): PaneRect { val ph = minOf(w * 9f / 16f, h); val pw = ph * 16f / 9f; return PaneRect(x + (w - pw) / 2f, y + (h - ph) / 2f, pw, ph) }
+    return when (layout) {
+        MultiviewLayout.Equal -> { val w = (width - 3 * gap) / 2f; listOf(fitted(w, gap), fitted(w, 2 * gap + w)) }
+        MultiviewLayout.Large -> {
+            val room = width - 3 * gap
+            val first = room * if (heardSlot == 0) 0.7f else 0.3f
+            listOf(fitted(first, gap), fitted(room - first, 2 * gap + first))
+        }
+        MultiviewLayout.Stacked -> { val h = (height - 3 * gap) / 2f; listOf(fitted(width, 0f, h, gap), fitted(width, 0f, h, 2 * gap + h)) }
+        MultiviewLayout.Diagonal -> {
+            val w = minOf(width * 0.56f, (height * 0.56f) * 16f / 9f); val h = w * 9f / 16f
+            listOf(PaneRect(gap, gap, w, h), PaneRect(width - gap - w, height - gap - h, w, h))
+        }
+        MultiviewLayout.Pip -> {
+            val w = width * 0.27f; val h = w * 9f / 16f; val margin = width * 0.025f
+            listOf(fitted(width, 0f), PaneRect(width - margin - w, height - margin - h, w, h))
+        }
+        MultiviewLayout.Custom -> custom?.takeIf { it.size == 2 }?.map { it.rect(width, height) } ?: slotRects(MultiviewLayout.Equal, heardSlot, width, height, null, gap)
+    }
+}
+
+/**
+ * The pane heard after Left ([side] 0) or Right (1): the picture on that side. Where neither is to the
+ * side of the other (top and bottom, picture in picture) either key gives the sound to the other one.
+ */
+fun heardAfter(s: MultiviewState, side: Int): Int {
+    val panes = slotPanes(s)
+    val centres = slotRects(s.layout, panes.indexOf(s.audioPane), 960f, 540f, s.custom).map { it.x + it.width / 2f }
+    if (s.layout == MultiviewLayout.Pip || kotlin.math.abs(centres[0] - centres[1]) < 48f) return 1 - s.audioPane
+    val leftSlot = if (centres[0] <= centres[1]) 0 else 1
+    return panes[if (side == 0) leftSlot else 1 - leftSlot]
+}
+
+/** The channels [pane] can be given: every channel but the other pane's. */
+fun pickable(channels: List<Channel>, selected: List<Channel?>, pane: Int): List<Channel> {
+    val other = selected.getOrNull(1 - pane)?.id
+    return channels.filter { it.id != other && it.id.startsWith("ch:") }
+}
+
+/** What to tell the viewer when the pair could not start; [code] is the server's error code, if it gave one. */
+fun multiviewFailure(code: String?): String = when (code) {
+    "source_busy", "source_limit_reached", "multiview_capacity" ->
+        "Your TV provider is not allowing two channels at once right now. Something else may be using it: another screen, or a recording."
+    "stream_limit_reached" -> "This profile is not allowed two streams at once. The limit is in Settings, under Users."
+    else -> "The two channels could not be started together."
+}
+
+/**
+ * Two live channels side by side, one of them heard.
+ *
+ * The server admits the two together or not at all (`POST /playback/multiview`, see
+ * contracts/multiview.md): there is never one pane playing while the other is refused. So giving a
+ * pane another channel stops both and asks again for the new pair. A pane that fails is treated the
+ * same way: both stop and the pair is asked for again, [MAX_RETRIES] times before the viewer is told.
+ *
+ * Both players decode their own sound and are always playing it; the one that is not heard has its
+ * volume at zero, so the sound moves from one channel to the other at once.
+ */
 @HiltViewModel
 class MultiviewViewModel @Inject constructor(
-    private val api:StreamHubApi,private val sessions:SessionStore,private val coordinator:PlaybackCoordinator,
-    factory:PlayerFactory,@ApplicationContext context:Context,
-):ViewModel() {
-    val players=listOf(factory.create(false,false,false),factory.create(false,false,false))
-    private val mutable=MutableStateFlow(MultiviewState())
-    internal val state=mutable.asStateFlow()
-    private val lease=AtomicMultiviewLease(api::reserveMultiview,api::releaseMultiview)
-    private val registration="multiview-${java.util.UUID.randomUUID()}"
-    private var owner:Session?=null
-    private var epoch=0L
-    private var startJob:Job?=null
-    private var listJob:Job?=null
-    private var stopJob:Job?=null
-    private var foreground=true
-    private val manager=context.getSystemService(AudioManager::class.java)
-    private val focusListener=AudioManager.OnAudioFocusChangeListener {change->if(change<0)stop("Audio focus changed. Start again when ready.")}
-    private val focusRequest=if(Build.VERSION.SDK_INT>=26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+    private val api: StreamHubApi,
+    private val sessions: SessionStore,
+    private val coordinator: PlaybackCoordinator,
+    factory: PlayerFactory,
+    @ApplicationContext context: Context,
+) : ViewModel() {
+    val players = listOf(factory.createPane(), factory.createPane())
+    /** The layout is kept from one evening to the next, "My layout" with it. */
+    private val prefs = context.getSharedPreferences("multiview", Context.MODE_PRIVATE)
+    private val mutable = MutableStateFlow(remembered())
+    val state = mutable.asStateFlow()
+
+    private val lease = AtomicMultiviewLease(api::reserveMultiview, api::releaseMultiview)
+    private val registration = "multiview-${java.util.UUID.randomUUID()}"
+    private var owner: Session? = null
+    /** Bumped by everything that makes a start under way out of date. */
+    private var epoch = 0L
+    private var startJob: Job? = null
+    private var stopJob: Job? = null
+    private var settledJob: Job? = null
+    private var foreground = true
+    /** The pair should be playing: it is started again when the app comes back to the front. */
+    private var wanted = false
+    private var retries = 0
+
+    private val manager = context.getSystemService(AudioManager::class.java)
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change < 0 && mutable.value.active) { wanted = false; stopThen { fail("Something else on the TV took over the sound.") } }
+    }
+    private val focusRequest = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()).setOnAudioFocusChangeListener(focusListener).build() else null
+
     init {
-        chooseAudio(0)
-        viewModelScope.launch {sessions.session.collect {current->
-            val prior=owner
-            if(prior!=null && (!sameSwitchSession(prior,current) || prior.profile?.languages!=current.profile?.languages)) {
-                stop("Profile or language preferences changed. Select channels again.",clearSelection=true)
-                owner=null
+        applyVolumes(0)
+        viewModelScope.launch {
+            sessions.session.collect { current ->
+                val prior = owner ?: return@collect
+                if (!sameSwitchSession(prior, current) || prior.profile?.languages != current.profile?.languages) {
+                    owner = null; wanted = false
+                    stopThen { mutable.update { it.copy(gone = true) } }
+                }
             }
-        }}
-        viewModelScope.launch {combine(players[0].state,players[1].state){left,right->listOf(left.error,right.error)}.collect {errors->
-            if(mutable.value.active && errors.any{it!=null}) stop("A pane failed. Both streams stopped; Start checks admission and audio again.")
-        }}
-    }
-    private suspend fun valid(expected:Session,generation:Long):Boolean {
-        val current=sessions.current()
-        return foreground && epoch==generation && sameSwitchSession(expected,current) && expected.profile?.languages==current.profile?.languages
-    }
-    private suspend fun ensure(expected:Session,generation:Long) {
-        currentCoroutineContext().ensureActive()
-        if(!valid(expected,generation))throw CancellationException("Multiview intent changed")
-    }
-    fun picker(index:Int) {
-        if(mutable.value.busy || mutable.value.active || index !in 0..1)return
-        mutable.update{it.copy(picker=index,query="",channels=ChannelList(),message=null)};loadChannels(0)
-    }
-    fun closePicker(){listJob?.cancel();mutable.update{it.copy(picker=null,listing=false)}}
-    fun query(value:String){mutable.update{it.copy(query=value.take(200))}}
-    fun allLanguages(value:Boolean){mutable.update{it.copy(allLanguages=value)};loadChannels(0)}
-    fun loadChannels(offset:Int=0) {
-        listJob?.cancel()
-        val query=mutable.value.query.trim();val all=mutable.value.allLanguages
-        listJob=viewModelScope.launch {
-            val original=sessions.current();val generation=epoch
-            mutable.update{it.copy(listing=true,message=null)}
-            try {
-                val result=api.channels(q=query.takeIf{it.isNotEmpty()},languages=if(all)emptyList() else null,limit=40,offset=offset.coerceAtLeast(0))
-                ensure(original,generation)
-                mutable.update{it.copy(channels=result,listing=false)}
-            }catch(e:CancellationException){throw e}
-            catch(_:Exception){if(valid(original,generation))mutable.update{it.copy(listing=false,message="Could not load channels. Retry the search.")}}
+        }
+        viewModelScope.launch {
+            combine(players[0].state, players[1].state) { left, right -> left.error != null || right.error != null }.collect { failed ->
+                if (failed && mutable.value.active) recover()
+            }
         }
     }
-    fun select(channel:Channel) {
-        val pane=mutable.value.picker ?: return
-        if(mutable.value.channels.channels.none{it.id==channel.id} || !channel.id.startsWith("ch:"))return
-        if(mutable.value.selected[1-pane]?.id==channel.id){mutable.update{it.copy(message="Choose two different channels.")};return}
-        mutable.update{it.copy(selected=it.selected.toMutableList().also{list->list[pane]=channel},picker=null,message=null)}
+
+    /** Opens with [start]'s channel in the first pane and asks for the second. Once: a restored screen keeps what it had. */
+    fun begin(start: MultiviewStart) {
+        if (mutable.value.selected.any { it != null }) return
+        mutable.update { it.copy(selected = listOf(start.first, null), channels = start.channels, picker = 1) }
     }
+
+    // ------------------------------------------------------------------ choosing channels
+
+    /** Another channel for [pane]: both stop (a new pair is a new request to the server) and the list opens. */
+    fun changeChannel(pane: Int) {
+        if (pane !in 0..1 || mutable.value.busy) return
+        wanted = false
+        mutable.update { it.copy(menu = false, failure = null) }
+        stopThen { mutable.update { it.copy(picker = pane) } }
+    }
+
+    fun select(channel: Channel) {
+        val s = mutable.value
+        val pane = s.picker ?: return
+        if (pickable(s.channels, s.selected, pane).none { it.id == channel.id }) return
+        mutable.update { it.copy(selected = it.selected.toMutableList().also { list -> list[pane] = channel }, picker = null) }
+        retries = 0
+        start()
+    }
+
+    /** The list closed without a choice: the pair as it was plays again. False when there is no pair to go back to. */
+    fun closePicker(): Boolean {
+        mutable.update { it.copy(picker = null) }
+        if (mutable.value.selected.any { it == null }) return false
+        start()
+        return true
+    }
+
+    // ------------------------------------------------------------------ while playing
+
+    /** An arrow on the remote: Left and Right move the sound, Up and Down change the layout; in "Move and resize" they do that. */
+    fun arrow(dx: Int, dy: Int) {
+        val s = mutable.value
+        if (!s.active) return
+        val arranging = s.arrange
+        when {
+            arranging != null -> mutable.update { st ->
+                val placed = st.custom ?: return@update st
+                st.copy(custom = placed.mapIndexed { slot, pane ->
+                    if (slot != arranging.slot) pane else if (arranging.resize) pane.resized(if (dy != 0) -dy else dx) else pane.moved(dx, dy)
+                })
+            }
+            dx != 0 -> chooseAudio(heardAfter(s, if (dx < 0) 0 else 1))
+            dy != 0 -> { mutable.update { it.copy(layout = it.layout.step(dy, it.custom != null)) }; remember() }
+        }
+    }
+
+    /** OK on the remote: the options, or in "Move and resize" the next step (move, size, the other picture, done). */
+    fun ok() {
+        val s = mutable.value
+        val a = s.arrange
+        when {
+            a == null -> openMenu()
+            !a.resize -> mutable.update { it.copy(arrange = a.copy(resize = true)) }
+            !a.second -> mutable.update { it.copy(arrange = Arrange(1 - a.slot, second = true)) }
+            else -> endArrange()
+        }
+    }
+
+    fun chooseAudio(pane: Int) {
+        if (pane !in 0..1) return
+        applyVolumes(pane)
+        mutable.update { it.copy(audioPane = pane) }
+    }
+
+    private fun applyVolumes(heard: Int) = players.forEachIndexed { index, player -> player.exoPlayer.volume = if (index == heard) 1f else 0f }
+
+    /** The two pictures change places. */
+    fun swapSides() = mutable.update { it.copy(swapped = !it.swapped, menu = false) }
+    fun setLayout(layout: MultiviewLayout) { mutable.update { it.copy(layout = layout, menu = false) }; remember() }
+
+    /** "Move and resize": the pictures start where they are now, as "My layout", and the one with the sound is first. */
+    fun startArrange() {
+        mutable.update { s ->
+            if (!s.active) return@update s
+            val panes = slotPanes(s)
+            val heardSlot = panes.indexOf(s.audioPane)
+            val placed = slotRects(s.layout, heardSlot, 960f, 540f, s.custom).map { CustomPane.of(it, 960f, 540f) }
+            s.copy(layout = MultiviewLayout.Custom, custom = placed, swapped = panes[0] == 1, arrange = Arrange(heardSlot), menu = false)
+        }
+    }
+
+    fun endArrange() { mutable.update { it.copy(arrange = null) }; remember() }
+
+    private fun remember() {
+        val s = mutable.value
+        prefs.edit().putString(KEY_LAYOUT, s.layout.name).putString(KEY_CUSTOM, s.custom?.joinToString(";") { "${it.cx},${it.cy},${it.w}" }).apply()
+    }
+
+    private fun remembered(): MultiviewState {
+        val custom = runCatching {
+            prefs.getString(KEY_CUSTOM, null)?.split(";")?.map { part -> part.split(",").map(String::toFloat).let { CustomPane(it[0], it[1], it[2]) } }?.takeIf { it.size == 2 }
+        }.getOrNull()
+        val layout = runCatching { MultiviewLayout.valueOf(prefs.getString(KEY_LAYOUT, null).orEmpty()) }.getOrDefault(MultiviewLayout.Equal)
+        return MultiviewState(layout = if (layout == MultiviewLayout.Custom && custom == null) MultiviewLayout.Equal else layout, custom = custom)
+    }
+
+    fun openMenu() { if (mutable.value.active) mutable.update { it.copy(menu = true) } }
+    fun closeMenu() = mutable.update { it.copy(menu = false) }
+
+    // ------------------------------------------------------------------ start
+
+    private suspend fun valid(expected: Session, generation: Long): Boolean {
+        val current = sessions.current()
+        return foreground && epoch == generation && sameSwitchSession(expected, current) && expected.profile?.languages == current.profile?.languages
+    }
+
+    private suspend fun ensure(expected: Session, generation: Long) {
+        currentCoroutineContext().ensureActive()
+        if (!valid(expected, generation)) throw CancellationException("Multiview intent changed")
+    }
+
     /**
      * Each pane is a channel, and a channel is never held for an audio choice (owner's decision: "if I open a
      * channel, don't prompt me at all"). The options call still proves the pane's own variant before a pair is
      * reserved; opening it is the consent, sent explicitly so a server that still checks channel audio admits it.
      */
-    private suspend fun preflight(channel:Channel,original:Session,generation:Long):PlaybackRequest {
-        val options=api.playbackOptions(channel.id,channel.sourceId);ensure(original,generation)
-        require(options.id==channel.id && options.options.any{it.sourceId==channel.sourceId && it.variantId==channel.id}) {"Channel audio options unavailable"}
-        return PlaybackRequest(channel.id,sourceId=channel.sourceId,variantId=channel.id,allowUnverifiedAudio=true)
+    private suspend fun preflight(channel: Channel, original: Session, generation: Long): PlaybackRequest {
+        val options = api.playbackOptions(channel.id, channel.sourceId); ensure(original, generation)
+        require(options.id == channel.id && options.options.any { it.sourceId == channel.sourceId && it.variantId == channel.id }) { "Channel audio options unavailable" }
+        return PlaybackRequest(channel.id, sourceId = channel.sourceId, variantId = channel.id, allowUnverifiedAudio = true)
     }
+
+    /** Starts the selected pair. Also "Try again". */
     fun start() {
-        if(mutable.value.busy || mutable.value.active || !foreground)return
-        val channels=mutable.value.selected.filterNotNull()
-        if(channels.size!=2 || channels[0].id==channels[1].id)return
-        val generation=++epoch
-        mutable.update{it.copy(busy=true,message="Checking both channels and source capacity…")}
-        startJob=viewModelScope.launch {
-            val original=sessions.current();owner=original
+        val s = mutable.value
+        val channels = s.selected.filterNotNull()
+        if (s.active || !foreground || channels.size != 2 || channels[0].id == channels[1].id) return
+        if (startJob?.isActive == true) return
+        wanted = true
+        val generation = ++epoch
+        mutable.update { it.copy(busy = true, failure = null, menu = false, picker = null) }
+        val stopping = stopJob
+        startJob = viewModelScope.launch {
+            // A stop under way gives its connections back first: the server counts them.
+            stopping?.join()
+            val original = sessions.current(); owner = original
             try {
                 coordinator.unregisterActivePlayer(registration)
-                players.forEach{it.stop()};check(lease.close()) {"Previous pair cleanup uncertain"}
-                coordinator.clearForProfileSwitch() // Release any ordinary/DVR player before reserving a pair.
-                ensure(original,generation)
-                coordinator.registerActivePlayer(registration){stopForExternal()}
-                val requests=channels.map{channel->preflight(channel,original,generation)}
-                ensure(original,generation)
-                val recovery=api.playbackGeneration();ensure(original,generation)
-                val granted=lease.open(original,MultiviewRequest(requests,recovery.generation)){valid(original,generation)}
-                ensure(original,generation)
-                if(!requestFocus())error("Audio focus unavailable")
-                players.forEachIndexed{index,player->ensure(original,generation);player.play(granted.panes[index],original)}
-                check(players.none{it.state.value.error!=null}) {"A pane failed during startup"}
-                mutable.update{it.copy(active=true,busy=false,message="Two live streams admitted together. Local rewind is unavailable.")}
-            }catch(e:CancellationException){
-                withContext(NonCancellable){players.forEach{it.stop()};lease.close();abandonFocus()}
+                players.forEach { it.stop() }; check(lease.close()) { "Previous pair cleanup uncertain" }
+                coordinator.clearForProfileSwitch() // The player this screen was opened from lets go of its channel before two are asked for.
+                ensure(original, generation)
+                coordinator.registerActivePlayer(registration) { wanted = false; halt() }
+                val requests = channels.map { channel -> preflight(channel, original, generation) }
+                ensure(original, generation)
+                val recovery = api.playbackGeneration(); ensure(original, generation)
+                val granted = lease.open(original, MultiviewRequest(requests, recovery.generation)) { valid(original, generation) }
+                ensure(original, generation)
+                if (!requestFocus()) error("Audio focus unavailable")
+                applyVolumes(mutable.value.audioPane)
+                players.forEachIndexed { index, player -> ensure(original, generation); player.play(granted.panes[index], original) }
+                check(players.none { it.state.value.error != null }) { "A pane failed during startup" }
+                mutable.update { it.copy(active = true, busy = false) }
+                settledJob?.cancel()
+                settledJob = viewModelScope.launch { delay(SETTLED_MS); retries = 0 }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) { players.forEach { it.stop() }; lease.close(); abandonFocus() }
                 throw e
+            } catch (e: Exception) {
+                players.forEach { it.stop() }; lease.close(); abandonFocus()
+                if (epoch == generation) { wanted = false; fail(multiviewFailure((e as? ApiException)?.error?.code)) }
+            } finally {
+                if (epoch == generation) mutable.update { it.copy(busy = false) }
             }
-            catch(e:Exception) {
-                players.forEach{it.stop()};lease.close();abandonFocus()
-                if(epoch==generation)mutable.update{it.copy(active=false,message=when((e as? ApiException)?.error?.code){
-                    "source_busy","source_limit_reached","multiview_capacity"->"The server could not reserve two source connections. Neither pane started; capacity settings are unchanged."
-                    else->"Pair could not start. No single-pane fallback. The source may permit only one connection; wait before a manual retry."
-                })}
-            }finally{if(epoch==generation)mutable.update{it.copy(busy=false)}}
         }
     }
-    private fun requestFocus():Boolean = if(Build.VERSION.SDK_INT>=26)manager.requestAudioFocus(focusRequest!!)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        else @Suppress("DEPRECATION") (manager.requestAudioFocus(focusListener,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-    private fun abandonFocus(){if(Build.VERSION.SDK_INT>=26)manager.abandonAudioFocusRequest(focusRequest!!) else @Suppress("DEPRECATION") manager.abandonAudioFocus(focusListener)}
-    fun chooseAudio(index:Int){if(index !in 0..1)return;players.forEach{it.exoPlayer.volume=0f};players[index].exoPlayer.volume=1f;mutable.update{it.copy(audioPane=index)}}
-    private suspend fun stopForExternal(message:String="Pair stopped. Start checks audio and capacity again.") {
-        epoch++;val pending=startJob;startJob=null;pending?.cancelAndJoin()
-        players.forEach{it.stop()};val released=lease.close();abandonFocus();coordinator.unregisterActivePlayer(registration)
-        mutable.update{it.copy(active=false,busy=false,message=if(released)message else "Stop could not be confirmed. The server lease must expire or be recovered before retry.")}
+
+    private fun fail(message: String) = mutable.update { it.copy(active = false, busy = false, menu = false, failure = message) }
+
+    /** A pane stopped: the pair is asked for again, a few times, before the viewer is told. */
+    private fun recover() {
+        if (retries >= MAX_RETRIES) { wanted = false; stopThen { fail("One of the channels stopped and would not come back.") }; return }
+        retries++
+        stopThen { mutable.update { it.copy(busy = true) }; delay(RETRY_PAUSE_MS); start() }
     }
-    fun stop(message:String="Paused: both streams released. Start resumes at live with new checks.",clearSelection:Boolean=false) {
-        epoch++;startJob?.cancel();listJob?.cancel()
-        mutable.update{it.copy(active=false,busy=true,picker=null,message=message,selected=if(clearSelection)listOf(null,null) else it.selected)}
-        if(stopJob?.isActive!=true) stopJob=viewModelScope.launch {stopForExternal(message)}
+
+    private fun requestFocus(): Boolean =
+        if (Build.VERSION.SDK_INT >= 26) manager.requestAudioFocus(focusRequest!!) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        else @Suppress("DEPRECATION") (manager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+
+    private fun abandonFocus() {
+        if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(focusRequest!!) else @Suppress("DEPRECATION") manager.abandonAudioFocus(focusListener)
     }
-    fun background(){foreground=false;stop()}
-    fun foreground(){foreground=true}
+
+    // ------------------------------------------------------------------ stop
+
+    /** Stops both players and gives the pair back to the server. */
+    private suspend fun halt() {
+        epoch++
+        val pending = startJob; startJob = null; pending?.cancelAndJoin()
+        settledJob?.cancel()
+        players.forEach { it.stop() }
+        lease.close(); abandonFocus(); coordinator.unregisterActivePlayer(registration)
+        mutable.update { it.copy(active = false, busy = false) }
+    }
+
+    /** Stops, one stop after another, then runs [after] (which may start again). */
+    private fun stopThen(after: suspend () -> Unit = {}) {
+        epoch++; startJob?.cancel()
+        mutable.update { it.copy(active = false, busy = true, menu = false, arrange = null) }
+        val previous = stopJob
+        stopJob = viewModelScope.launch { previous?.join(); halt(); after() }
+    }
+
+    /** Both stopped and given back, for good: what the screen waits for before it plays one channel alone, or leaves. */
+    suspend fun stopAndWait() {
+        wanted = false
+        stopThen()
+        stopJob?.join()
+    }
+
+    fun background() {
+        foreground = false
+        stopThen()
+    }
+
+    fun foreground() {
+        foreground = true
+        if (wanted) viewModelScope.launch { stopJob?.join(); if (wanted) start() }
+    }
+
     override fun onCleared() {
-        epoch++;val pending=startJob;pending?.cancel();listJob?.cancel();abandonFocus();coordinator.unregisterActivePlayer(registration)
-        val cleanup=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
-        cleanup.launch {try{pending?.join();lease.close()}finally{players.forEach{it.release()};cleanup.cancel()}}
+        epoch++; val pending = startJob; pending?.cancel(); abandonFocus(); coordinator.unregisterActivePlayer(registration)
+        val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        cleanup.launch { try { pending?.join(); stopJob?.join(); lease.close() } finally { players.forEach { it.release() }; cleanup.cancel() } }
+    }
+
+    private companion object {
+        const val KEY_LAYOUT = "layout"
+        const val KEY_CUSTOM = "custom"
+        const val MAX_RETRIES = 3
+        const val RETRY_PAUSE_MS = 1_500L
+        /** A pair that has played this long is taken as working: the next failure starts counting again. */
+        const val SETTLED_MS = 60_000L
     }
 }

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
+from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
@@ -118,6 +119,11 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")
     if body.panes[0].id == body.panes[1].id:
         raise Conflict("Choose two different channels.", code="multiview_same_channel")
+    # A second channel added beside the one being watched: that channel's own stream on this device gives
+    # its connection back first, or the pair would be turned away as source_busy by what it replaces.
+    # Only this device's own stream is touched, so nothing here needs authorizing.
+    for pane in body.panes:
+        await c.proxy.release_replaced(p.profile_id, p.session_id, pane.id)
     descriptors = []
     grants = []
     members = {}
@@ -292,7 +298,8 @@ async def recovery_stop(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[s
     async with c.proxy.recovery_lock:
         c.proxy.pause()
         c.tokens.revoke_all()
-        # Persist before stopping: a restart must not silently resume playback.
+        # Persist before stopping: a restart must not silently resume playback, or let old tokens play again.
+        await adopt_playback_epochs(c, renew=True)
         await c.app_settings.set_recovery_paused(True)
         return await c.proxy.stop_owned()
 

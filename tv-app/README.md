@@ -321,8 +321,29 @@ Screenshots for review: `./gradlew :feature:browse:testDebugUnitTest --tests '*B
 The native browsing screens (`feature/home`, `details`, `livetv`, `guide`, `search`, `favorites`,
 `recordings`, `requests`, `settings`, `sources`) were deleted with version 1.2.0: the web app is those
 screens now. Left in the code but not reachable: the native "Who's watching?" picker in
-`feature/onboarding`, the two-pane `MultiviewScreen` in `feature/player`, and the rail and tile
-components in `core/ui`.
+`feature/onboarding`, and the rail and tile components in `core/ui`.
+
+### Two channels at once
+
+A live channel's control row has **Two channels**: the channel stays, the list opens for a second one,
+and both play (`MultiviewActivity`, `MultiviewScreen` and `MultiviewViewModel` in `feature/player`; the
+hub admits the pair together or not at all, see `contracts/multiview.md`). One of them is heard.
+
+| Remote | Does |
+| --- | --- |
+| Left / Right | The sound goes to the picture on that side, at once. In picture in picture (and top and bottom) either key gives it to the other one. |
+| Up / Down | The layout: side by side, 70 / 30 (the one with sound larger), top and bottom, corner to corner, picture in picture, then "My layout" once there is one. |
+| OK | Options: watch only this channel, change either channel, layout, move and resize, swap places, close both. |
+| Back | Closes what is open, then both channels. |
+
+**Move and resize** (in the options): the arrows move the picture with the white frame, OK goes on to
+its size (Up or Right larger, Down or Left smaller), OK again to the other picture, OK again when done.
+The result is kept as "My layout", and the layout last used is the one the screen opens with.
+
+Both players decode their own sound (nothing is passed through to a receiver while two play), so the
+one not heard is simply at volume zero and the switch is instant. Giving a pane another channel stops
+both and asks the hub for the new pair. A pane that fails restarts the pair, three times before the
+viewer is told.
 
 ## Design tokens
 
