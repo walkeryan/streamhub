@@ -148,10 +148,16 @@ jobs:
           api-level: ${{ matrix.api }}
           target: android-tv
           arch: x86
+          # The runner has four cores and 16 GB; the API 34 TV image dropped offline just after boot
+          # with the action's defaults (two cores, its own RAM size).
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: tv-app
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon
+          script: |
+            sh ./scripts/wait-for-emulator.sh
+            ./gradlew :app:connectedDebugAndroidTest --no-daemon
       - name: Upload the test report
         if: always()
         uses: actions/upload-artifact@v4
