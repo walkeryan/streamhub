@@ -3973,6 +3973,8 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [answer], properties: { answer: {type: string, description: "hex HMAC-SHA256 of the nonce under the probe key"} } } } } }
         '429': { description: Too many probes from this address }
+  /system/loop:
+    get: { summary: Event-loop lag (last minute and since start) and where the last stall was stuck; admin only, responses: { '200': { description: ok } } }
   /health:
     get: { security: [], responses: { '200': { description: ok } } }
   /ready:

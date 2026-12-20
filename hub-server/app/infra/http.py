@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Any
 
@@ -14,6 +15,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_UA = "StreamHub/1.0 (+https://github.com/streamhub)"
 REDIRECTS = (301, 302, 303, 307, 308)
+# Bodies bigger than this are decoded off the event loop: a big provider catalog takes seconds.
+JSON_IN_THREAD_BYTES = 256 * 1024
 
 
 def make_client(timeout: float | httpx.Timeout | None = 20.0, **kw: Any) -> httpx.AsyncClient:
@@ -94,3 +97,14 @@ async def pin_upstream_session(http: httpx.AsyncClient, url: str, headers: dict[
         if resp is not None:
             await resp.aclose()
     return url
+
+
+async def json_body(resp: httpx.Response) -> Any:
+    """``resp.json()``, decoded in a worker thread when the body is large.
+
+    Raises ``ValueError`` on a body that isn't JSON, like ``resp.json()`` does.
+    """
+    body = resp.content
+    if len(body) < JSON_IN_THREAD_BYTES:
+        return resp.json()
+    return await asyncio.to_thread(json.loads, body)
