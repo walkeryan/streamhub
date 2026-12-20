@@ -1155,6 +1155,12 @@ class Health(_M):
     db: bool
 
 
+class Ready(_M):
+    status: str  # "ready" | "not_ready"
+    version: str
+    checks: dict[str, bool]
+
+
 class SportsListing(_M):
     id: str
     sport: str
@@ -1855,3 +1861,36 @@ class RecordingRulePatch(_M):
     pad_before_s: int | None = Field(default=None, ge=0, le=21600)
     pad_after_s: int | None = Field(default=None, ge=0, le=21600)
     enabled: bool | None = None
+
+
+class LoopStall(_M):
+    at: float
+    quiet_ms: int
+    where: str
+
+
+class LoopLag(_M):
+    running: bool
+    recent_max_ms: float
+    recent_p99_ms: float
+    max_ms: float
+    stalls: int
+    last_stall: LoopStall | None = None
+
+
+class Backup(_M):
+    name: str
+    created_at: str
+    reason: str
+    app_version: str
+    schema_revision: str | None = None
+    size_bytes: int
+    sha256: str
+    includes_secret_key: bool
+
+
+class Backups(_M):
+    enabled: bool
+    folder: str
+    last: dict[str, Any] | None = None
+    backups: list[Backup]

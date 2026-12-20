@@ -49,6 +49,16 @@ class AppSettings(BaseSettings):
     dvr_dir: Path | None = None
     dvr_reserve_dir: Path | None = None
     database_url: str | None = None
+    # Daily consistent backups of the database and secret.key (services/backups.py), and one before
+    # every schema upgrade. BACKUP_DIR defaults to CONFIG_DIR/backups.
+    backup_enabled: bool = True
+    backup_dir: Path | None = None
+    backup_keep: int = 7
+    backup_keep_pre_migrate: int = 3
+    backup_hour_utc: int = 4
+    # Posted {"text": "..."} when something needs a person (today: a failed backup). Works with
+    # Slack, Discord (/slack suffix), ntfy and most chat webhooks.
+    alert_webhook_url: str | None = Field(default=None, repr=False)
     # Origins other than the server's own that may call the API with credentials. None by default:
     # the web app is served from the same origin, and the dev server proxies /api.
     cors_origins: str = ""
@@ -57,6 +67,8 @@ class AppSettings(BaseSettings):
     forwarded_allow_ips: str = "127.0.0.1"
     # /api/docs and /api/openapi.json describe every route to whoever asks: off unless enabled.
     api_docs_enabled: bool = False
+    # Prometheus scrapes /metrics with this as a Bearer token; empty leaves /metrics off.
+    metrics_token: str = ""
     log_level: str = "INFO"
     log_format: str = "json"  # json | text
     enable_scheduler: bool = True
@@ -65,6 +77,8 @@ class AppSettings(BaseSettings):
     iptv_org_channels_url: str = "https://iptv-org.github.io/api/channels.json"
     plex_product: str = "StreamHub"
     stream_token_ttl_s: int = 6 * 3600
+    # The event loop is watched for stalls; one longer than this is logged with where it was stuck.
+    loop_stall_warn_s: float = 1.0
     access_token_ttl_s: int = 15 * 60
     refresh_token_ttl_s: int = 30 * 24 * 3600
     http_timeout_s: float = 20.0
@@ -133,6 +147,10 @@ class AppSettings(BaseSettings):
         if default.is_dir():
             return default
         return self.config_dir / "transcode"
+
+    @property
+    def backup_path(self) -> Path:
+        return self.backup_dir or self.config_dir / "backups"
 
     @property
     def cache_dir(self) -> Path:

@@ -40,7 +40,11 @@ class PlayerEngine(context: Context, handleAudioFocus: Boolean = true) {
         .setRenderersFactory(
             // An FFmpeg audio decoder (if bundled, see README) plays only what the TV's own decoders
             // and passthrough cannot, e.g. DTS. No-op without one.
-            SoftwareAudioRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
+            SoftwareAudioRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                // If the TV's preferred decoder fails to start (some boxes list codecs they can't run),
+                // try the next one instead of stopping playback.
+                .setEnableDecoderFallback(true),
         )
         .setMediaSourceFactory(mediaSources)
         .setLoadControl(

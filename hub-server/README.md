@@ -21,7 +21,8 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 ```
 
 - API docs: http://localhost:8787/api/docs (OpenAPI JSON at `/api/openapi.json`)
-- Health: `GET /api/v1/health`
+- Health: `GET /api/v1/health` (always 200; `status` says ok or degraded)
+- Readiness: `GET /api/v1/ready` (503 unless the database answers and `/config` and `/transcode` take writes; used by the Docker health check and CI)
 - Log in: `GET /api/v1/profiles` → `POST /api/v1/auth/login {profile_id, password}`
 
 ## Configuration (environment)
