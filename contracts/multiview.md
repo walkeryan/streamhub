@@ -44,3 +44,11 @@ that failed prepares the same address again; it never resolves alone.
 Local buffer recording is not offered for a pair. Ordinary playback and its existing
 DVR authorization remain separate. Production capacity remains unchanged; capacity
 two is covered only by synthetic tests, not a production playback acceptance test.
+
+## Pairs that are not two live channels
+
+The TV's split screen also shows a channel beside a film or an episode, or two
+titles. Those are not admitted here: each pane is an ordinary
+`POST /playback/resolve`, counted and limited like any other play (at most one
+of them holds a provider connection for a live channel). This endpoint stays
+for two live channels only and still answers `multiview_live_only` otherwise.

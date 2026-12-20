@@ -13,7 +13,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.shadow
+import com.streamhub.tv.core.ui.components.GlassRow
+import com.streamhub.tv.core.ui.components.LocalPillRows
+import com.streamhub.tv.core.ui.theme.glass
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,19 +63,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
-import com.streamhub.tv.core.data.model.Channel
 import com.streamhub.tv.core.player.VideoSurface
-import com.streamhub.tv.core.ui.components.ButtonStyle
-import com.streamhub.tv.core.ui.components.DialogText
-import com.streamhub.tv.core.ui.components.DialogTitle
 import com.streamhub.tv.core.ui.components.GlassIcons
-import com.streamhub.tv.core.ui.components.GlassPanel
 import com.streamhub.tv.core.ui.components.GroupLabel
-import com.streamhub.tv.core.ui.components.ShButton
 import com.streamhub.tv.core.ui.theme.LocalThemeTokens
 import kotlinx.coroutines.delay
 
-/** What the viewer can do on the two-channel screen. */
+/** What the viewer can do on the split screen. */
 class MultiviewActions(
     /** An arrow: Left and Right move the sound, Up and Down change the layout; in "Move and resize" they move or size the picture. */
     val onArrow: (dx: Int, dy: Int) -> Unit,
@@ -75,35 +78,41 @@ class MultiviewActions(
     val onStartArrange: () -> Unit,
     val onEndArrange: () -> Unit,
     val onCloseMenu: () -> Unit,
-    val onPick: (Channel) -> Unit,
-    val onClosePicker: () -> Unit,
-    val onChangeChannel: (Int) -> Unit,
+    /** Something else for this pane: the app's own browse and search open, and what is played there takes its place. */
+    val onChange: (Int) -> Unit,
     val onSwapSides: () -> Unit,
     val onLayout: (MultiviewLayout) -> Unit,
+    /** A film or an episode that has the sound: play or pause, and a step back or on. */
+    val onPlayPause: () -> Unit,
+    val onSeek: (Long) -> Unit,
     val onRetry: () -> Unit,
-    /** Leave the two-channel screen and watch this channel on its own. */
-    val onWatchOnly: (Channel) -> Unit,
+    /** Leave the split screen and watch this one on its own. */
+    val onWatchOnly: (PaneTitle) -> Unit,
     val onExit: () -> Unit,
 )
 
 /**
- * Two live channels side by side, for two games at once.
+ * Two pictures at once, for two games, or a game beside a film.
  *
  *  Left / Right = the sound goes to the picture on that side, at once (it has the coloured frame and the speaker);
  *                 in picture-in-picture the two pictures change places and the sound goes with the large one
  *  Up / Down    = the layout: side by side, 70 / 30 (the one with sound larger), top and bottom, corner to
  *                 corner, picture in picture, and "My layout" once the viewer has made one
- *  OK           = options: watch only this channel, change either channel, swap places, layout, move and resize, close both
- *  Back         = closes what is open; with nothing open, closes both channels
+ *  OK           = options, in the player's own side panel: watch only this one, change either picture (in
+ *                 the app's browse and search), layout, move and resize, swap places, close both; a film
+ *                 or an episode that has the sound adds pause and a step back or on
+ *  Play/Pause   = pauses or plays a film or an episode that has the sound
+ *  Back         = closes what is open; with nothing open, closes both
  *
  *  Move and resize (from the options): the arrows move the picture with the white frame, OK goes on to
  *  sizing it (Up or Right larger, Down or Left smaller), OK again to the other picture, OK again and it
  *  is done. Back is done at any step. What is made is kept as "My layout".
  *
- * Opened from a live channel's control row with that channel on the left; the list opens for the second.
+ * Opened from the player's "Split screen" button: the app's browse comes back, and whatever is played
+ * there next plays beside what was on ([MultiviewPick]).
  */
 @Composable
-fun MultiviewScreen(onExit: () -> Unit, onWatchOnly: (Channel) -> Unit, vm: MultiviewViewModel = hiltViewModel()) {
+fun MultiviewScreen(onExit: () -> Unit, onWatchOnly: (PaneTitle) -> Unit, onChange: (Int) -> Unit, vm: MultiviewViewModel = hiltViewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
     val left by vm.players[0].state.collectAsStateWithLifecycle()
     val right by vm.players[1].state.collectAsStateWithLifecycle()
@@ -120,26 +129,27 @@ fun MultiviewScreen(onExit: () -> Unit, onWatchOnly: (Channel) -> Unit, vm: Mult
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(s.gone) { if (s.gone) onExit() }
-    val actions = remember(vm, onExit, onWatchOnly) {
+    val actions = remember(vm, onExit, onWatchOnly, onChange) {
         MultiviewActions(
             onArrow = vm::arrow,
             onOk = vm::ok,
             onStartArrange = vm::startArrange,
             onEndArrange = vm::endArrange,
             onCloseMenu = vm::closeMenu,
-            onPick = vm::select,
-            // No second channel was chosen: back to the first one, on its own.
-            onClosePicker = { if (!vm.closePicker()) vm.state.value.selected.firstNotNullOfOrNull { it }?.let(onWatchOnly) ?: onExit() },
-            onChangeChannel = vm::changeChannel,
+            onChange = onChange,
             onSwapSides = vm::swapSides,
             onLayout = vm::setLayout,
+            onPlayPause = vm::playPause,
+            onSeek = vm::seekBy,
             onRetry = vm::start,
             onWatchOnly = onWatchOnly,
             onExit = onExit,
         )
     }
     // Slot 1's picture lies over slot 0's in picture-in-picture, so its surface is the one on top.
-    MultiviewContent(s, buffering = listOf(left.buffering, right.buffering), actions = actions) { slot, pane, modifier -> VideoSurface(vm.players[pane], modifier, onTop = slot == 1) }
+    MultiviewContent(s, buffering = listOf(left.buffering, right.buffering), actions = actions, playing = listOf(left.isPlaying, right.isPlaying)) { slot, pane, modifier ->
+        VideoSurface(vm.players[pane], modifier, onTop = slot == 1)
+    }
 }
 
 /** The screen without its players: [picture] draws a pane's picture in one of the two slots (see [slotPanes]). */
@@ -148,14 +158,14 @@ fun MultiviewContent(
     s: MultiviewState,
     buffering: List<Boolean>,
     actions: MultiviewActions,
+    /** Whether each pane's picture is moving: what "Pause" or "Play" says for a film. */
+    playing: List<Boolean> = listOf(true, true),
     picture: @Composable (slot: Int, pane: Int, modifier: Modifier) -> Unit,
 ) {
-    val picking = s.picker != null
-    val failed = s.failure != null && !picking
-    val plain = !picking && !failed && !s.menu
+    val failed = s.failure != null
+    val plain = !failed && !s.menu
     BackHandler {
         when {
-            picking -> actions.onClosePicker()
             s.menu -> actions.onCloseMenu()
             s.arrange != null -> actions.onEndArrange()
             else -> actions.onExit()
@@ -189,42 +199,43 @@ fun MultiviewContent(
                 enabled = s.active,
                 onArrow = { dx, dy -> presses++; actions.onArrow(dx, dy) },
                 onOk = actions.onOk,
+                onPlayPause = actions.onPlayPause,
             )
-            if (s.busy) Notice("Starting both channels…", Modifier.align(Alignment.Center))
+            if (s.busy) Notice("Starting both…", Modifier.align(Alignment.Center))
             // What the screen did by itself (a pane moved to another feed of its game), across the bottom, in view however the pictures lie.
             s.notice?.let { Notice(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp)) }
             // Side by side leaves a band free under the pictures. Every other layout has a picture and its name
             // along the bottom, so there the hint goes to the top.
             val hintPlace = if (s.layout == MultiviewLayout.Equal || s.layout == MultiviewLayout.Large) Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp)
                 else Modifier.align(Alignment.TopCenter).padding(top = 26.dp)
-            s.arrange?.let { a -> Notice(arrangeHint(a, s.selected.getOrNull(panes.getOrElse(a.slot) { 0 })?.name), Modifier.align(Alignment.TopCenter).padding(top = 26.dp)) }
+            s.arrange?.let { a -> Notice(arrangeHint(a, s.selected.getOrNull(panes.getOrElse(a.slot) { 0 })?.label), Modifier.align(Alignment.TopCenter).padding(top = 26.dp)) }
             AnimatedVisibility(hint && !s.busy && s.arrange == null, hintPlace, enter = fadeIn(), exit = fadeOut()) {
                 Notice("◀ ▶  Switch sound      ▲ ▼  ${s.layout.label}      OK  Options")
             }
         }
-        if (picking || failed || s.menu) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        // The options leave both pictures in view (a light veil, the panel at the side); a failure has nothing to show behind it.
+        if (failed || s.menu) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (failed) 0.6f else 0.3f)))
         when {
-            picking -> PickPanel(s, s.picker ?: 0, actions)
             failed -> FailedCard(s, actions, Modifier.align(Alignment.Center))
-            s.menu -> MenuCard(s, actions, Modifier.align(Alignment.Center))
+            s.menu -> OptionsPanel(s, actions, playing.getOrElse(s.audioPane) { true }, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
 
 /** One picture, 16:9, with its channel's name under a corner; the one that is heard has the frame and the speaker. */
 @Composable
-private fun Pane(channel: Channel?, heard: Boolean, buffering: Boolean, small: Boolean, over: Boolean, arranging: Boolean, framed: Boolean, modifier: Modifier, picture: @Composable (Modifier) -> Unit) {
+private fun Pane(channel: PaneTitle?, heard: Boolean, buffering: Boolean, small: Boolean, over: Boolean, arranging: Boolean, framed: Boolean, modifier: Modifier, picture: @Composable (Modifier) -> Unit) {
     val t = LocalThemeTokens.current
     val shape = RoundedCornerShape(6.dp)
     Box(
         modifier.clip(shape).background(Color(0xFF0B0C0E))
             // The picture being moved has the white frame. One lying on another always has a frame, so it stands off it.
             .border(3.dp, if (arranging) Color.White else if (heard && framed) t.accent else if (small || over) Color.White.copy(alpha = 0.55f) else Color.Transparent, shape)
-            .semantics { contentDescription = listOfNotNull(channel?.name, "sound on".takeIf { heard }).joinToString(", ") },
+            .semantics { contentDescription = listOfNotNull(channel?.label, "sound on".takeIf { heard }).joinToString(", ") },
     ) {
         picture(Modifier.fillMaxSize().padding(3.dp))
         if (buffering) Text("Loading…", Modifier.align(Alignment.Center), color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
-        if (channel != null) {
+        if (channel != null && channel.name.isNotBlank()) {
             Row(
                 Modifier.align(Alignment.BottomStart).padding(if (small) 7.dp else 10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -250,13 +261,14 @@ private fun Notice(text: String, modifier: Modifier = Modifier) {
  * closed a panel is not a new one.
  */
 @Composable
-private fun KeyCatcher(enabled: Boolean, onArrow: (Int, Int) -> Unit, onOk: () -> Unit) {
+private fun KeyCatcher(enabled: Boolean, onArrow: (Int, Int) -> Unit, onOk: () -> Unit, onPlayPause: () -> Unit) {
     val focus = remember { FocusRequester() }
     var okDown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     Box(
         Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
             val down = e.type == KeyEventType.KeyDown
+            if (e.key == Key.MediaPlayPause || e.key == Key.MediaPlay || e.key == Key.MediaPause) { if (down && enabled) onPlayPause(); return@onKeyEvent true }
             when (multiviewKey(e.key)) {
                 MultiviewKey.Left -> { if (down && enabled) onArrow(-1, 0); true }
                 MultiviewKey.Right -> { if (down && enabled) onArrow(1, 0); true }
@@ -283,63 +295,102 @@ internal fun multiviewKey(key: Key): MultiviewKey? = when (key) {
     else -> null
 }
 
-/** The channel list for one pane, down the left as in the player, with what it is for beside it. */
+/** The player's side panel: near-black glass with a hairline edge, its rows white pills under focus. */
 @Composable
-private fun PickPanel(s: MultiviewState, pane: Int, actions: MultiviewActions) {
-    val other = s.selected.getOrNull(1 - pane)
-    Row(Modifier.fillMaxSize()) {
-        MiniList(pickable(s.channels, s.selected, pane), s.selected.getOrNull(pane)?.id, actions.onPick)
-        Column(Modifier.padding(start = 34.dp, top = 54.dp, end = 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DialogTitle(if (s.selected.getOrNull(pane) == null) "Choose the second channel" else "Choose another channel")
-            other?.let { DialogText("It plays beside ${it.name}. Left and Right move the sound from one to the other.", color = Color.White.copy(alpha = 0.78f)) }
-        }
+private fun SidePanel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    CompositionLocalProvider(LocalPillRows provides true) {
+        Column(
+            modifier.shadow(24.dp, shape).clip(shape).background(PanelInk).border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp), content = content,
+        )
     }
 }
 
-/** OK while both play: what can be done with the channel that is heard, and with the pair. */
 @Composable
-internal fun MenuCard(s: MultiviewState, actions: MultiviewActions, modifier: Modifier = Modifier) {
+private fun PanelTitle(title: String, facts: String?) {
+    val g = glass
+    Column(Modifier.padding(start = 10.dp, end = 8.dp, bottom = 10.dp)) {
+        Text(title, color = g.text, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        facts?.let { Text(it, color = g.muted, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+@Composable
+private fun PanelSection(label: String) = GroupLabel(label, Modifier.padding(start = 14.dp, top = 16.dp, bottom = 6.dp))
+
+/** OK while both play: what can be done with the picture that is heard, and with the pair. The player's settings panel, at the right. */
+@Composable
+internal fun OptionsPanel(s: MultiviewState, actions: MultiviewActions, heardPlaying: Boolean, modifier: Modifier = Modifier) {
     val heard = s.selected.getOrNull(s.audioPane)
     val other = s.selected.getOrNull(1 - s.audioPane)
     val first = remember { FocusRequester() }
-    GlassPanel(modifier.width(640.dp), padding = PaddingValues(26.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        DialogTitle(heard?.name ?: "Options", maxLines = 1)
-        val row = Modifier.fillMaxWidth()
-        val gap = Arrangement.spacedBy(8.dp)
-        heard?.let { ShButton("Watch only this channel", { actions.onWatchOnly(it) }, row.focusRequester(first), style = ButtonStyle.Primary) }
-        Row(row, horizontalArrangement = gap) {
-            ShButton("Change this channel", { actions.onChangeChannel(s.audioPane) }, Modifier.weight(1f))
-            ShButton("Change ${other?.name ?: "the other"}", { actions.onChangeChannel(1 - s.audioPane) }, Modifier.weight(1f))
+    val row = Modifier.fillMaxWidth()
+    SidePanel(modifier.fillMaxHeight().width(440.dp).padding(top = 18.dp, bottom = 18.dp, end = 18.dp)) {
+        PanelTitle(heard?.label ?: "Options", "Has the sound")
+        heard?.let { GlassRow("Watch only this", { actions.onWatchOnly(it) }, row.focusRequester(first), icon = GlassIcons.Picture) }
+        if (heard?.live == false) {
+            GlassRow(if (heardPlaying) "Pause" else "Play", actions.onPlayPause, row, icon = if (heardPlaying) GlassIcons.Pause else GlassIcons.Play)
+            GlassRow("Back 10 seconds", { actions.onSeek(-10_000) }, row, icon = GlassIcons.Back)
+            GlassRow("Forward 30 seconds", { actions.onSeek(30_000) }, row, icon = GlassIcons.Forward)
         }
-        GroupLabel("Layout", Modifier.padding(top = 6.dp))
-        MultiviewLayout.offered(s.custom != null).chunked(3).forEach { line ->
-            Row(row, horizontalArrangement = gap) {
-                line.forEach { layout -> ShButton((if (layout == s.layout) "✓ " else "") + layout.label, { actions.onLayout(layout) }, Modifier.weight(1f)) }
-            }
+        PanelSection("Change what is on")
+        GlassRow("Change this one", { actions.onChange(s.audioPane) }, row, icon = GlassIcons.Channels, detail = heard?.name?.takeIf { it.isNotBlank() })
+        GlassRow("Change the other one", { actions.onChange(1 - s.audioPane) }, row, icon = GlassIcons.Channels, detail = other?.name?.takeIf { it.isNotBlank() })
+        PanelSection("Layout")
+        MultiviewLayout.offered(s.custom != null).forEach { layout ->
+            GlassRow(layout.label, { actions.onLayout(layout) }, row, checkable = true, checked = layout == s.layout)
         }
-        Row(row, horizontalArrangement = gap) {
-            ShButton("Move and resize", actions.onStartArrange, Modifier.weight(1f))
-            if (s.layout != MultiviewLayout.Pip) ShButton("Swap places", actions.onSwapSides, Modifier.weight(1f))
-        }
-        ShButton("Close both", actions.onExit, row)
+        GlassRow("Move and resize", actions.onStartArrange, row, icon = GlassIcons.Picture)
+        if (s.layout != MultiviewLayout.Pip) GlassRow("Swap places", actions.onSwapSides, row, icon = GlassIcons.TwoChannels)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp).height(1.dp).background(glass.line))
+        GlassRow("Close both", actions.onExit, row, icon = GlassIcons.Close)
     }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
 }
 
-/** The pair is not playing and will not by itself. */
+/** The pair is not playing and will not by itself. The same glass, in the middle of the screen. */
 @Composable
 internal fun FailedCard(s: MultiviewState, actions: MultiviewActions, modifier: Modifier = Modifier) {
     val first = remember { FocusRequester() }
-    GlassPanel(modifier.width(520.dp), padding = PaddingValues(28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        DialogTitle("Two channels are not playing")
-        DialogText(s.failure.orEmpty())
-        val row = Modifier.fillMaxWidth()
-        ShButton("Try again", actions.onRetry, row.focusRequester(first), style = ButtonStyle.Primary)
-        s.selected.filterNotNull().forEach { channel -> ShButton("Watch ${channel.name} only", { actions.onWatchOnly(channel) }, row) }
-        ShButton("Close", actions.onExit, row)
+    val row = Modifier.fillMaxWidth()
+    SidePanel(modifier.width(520.dp)) {
+        PanelTitle("These two are not playing", s.failure)
+        GlassRow("Try again", actions.onRetry, row.focusRequester(first), icon = GlassIcons.Retry)
+        s.selected.forEachIndexed { pane, title ->
+            if (title != null) GlassRow("Watch ${title.label} only", { actions.onWatchOnly(title) }, row, icon = GlassIcons.Picture)
+        }
+        s.selected.forEachIndexed { pane, title ->
+            if (title != null) GlassRow("Replace ${title.label}", { actions.onChange(pane) }, row, icon = GlassIcons.Channels)
+        }
+        GlassRow("Close", actions.onExit, row, icon = GlassIcons.Close)
     }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
 }
+
+/**
+ * Shown over the app's browse while a picture is being chosen for the split screen ([MultiviewPick]):
+ * what is going on, and the way out. It takes no focus: the remote is the browse screen's.
+ */
+@Composable
+fun SplitPickBanner(pick: MultiviewPick, modifier: Modifier = Modifier) {
+    val t = LocalThemeTokens.current
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        modifier.padding(top = 18.dp).shadow(20.dp, shape).clip(shape).background(PanelInk).border(1.dp, Color.White.copy(alpha = 0.12f), shape).padding(horizontal = 20.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Image(GlassIcons.TwoChannels, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(t.accent))
+        Column {
+            Text(splitPickTitle(pick), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Play any channel, film or episode. Back from the first screen cancels.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+        }
+    }
+}
+
+internal fun splitPickTitle(pick: MultiviewPick): String =
+    if (pick.keep.name.isBlank()) "Split screen: choose the other picture" else "Split screen: choose what plays beside ${pick.keep.name}"
 
 /** What the arrows and OK do at this step of "Move and resize". */
 internal fun arrangeHint(a: Arrange, name: String?): String {
@@ -351,5 +402,6 @@ internal fun arrangeHint(a: Arrange, name: String?): String {
     }
 }
 
+private val PanelInk = Color(0xF20D0E12)
 private val OVERLAPPING = setOf(MultiviewLayout.Diagonal, MultiviewLayout.Custom)
 private const val HINT_MS = 6_000L
