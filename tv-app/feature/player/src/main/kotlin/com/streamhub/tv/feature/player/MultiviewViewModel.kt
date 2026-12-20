@@ -199,6 +199,27 @@ fun slotRects(layout: MultiviewLayout, heardSlot: Int, width: Float, height: Flo
     }
 }
 
+/** Where a picture's name is drawn: a box of [width] x [height] at [x], [y], the name at its right end when [atEnd]. [inside]: over the picture, there being nowhere else. */
+data class LabelSpot(val x: Float, val y: Float, val width: Float, val height: Float, val atEnd: Boolean = false, val inside: Boolean = false)
+
+/**
+ * A picture's name goes beside the picture, not over it: under it where the screen has room, else
+ * above it, else to its right or left, in each case clear of the [other] picture when that can be
+ * had. Only a picture with no room around it at all (the one that fills the screen) has it inside.
+ */
+fun labelSpot(own: PaneRect, other: PaneRect, width: Float, height: Float, labelWidth: Float = 230f, labelHeight: Float = 30f, gap: Float = 5f): LabelSpot {
+    val w = minOf(labelWidth, own.width)
+    val right = own.x + own.width; val bottom = own.y + own.height
+    val spots = listOf(
+        LabelSpot(own.x, bottom + gap, w, labelHeight), LabelSpot(right - w, bottom + gap, w, labelHeight, atEnd = true),
+        LabelSpot(own.x, own.y - gap - labelHeight, w, labelHeight), LabelSpot(right - w, own.y - gap - labelHeight, w, labelHeight, atEnd = true),
+        LabelSpot(right + gap, bottom - labelHeight, labelWidth, labelHeight), LabelSpot(own.x - gap - labelWidth, bottom - labelHeight, labelWidth, labelHeight, atEnd = true),
+    ).filter { it.x >= 0f && it.y >= 0f && it.x + it.width <= width && it.y + it.height <= height }
+    fun LabelSpot.over(r: PaneRect) = x < r.x + r.width && x + this.width > r.x && y < r.y + r.height && y + this.height > r.y
+    return spots.firstOrNull { !it.over(other) } ?: spots.firstOrNull()
+        ?: LabelSpot(own.x + 10f, bottom - 10f - labelHeight, minOf(labelWidth, own.width - 20f), labelHeight, inside = true)
+}
+
 /**
  * The pane heard after Left ([side] 0) or Right (1): the picture on that side. Where neither is to the
  * side of the other (top and bottom, picture in picture) either key gives the sound to the other one.

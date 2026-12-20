@@ -31,8 +31,8 @@ android {
         applicationId = "com.streamhub.tv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 49
-        versionName = "1.12.0"
+        versionCode = 50
+        versionName = "1.12.1"
         // On-device tests (src/androidTest): ./gradlew :app:connectedDebugAndroidTest with a TV or emulator attached.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
