@@ -110,6 +110,15 @@ class ShellViewModel @Inject constructor(
     /** A title got focus in the web app: see [PlaybackCoordinator.prepare]. Needs no token of its own: the API client has the web app's. */
     fun prepare(request: PlaybackRequest): Boolean = coordinator.prepare(request)
 
+    /** Runs [then] (main thread) once the web app's current token, and so its person, is this TV's too. Nothing when the web app has no session. */
+    fun withWebSession(then: () -> Unit) {
+        viewModelScope.launch {
+            try { tokens.currentAccessToken(null) ?: return@launch; then() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { coordinator.reportError(ApiErrors.describe(e)) }
+        }
+    }
+
     fun play(play: ShellPlay, via: String = "bridge") {
         LaunchTimeline.begin("$via ${(play as? ShellPlay.Title)?.request?.id ?: "room"}")
         viewModelScope.launch {
