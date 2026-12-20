@@ -181,6 +181,28 @@ def _as_list(data: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _listing(data: Any, action: str) -> list[dict[str, Any]]:
+    """Rows of a top-level list reply (get_live_streams, get_vod_streams, get_series).
+
+    ``_as_list`` turns anything odd into an empty list, which is right for nested fields but not
+    here: an error object or a text reply would look like an empty catalog. Those raise instead,
+    so the sync fails and keeps what it has. ``null`` and an empty list stay empty (some panels
+    answer that way for a section they don't offer); the catalog sink holds back a run that comes
+    back empty after a full one.
+    """
+    if data is None or isinstance(data, list):
+        return _as_list(data)
+    if isinstance(data, dict):
+        if not data:
+            return []
+        if any(k in data for k in ("user_info", "error", "message", "status")) or not any(
+            isinstance(v, dict) for v in data.values()
+        ):
+            raise XtreamError(f"unexpected reply to {action}")
+        return _as_list(data)
+    raise XtreamError(f"unexpected reply to {action}")
+
+
 def map_live(
     row: dict[str, Any],
     cats: dict[str, str],
@@ -439,7 +461,7 @@ class XtreamSource:
 
         live_cats = _cat_map(await self.client.api("get_live_categories"))
         batch: list[ChannelInfo] = []
-        for row in _as_list(await self.client.api("get_live_streams")):
+        for row in _listing(await self.client.api("get_live_streams"), "get_live_streams"):
             ch = map_live(row, live_cats, self.output, self.client, self.presentation)
             if ch:
                 batch.append(ch)
@@ -452,7 +474,7 @@ class XtreamSource:
         if self._cfg.get("include_vod", True):
             vod_cats = _cat_map(await self.client.api("get_vod_categories"))
             items: list[CatalogItem] = []
-            for row in _as_list(await self.client.api("get_vod_streams")):
+            for row in _listing(await self.client.api("get_vod_streams"), "get_vod_streams"):
                 it = map_vod(row, vod_cats, self.client, self.presentation)
                 if it:
                     items.append(it)
@@ -465,7 +487,7 @@ class XtreamSource:
         if self._cfg.get("include_series", True):
             ser_cats = _cat_map(await self.client.api("get_series_categories"))
             items = []
-            for row in _as_list(await self.client.api("get_series")):
+            for row in _listing(await self.client.api("get_series"), "get_series"):
                 it = map_series(row, ser_cats, self.presentation)
                 if it:
                     items.append(it)
