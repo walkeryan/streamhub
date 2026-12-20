@@ -155,4 +155,42 @@ class FeedFailoverTest {
         val w = FeedFailover.observe(FeedFailover.watchChannel("a", 0), 20_000, progressing = false, paused = false, arriving = false, atLiveEdge = true)
         assertFalse(FeedFailover.shouldSwitch(w, 20_000, gaveUp = true))
     }
+
+    // ---- No other feed: the same channel again, before the viewer is asked ----
+
+    @Test fun withEveryFeedTriedTheSameChannelIsAskedForAgainTwiceAtMost() {
+        val w = FeedFailover.giveUp(played())
+        assertTrue(FeedFailover.retrySame(w, gaveUp = true, retrying = false, retries = 0))
+        assertTrue(FeedFailover.retrySame(w, gaveUp = true, retrying = false, retries = FeedFailover.MAX_LIVE_RETRIES - 1))
+        assertFalse(FeedFailover.retrySame(w, gaveUp = true, retrying = false, retries = FeedFailover.MAX_LIVE_RETRIES))
+    }
+
+    @Test fun theSameChannelIsNotAskedForAgainWhileARetryIsOnItsWayOrThePlayerHasNotGivenUp() {
+        val w = FeedFailover.giveUp(played())
+        assertFalse(FeedFailover.retrySame(w, gaveUp = true, retrying = true, retries = 0))
+        assertFalse(FeedFailover.retrySame(w, gaveUp = false, retrying = false, retries = 0))
+    }
+
+    @Test fun aChannelThatHasOtherFeedsLeftMovesOnInsteadOfAskingAgain() {
+        // It played and no feed was tried yet: shouldSwitch moves it on, so it is not asked for again.
+        assertFalse(FeedFailover.retrySame(played(), gaveUp = true, retrying = false, retries = 0))
+        // A feed this run moved to that never started: the run goes on to the next feed.
+        val moved = FeedFailover.watchChannel("b", 0).copy(tried = listOf("a"))
+        assertFalse(FeedFailover.retrySame(moved, gaveUp = true, retrying = false, retries = 0))
+    }
+
+    @Test fun aChannelTheViewerChoseThatStopsBeforeItPlaysIsAskedForAgain() {
+        val w = FeedFailover.watchChannel("a", 0)
+        assertTrue(FeedFailover.retrySame(w, gaveUp = true, retrying = false, retries = 0))
+    }
+
+    @Test fun thirtySecondsOfSteadyPlayStartTheRetriesAgain() {
+        var w = played()
+        for (t in 1_000L..STEADY_RESET_MS step 1_000L) {
+            assertFalse(FeedFailover.playedSteadily(w, t - 1))
+            w = FeedFailover.observe(w, t, progressing = true, paused = false, arriving = true, atLiveEdge = true)
+        }
+        assertTrue(FeedFailover.playedSteadily(w, STEADY_RESET_MS))
+        assertFalse(FeedFailover.playedSteadily(FeedFailover.observe(w, STEADY_RESET_MS + 1_000, progressing = false, paused = false), STEADY_RESET_MS + 1_000))
+    }
 }

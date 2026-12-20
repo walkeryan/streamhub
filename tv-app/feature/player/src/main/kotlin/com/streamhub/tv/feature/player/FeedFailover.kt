@@ -39,6 +39,8 @@ internal object FeedFailover {
     const val STARTUP_GRACE_MS = 10_000L
     /** A feed that plays this long without a stall ends the failover run. */
     const val STEADY_RESET_MS = 30_000L
+    /** How often a live channel whose player stopped is asked for again, with no other feed to move to, before the viewer is. */
+    const val MAX_LIVE_RETRIES = 2
 
     data class Watch(
         val channel: String,
@@ -105,6 +107,17 @@ internal object FeedFailover {
         val tried = watch.tried.toSet() + watch.channel
         return alternates.firstOrNull { it !in tried }
     }
+
+    /**
+     * The player gave up ([gaveUp]) and there is no other feed to move to: every one was tried, or the
+     * viewer's own channel never played and so has no run. Ask for the same channel again? [retrying]: a
+     * retry is already on its way. [retries]: how often it was asked for again since it last played steadily.
+     */
+    fun retrySame(watch: Watch, gaveUp: Boolean, retrying: Boolean, retries: Int): Boolean =
+        gaveUp && !retrying && retries < MAX_LIVE_RETRIES && (watch.exhausted || (!watch.played && watch.tried.isEmpty()))
+
+    /** It has played without a break for long enough that a later stop starts its retries from the beginning. */
+    fun playedSteadily(watch: Watch, now: Long): Boolean = watch.steadySince?.let { now - it >= STEADY_RESET_MS } == true
 
     /** Nothing (more) to switch to: the stall is the player's own until a feed plays steadily again. */
     fun giveUp(watch: Watch) = watch.copy(exhausted = true)
