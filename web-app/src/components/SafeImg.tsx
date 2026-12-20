@@ -28,7 +28,7 @@ const CACHED_MS = 50
  * instead. The error state is keyed to the URL, so a new src gets a fresh attempt. Fetched when it nears the screen
  * and decoded off the main thread unless told otherwise (`loading`, `decoding`, `priority`).
  */
-export function SafeImg({ src, fallback, reveal, priority, art, ...img }: { src: string | null | undefined; fallback: ReactNode
+export function SafeImg({ src, fallback, reveal, priority, art, loading = 'lazy', decoding = 'async', ...img }: { src: string | null | undefined; fallback: ReactNode
   /** TMDB artwork of this kind is offered at the widths TMDB has, for the browser to pick the one the tile needs (lib/art.ts). */
   art?: ArtKind
   /** Hidden until it has fully loaded, then faded in (`data-loaded`): a slow image never paints top to bottom.
@@ -43,7 +43,7 @@ export function SafeImg({ src, fallback, reveal, priority, art, ...img }: { src:
   if (!src || failed === src) return <>{fallback}</>
   const shown = loaded?.src === src ? (loaded.instant ? 'instant' : 'true') : 'false'
   const sources = art ? artSources(src, art) : undefined
-  return <img loading="lazy" decoding="async" {...img} {...(priority ? { loading: 'eager', fetchPriority: 'high' } as const : {})} {...(sources ?? {})} src={src} onError={() => setFailed(src)}
+  return <img {...img} loading={priority ? 'eager' : loading} decoding={decoding} {...(priority ? { fetchPriority: 'high' } as const : {})} {...(sources ?? {})} src={src} onError={() => setFailed(src)}
     {...(reveal ? {
       'data-loaded': shown,
       onLoad: () => {
