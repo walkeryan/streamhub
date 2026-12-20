@@ -22,7 +22,11 @@ import com.streamhub.tv.core.data.model.PlaybackMode
  * player then takes it over as it is. Main thread, like every ExoPlayer call.
  */
 @OptIn(UnstableApi::class)
-class PlayerEngine(context: Context, handleAudioFocus: Boolean = true, decodeAllAudio: Boolean = false) {
+class PlayerEngine(
+    context: Context, handleAudioFocus: Boolean = true, decodeAllAudio: Boolean = false,
+    /** How far ahead video is loaded. A pane of two loads less: see [LoadingPolicy.PANE_BUFFER_MS]. */
+    bufferMs: Int = LoadingPolicy.BUFFER_MS,
+) {
     internal val http: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(10_000)
@@ -51,7 +55,7 @@ class PlayerEngine(context: Context, handleAudioFocus: Boolean = true, decodeAll
         .setLivePlaybackSpeedControl(SteadyLiveOffset())
         .setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(LoadingPolicy.BUFFER_MS, LoadingPolicy.BUFFER_MS, LoadingPolicy.START_AFTER_MS, LoadingPolicy.START_AFTER_STALL_MS)
+                .setBufferDurationsMs(bufferMs, bufferMs, LoadingPolicy.START_AFTER_MS, LoadingPolicy.START_AFTER_STALL_MS)
                 .build(),
         )
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), handleAudioFocus)

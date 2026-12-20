@@ -12,6 +12,7 @@ import com.streamhub.tv.core.data.api.StreamHubApi
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.sameSwitchSession
+import com.streamhub.tv.core.data.model.AlternateFeed
 import com.streamhub.tv.core.data.model.Channel
 import com.streamhub.tv.core.data.model.MultiviewRequest
 import com.streamhub.tv.core.data.model.PlaybackRequest
@@ -125,6 +126,8 @@ data class MultiviewState(
     val menu: Boolean = false,
     /** Why the pair is not playing, when it should be. */
     val failure: String? = null,
+    /** Something the screen did by itself that the viewer should know (a pane moved to another feed of its game). */
+    val notice: String? = null,
     /** Nothing here can go on (signed out, another profile): the screen closes. */
     val gone: Boolean = false,
 )
@@ -187,6 +190,42 @@ fun pickable(channels: List<Channel>, selected: List<Channel?>, pane: Int): List
     return channels.filter { it.id != other && it.id.startsWith("ch:") }
 }
 
+/** What the screen does about a pane whose picture is not moving. */
+enum class StallStep { Wait, Rejoin, GiveUp }
+
+/**
+ * A pane's picture has not moved for [stalledMs]. First it joins its own stream again at the live edge,
+ * which costs the other pane nothing; a pane that has needed that [rejoins] times without a steady spell
+ * between, or that stays still well after one, has a channel that is not coming back by itself.
+ * [played]: it has shown a picture since it started (starting takes longer than carrying on).
+ */
+fun stallStep(stalledMs: Long, rejoins: Int, played: Boolean): StallStep {
+    val patience = if (played) STALL_REJOIN_MS else STALL_START_MS
+    return when {
+        stalledMs < patience -> StallStep.Wait
+        rejoins >= STALL_MAX_REJOINS -> StallStep.GiveUp
+        else -> StallStep.Rejoin
+    }
+}
+
+const val STALL_REJOIN_MS = 8_000L
+const val STALL_START_MS = 15_000L
+const val STALL_MAX_REJOINS = 3
+/** A pane that plays this long without a stall is taken as well again. */
+const val STALL_STEADY_MS = 30_000L
+
+/**
+ * The feed a failed pane moves to: the first other feed of the same game (GET /playback/alternates, in
+ * the server's order) that this run has not tried and the other pane is not showing. Null: there is none.
+ */
+fun nextFeed(alternates: List<AlternateFeed>, tried: Set<String>, otherPane: String?): AlternateFeed? =
+    alternates.firstOrNull { it.channelId.startsWith("ch:") && it.channelId != otherPane && it.channelId !in tried }
+
+/** [feed] as a channel: the one in the list when it is there, or what the feed itself says of it. */
+fun channelOf(feed: AlternateFeed, channels: List<Channel>): Channel =
+    channels.firstOrNull { it.id == feed.channelId }
+        ?: Channel(id = feed.channelId, sourceId = feed.channelId.split(":").getOrElse(1) { "" }, number = feed.channelNumber ?: 0, name = feed.channelName, group = "")
+
 /** What to tell the viewer when the pair could not start; [code] is the server's error code, if it gave one. */
 fun multiviewFailure(code: String?): String = when (code) {
     "source_busy", "source_limit_reached", "multiview_capacity" ->
@@ -200,8 +239,14 @@ fun multiviewFailure(code: String?): String = when (code) {
  *
  * The server admits the two together or not at all (`POST /playback/multiview`, see
  * contracts/multiview.md): there is never one pane playing while the other is refused. So giving a
- * pane another channel stops both and asks again for the new pair. A pane that fails is treated the
- * same way: both stop and the pair is asked for again, [MAX_RETRIES] times before the viewer is told.
+ * pane another channel stops both and asks again for the new pair.
+ *
+ * A pane in trouble is helped in three steps, the cheapest first:
+ *  1. it joins its own stream again at the live edge (the player does this for a failure, [watch] for a
+ *     picture that stands still); the other pane is not touched;
+ *  2. if that does not bring it back, it moves to another feed of the same game, when the hub knows one
+ *     (`GET /playback/alternates`, as the ordinary player's failover does): a new pair, so both restart;
+ *  3. with no other feed, the pair itself is asked for again, [MAX_RETRIES] times before the viewer is told.
  *
  * Both players decode their own sound and are always playing it; the one that is not heard has its
  * volume at zero, so the sound moves from one channel to the other at once.
@@ -228,6 +273,11 @@ class MultiviewViewModel @Inject constructor(
     private var startJob: Job? = null
     private var stopJob: Job? = null
     private var settledJob: Job? = null
+    private var watchJob: Job? = null
+    private var failoverJob: Job? = null
+    private var noticeJob: Job? = null
+    /** The feeds each pane has been on since the viewer last chose its channel: none is gone back to. */
+    private val triedFeeds = listOf(mutableSetOf<String>(), mutableSetOf<String>())
     private var foreground = true
     /** The pair should be playing: it is started again when the app comes back to the front. */
     private var wanted = false
@@ -252,8 +302,9 @@ class MultiviewViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(players[0].state, players[1].state) { left, right -> left.error != null || right.error != null }.collect { failed ->
-                if (failed && mutable.value.active) recover()
+            combine(players[0].state, players[1].state) { left, right -> listOf(left.error != null, right.error != null) }.collect { failed ->
+                val pane = failed.indexOf(true)
+                if (pane >= 0 && mutable.value.active) failover(pane)
             }
         }
     }
@@ -279,6 +330,7 @@ class MultiviewViewModel @Inject constructor(
         val pane = s.picker ?: return
         if (pickable(s.channels, s.selected, pane).none { it.id == channel.id }) return
         mutable.update { it.copy(selected = it.selected.toMutableList().also { list -> list[pane] = channel }, picker = null) }
+        triedFeeds[pane].clear()
         retries = 0
         start()
     }
@@ -418,6 +470,9 @@ class MultiviewViewModel @Inject constructor(
                 mutable.update { it.copy(active = true, busy = false) }
                 settledJob?.cancel()
                 settledJob = viewModelScope.launch { delay(SETTLED_MS); retries = 0 }
+                watchJob?.cancel()
+                watchJob = viewModelScope.launch { watch() }
+                players.indexOfFirst { it.state.value.error != null }.takeIf { it >= 0 }?.let(::failover)
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { players.forEach { it.stop() }; lease.close(); abandonFocus() }
                 throw e
@@ -432,7 +487,68 @@ class MultiviewViewModel @Inject constructor(
 
     private fun fail(message: String) = mutable.update { it.copy(active = false, busy = false, menu = false, failure = message) }
 
-    /** A pane stopped: the pair is asked for again, a few times, before the viewer is told. */
+    /**
+     * Looks at both pictures once a second while the pair plays. A picture that stands still (no failure
+     * reported, nothing arriving) is what a dead feed looks like more often than an error is.
+     */
+    private suspend fun watch() {
+        val last = LongArray(2) { -1L }
+        val stalled = LongArray(2)
+        val steady = LongArray(2)
+        val rejoins = IntArray(2)
+        val played = BooleanArray(2)
+        while (true) {
+            delay(WATCH_EVERY_MS)
+            if (!mutable.value.active) continue
+            for (pane in 0..1) {
+                val position = players[pane].exoPlayer.currentPosition
+                val moved = last[pane] >= 0 && position != last[pane]
+                last[pane] = position
+                if (moved) {
+                    played[pane] = true; stalled[pane] = 0
+                    steady[pane] += WATCH_EVERY_MS
+                    if (steady[pane] >= STALL_STEADY_MS) rejoins[pane] = 0
+                    continue
+                }
+                steady[pane] = 0
+                stalled[pane] += WATCH_EVERY_MS
+                when (stallStep(stalled[pane], rejoins[pane], played[pane])) {
+                    StallStep.Wait -> Unit
+                    StallStep.Rejoin -> { rejoins[pane]++; stalled[pane] = 0; last[pane] = -1; players[pane].rejoinNow() }
+                    StallStep.GiveUp -> { failover(pane); return }
+                }
+            }
+        }
+    }
+
+    /**
+     * [pane]'s channel is not coming back by itself: it moves to another feed of the same game when there
+     * is one, and the viewer is told. Otherwise the pair is asked for again ([recover]).
+     */
+    private fun failover(pane: Int) {
+        if (failoverJob?.isActive == true || !mutable.value.active) return
+        val s = mutable.value
+        val channel = s.selected.getOrNull(pane) ?: return recover()
+        val generation = epoch
+        failoverJob = viewModelScope.launch {
+            triedFeeds[pane] += channel.id
+            val feeds = runCatching { api.playbackAlternates(channel.id).alternates }.getOrElse { if (it is CancellationException) throw it; emptyList() }
+            if (epoch != generation) return@launch // The viewer did something meanwhile: theirs stands.
+            val next = nextFeed(feeds, triedFeeds[pane], s.selected.getOrNull(1 - pane)?.id)?.let { channelOf(it, s.channels) }
+            if (next == null) { recover(); return@launch }
+            mutable.update { it.copy(selected = it.selected.toMutableList().also { list -> list[pane] = next }) }
+            say("${channel.name} stopped. Now on ${next.name}, the same game.")
+            stopThen { start() }
+        }
+    }
+
+    private fun say(text: String) {
+        mutable.update { it.copy(notice = text) }
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch { delay(NOTICE_MS); mutable.update { it.copy(notice = null) } }
+    }
+
+    /** A pane stopped and has no other feed: the pair is asked for again, a few times, before the viewer is told. */
     private fun recover() {
         if (retries >= MAX_RETRIES) { wanted = false; stopThen { fail("One of the channels stopped and would not come back.") }; return }
         retries++
@@ -453,7 +569,7 @@ class MultiviewViewModel @Inject constructor(
     private suspend fun halt() {
         epoch++
         val pending = startJob; startJob = null; pending?.cancelAndJoin()
-        settledJob?.cancel()
+        settledJob?.cancel(); watchJob?.cancel()
         players.forEach { it.stop() }
         lease.close(); abandonFocus(); coordinator.unregisterActivePlayer(registration)
         mutable.update { it.copy(active = false, busy = false) }
@@ -493,6 +609,8 @@ class MultiviewViewModel @Inject constructor(
     private companion object {
         const val KEY_LAYOUT = "layout"
         const val KEY_CUSTOM = "custom"
+        const val WATCH_EVERY_MS = 1_000L
+        const val NOTICE_MS = 9_000L
         const val MAX_RETRIES = 3
         const val RETRY_PAUSE_MS = 1_500L
         /** A pair that has played this long is taken as working: the next failure starts counting again. */

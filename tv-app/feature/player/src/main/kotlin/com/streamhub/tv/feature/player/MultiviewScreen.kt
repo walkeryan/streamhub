@@ -191,6 +191,8 @@ fun MultiviewContent(
                 onOk = actions.onOk,
             )
             if (s.busy) Notice("Starting both channels…", Modifier.align(Alignment.Center))
+            // What the screen did by itself (a pane moved to another feed of its game), across the bottom, in view however the pictures lie.
+            s.notice?.let { Notice(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp)) }
             // Side by side leaves a band free under the pictures. Every other layout has a picture and its name
             // along the bottom, so there the hint goes to the top.
             val hintPlace = if (s.layout == MultiviewLayout.Equal || s.layout == MultiviewLayout.Large) Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp)
