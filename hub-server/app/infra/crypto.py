@@ -41,6 +41,15 @@ class Crypto:
         except (InvalidToken, ValueError):
             return None
 
+    # ---- proving, on another address, to be this same server (see /connections and /direct/probe)
+    @property
+    def probe_key(self) -> str:
+        """Given to signed-in clients only; never the secret key itself."""
+        return hmac.new(self._sign_key, b"direct-probe", hashlib.sha256).hexdigest()
+
+    def probe_answer(self, nonce: str) -> str:
+        return hmac.new(bytes.fromhex(self.probe_key), nonce.encode(), hashlib.sha256).hexdigest()
+
     # ---- deterministic signed payloads (cacheable URLs, non-secret contents)
     def sign_json(self, obj: Any) -> str:
         body = base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=")

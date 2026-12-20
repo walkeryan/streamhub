@@ -92,6 +92,18 @@ class ShellViewModel @Inject constructor(
     suspend fun handOver(expected: Session): Boolean = sessions.handOverToWeb(expected)
 
     /**
+     * The web app was in front of native browsing and steps back: the TV takes the session the web app is
+     * in now. Native browsing comes back with what it had loaded and asks the server nothing, so after a
+     * switch in "Who's watching?" it kept the previous person's name and Home until some later request of
+     * theirs was refused. The same person changes nothing.
+     */
+    fun adoptWebSession() {
+        viewModelScope.launch {
+            try { tokens.currentAccessToken(null) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    /**
      * Play pressed in the web app. The web app's current token (and person) is taken first, so the
      * player's checks start from the session the web app is in; then the TV resolves for itself.
      */

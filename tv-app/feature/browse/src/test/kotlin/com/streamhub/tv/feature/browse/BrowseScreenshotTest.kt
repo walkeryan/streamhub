@@ -130,6 +130,8 @@ class BrowseScreenshotTest {
         press(Key.DirectionCenter)
     }
     @Test fun titleCast() = shoot("title-cast", Dest.Title(Fixtures.continueRow[0].id, Fixtures.continueRow[0])) { press(Key.DirectionDown) }
+    @Test fun titleMissing() = shoot("title-missing", Dest.Title(Fixtures.MISSING, null))
+    @Test fun titleRequested() = shoot("title-requested", Dest.Title(Fixtures.REQUESTED, null))
     @Test fun person() = shoot("person", Dest.Person(null, "Ada Moreno"))
     @Test fun library() = shoot("library", Dest.Library("movies", "Movies"))
     @Test fun search() = shoot("search", Dest.Search)

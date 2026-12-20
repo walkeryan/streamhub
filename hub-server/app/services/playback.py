@@ -129,6 +129,9 @@ class StreamGrant:
     hevc: str | None = None
     audio_track: int | None = None
     start_s: int = 0
+    # The descriptor gave the client the film's length, so it can tell a stream that stopped short
+    # from one that ended, and carry on from there (what a parked session relies on).
+    length_known: bool = False
     # What is playing, for the profile a busy source turns away (absent for adult titles).
     title: str | None = None
     kind: str | None = None
@@ -237,6 +240,7 @@ class StreamTokens:
                 "hv": grant.hevc,
                 "atr": grant.audio_track,
                 "ss": grant.start_s,
+                "lk": grant.length_known,
                 "ti": grant.title,
                 "k": grant.kind,
                 "uid": grant.user_id,
@@ -282,6 +286,7 @@ class StreamTokens:
             hevc=d.get("hv"),
             audio_track=d.get("atr"),
             start_s=int(d.get("ss") or 0),
+            length_known=bool(d.get("lk")),
             title=d.get("ti"),
             kind=d.get("k"),
             user_id=d.get("uid"),
@@ -2044,6 +2049,7 @@ class PlaybackResolver:
                     hevc=plan.hevc if plan else None,
                     audio_track=plan.audio_track if plan else None,
                     start_s=plan.start_s if plan else 0,
+                    length_known=bool(plan and plan.duration_ms),
                     title=shown,
                     kind=kind,
                     user_id=(principal.user_id or None) if principal is not None else None,

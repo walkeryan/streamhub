@@ -201,6 +201,8 @@ export const TileRow = memo(function TileRow(p: {
   seeAll?: string | null; count?: number
   /** The first row on screen: its first tiles' art is fetched at once, not lazily. */
   priority?: boolean
+  /** Posters carry their name over their foot all the time (a phone's posters are too small to read the art's own). */
+  titleAlways?: boolean
 }) {
   const layout = p.layout ?? 'poster'
   const now = useNow(p.presentation === 'wide' ? 30_000 : null) // one clock per row, and only a row whose cards show it
@@ -218,7 +220,7 @@ export const TileRow = memo(function TileRow(p: {
             // artwork cut for a wide tile rarely carries the title, so it is always captioned (under it)
             <LandscapeTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} actions={actions} priority={priority} />
           ) : (
-            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} priority={priority} />
+            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} priority={priority} titleAlways={p.titleAlways} />
           )
         })}
         {p.seeAll && <SeeAllTile scope={p.id} title={p.title} to={p.seeAll} count={p.count} layout={layout === 'landscape' || layout === 'channel' ? layout : 'poster'} />}

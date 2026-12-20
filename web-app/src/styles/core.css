@@ -43,27 +43,27 @@ h1, h2, h3, p { margin: 0; }
   position: relative;
   -webkit-tap-highlight-color: transparent;
 }
-.fx[data-focused='true'] {
+:where(html:not([data-input='touch'])) .fx[data-focused='true'] {
   transform: scale(var(--focus-scale));
   outline: var(--focus-border) solid var(--t-focus-ring);
   box-shadow: 0 0 var(--focus-glow-blur) color-mix(in srgb, var(--t-focus-glow) var(--focus-glow-alpha), transparent);
   z-index: 5;
 }
 /* controls that sit in dense lists get a smaller lift so neighbours are not covered */
-.fx.fx-flat[data-focused='true'] { transform: scale(1.02); }
-.fx.fx-none[data-focused='true'] { transform: none; }
+:where(html:not([data-input='touch'])) .fx.fx-flat[data-focused='true'] { transform: scale(1.02); }
+:where(html:not([data-input='touch'])) .fx.fx-none[data-focused='true'] { transform: none; }
 .fx[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
-/* A finger on a touch screen (html[data-input='touch'], lib/layout.ts): the remote's focus ring, lift and glow do
-   not follow it onto what it tapped, nor sit on the control a screen focuses when it opens. A key press on the same
-   device brings them back. */
-html[data-input='touch'] .fx[data-focused='true'] { outline-color: transparent; box-shadow: none; transform: none; }
+/* A finger on a touch screen (html[data-input='touch'], lib/layout.ts): the remote's focus ring, lift, glow and
+   fill do not follow it onto what it tapped, nor sit on the control a screen focuses when it opens. A key press on
+   the same device brings them back. Every rule that draws a focused look starts with
+   :where(html:not([data-input='touch'])), which adds no specificity: write new ones the same way. (The rules that
+   do work rather than draw, like a tile's caption or a card's menu, are left to match.) */
+html[data-input='touch'] .fx[data-focused='true'] { outline-color: transparent; }
 html[data-input='touch'] :is(.fx[data-focused='true'] :is(.tile, .tile-poster), .tile[data-focused='true']) { outline-color: transparent; transform: none; }
-html[data-input='touch'] .px-pill.fx[data-focused='true'] { background: transparent; color: var(--t-text); border-color: transparent; }
-html[data-input='touch'] .px-pill.fx[data-focused='true'][data-chosen='true'] { border-color: var(--t-text); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
-  .fx[data-focused='true'] { transform: none; }
+  :where(html:not([data-input='touch'])) .fx[data-focused='true'] { transform: none; }
 }
 
 /* ---------- game controller: button glyphs and the first-use hint (components/PadHints.tsx) ---------- */

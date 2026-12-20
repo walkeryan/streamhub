@@ -245,9 +245,9 @@ export function Browse() {
       {saved.error && <p className="label" role="alert">{saved.error}</p>}
     </div>
     {onShelves ? (shelves.data ? <FocusGroup focusKey="browse:shelves" className="browse-shelves">
-      {shelves.data.shelves.map((s) => <TileRow key={s.name} id={`shelf:${s.name}`} title={s.name} tiles={s.items} count={s.count} seeAll={s.browse_path} />)}
+      {shelves.data.shelves.map((s) => <TileRow key={s.name} id={`shelf:${s.name}`} title={s.name} tiles={s.items} count={s.count} seeAll={s.browse_path} titleAlways />)}
     </FocusGroup> : <div className="browse-shelves" data-testid="browse-loading"><SkeletonRow layout="poster" count={8} /><SkeletonRow layout="poster" count={8} /></div>) : <div className="page-pad browse-body">
-      <BrowseGrid section={section} filters={gridFilters} filterKey={filterKey} enabled={saved.ready && !onShelves} onTotal={onTotal} empty={
+      <BrowseGrid section={section} filters={gridFilters} filterKey={filterKey} enabled={saved.ready && !onShelves} onTotal={onTotal} titles empty={
         <Empty icon="filter" title="No matching titles" hint="Try another genre, category or All languages. Titles without language metadata are listed as Unknown, not English."><Button focusKey="browse:reset" primary onEnter={reset}>Clear filters</Button><Button focusKey="browse:all" onEnter={() => { saved.update({ ...defaults, language: 'all' }); unlink() }}>All languages</Button><Button focusKey="browse:sources" ghost icon="source" onEnter={() => go('/sources')}>Manage sources</Button></Empty>} />
     </div>}
 

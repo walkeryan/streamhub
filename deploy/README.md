@@ -45,7 +45,7 @@ docker push ghcr.io/walkeryan/streamhub:latest
 | `SECRET_KEY` | none | Required. Signs tokens and encrypts source credentials. |
 | `TMDB_API_KEY` | none | Optional. Can also be set in the UI. |
 | `ADMIN_PASSWORD` | none | Optional. Otherwise set on first run. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Proxy addresses allowed to set `X-Forwarded-*`. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Proxies allowed to set `X-Forwarded-*`: addresses, subnets, or the name of a proxy container on the same Docker network. |
 | `XAI_API_KEY` | none | Optional. Generated helmet art for football matchup cards (about 6 cents per image). See `docs/SPORTS_MATCHUP_CARDS.md`. |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | Matchup art requests per UTC day. |
 | `SPORTS_FACTS_ENABLED` | `true` | `false` stops the public scoreboard lookups behind the matchup cards. |

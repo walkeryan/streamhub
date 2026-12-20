@@ -33,7 +33,8 @@ the upgrade checklist for an existing installation. Design: `docs/superpowers/sp
    (type Xtream, the manager's URL and a user created for StreamHub there). Recommended source options:
    `proxy: "always"` (clients never see the manager), `max_connections` (what the provider allows),
    `default_language`, `adult_categories`, `hidden_groups`, and `shelf_map` / `group_map` for names the built-in
-   cleanup does not get right. Then run a sync.
+   cleanup does not get right. `adult_hidden_text` (a list of text fragments) leaves out of the catalog every adult
+   title whose name contains one of them, in any case; ordinary titles are never affected. Then run a sync.
 3. **Library server.** Link it from Sources (Plex uses a PIN link; StreamHub gets its own token and never needs
    the server's). Set its `default_language`. To sync resume points with Plex, turn on "Link to Plex account" on
    the one user who owns that Plex account.
@@ -66,6 +67,12 @@ Set it to the address or subnet the proxy or tunnel connector connects **from**,
 `FORWARDED_ALLOW_IPS=172.18.0.5`, or the Docker network the connector is on, `172.18.0.0/16`. The default is
 `127.0.0.1`, which is right only for a proxy in the same network namespace.
 
+A container's address is Docker's to hand out, and a restart of the Docker service can hand out a different one.
+A proxy or connector on the server's own Docker network is better listed by its container name:
+`FORWARDED_ALLOW_IPS=127.0.0.1,cloudflared`. The server looks the name up, and looks again when a forwarded
+request arrives from an address it does not know, so the proxy is still believed after it moves. A name that
+does not resolve trusts nobody, and the log says so (`Trusted proxy ... has no address`).
+
 - Never `*`. It means every client is believed about its own address; the server warns at startup when it sees it.
 - If the proxy is not listed, the server fails closed: a request that carries a forwarding header from an
   unlisted peer is treated as coming from outside the home, whatever the header says. Nobody is let in by
@@ -74,6 +81,22 @@ Set it to the address or subnet the proxy or tunnel connector connects **from**,
   setting is wrong.
 - The same list decides whose `X-Forwarded-Proto` and `X-Forwarded-Host` are believed, which is what makes
   links, redirects and `Strict-Transport-Security` come out right.
+
+### `direct_addresses`: video without the tunnel
+
+A tunnel or CDN in front of the hub is a poor road for video: a film watched at home leaves the house and
+comes back, and a large one outruns the upload. Settings → `direct_addresses` (a `system.manage` setting;
+`PATCH /settings`) lists up to four origins that reach the hub without it, in the order to try them, e.g.
+`["http://192.168.1.10:8787"]` for the port published on the home network.
+
+The TV app asks `GET /connections` for the list, proves each address is this hub (`GET /direct/probe`
+answers a nonce under a key only signed-in players are given), and fetches `/stream/...` from the first that
+does. Sign-in, browsing and artwork stay on the paired address. An address that stops answering costs one
+retry: the same request goes to the paired address, and the app asks again later. Browsers do not use the
+list: a page served over HTTPS may not fetch from a plain-HTTP address.
+
+Publish the port for that address (`ports: ["<lan-ip>:8787:8787"]`), and leave `FORWARDED_ALLOW_IPS` naming
+only the proxy: a device on the direct port is then seen by its own address, not by a header it could write.
 
 ### `home_networks`: what counts as home
 
