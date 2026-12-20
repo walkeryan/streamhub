@@ -14,7 +14,8 @@ import { Button, ErrorState, Skeleton, Toasts } from './components/ui'
 import { ControllerHint } from './components/PadHints'
 import { FocusGroup } from './nav/Focusable'
 import { PickerSkeleton, ShellSkeleton } from './ds/Skeleton'
-import { useGlobalBack } from './nav/back'
+import { useGlobalBack, useGo } from './nav/back'
+import { setFocus, SKIP_LINK } from './nav/spatial'
 import { useIdleTimeout } from './session/useIdleTimeout'
 import { useViewingAppearance } from './api/viewingPreferences'
 import { bootTheme, useTheme } from './lib/theme'
@@ -39,16 +40,20 @@ import { inTvShell, useShellAttention } from './shell'
 import { ShortcutHelp } from './player/ShortcutHelp'
 import { PlayerHost } from './player/PlayerHost'
 import { PlayOnHost } from './cast/PlayOnHost'
+import { ErrorBoundary, ScreenCrash } from './components/ErrorBoundary'
+import { NotFound } from './screens/NotFound'
+import { loadScreen } from './lib/lazyScreen'
 
-const Sports = lazy(() => import('./screens/Sports').then((m) => ({ default: m.Sports })))
-const ForYou = lazy(() => import('./screens/ForYou').then(m => ({ default: m.ForYou })))
-const Settings = lazy(() => import('./screens/Settings').then((m) => ({ default: m.Settings })))
-const SettingsAlias = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SettingsAlias })))
+// A chunk gone since this page loaded (the hub was updated) reloads the page once (lib/lazyScreen.ts).
+const Sports = lazy(() => loadScreen(() => import('./screens/Sports')).then((m) => ({ default: m.Sports })))
+const ForYou = lazy(() => loadScreen(() => import('./screens/ForYou')).then(m => ({ default: m.ForYou })))
+const Settings = lazy(() => loadScreen(() => import('./screens/Settings')).then((m) => ({ default: m.Settings })))
+const SettingsAlias = lazy(() => loadScreen(() => import('./screens/Settings')).then((m) => ({ default: m.SettingsAlias })))
 // watch rooms and recordings
-const RoomScreen = lazy(() => import('./screens/Room').then((m) => ({ default: m.RoomScreen })))
-const Recordings = lazy(() => import('./screens/Recordings').then((m) => ({ default: m.Recordings })))
-const Users = lazy(() => import('./screens/Users').then((m) => ({ default: m.Users })))
-const UserDetail = lazy(() => import('./screens/UserDetail').then((m) => ({ default: m.UserDetail })))
+const RoomScreen = lazy(() => loadScreen(() => import('./screens/Room')).then((m) => ({ default: m.RoomScreen })))
+const Recordings = lazy(() => loadScreen(() => import('./screens/Recordings')).then((m) => ({ default: m.Recordings })))
+const Users = lazy(() => loadScreen(() => import('./screens/Users')).then((m) => ({ default: m.Users })))
+const UserDetail = lazy(() => loadScreen(() => import('./screens/UserDetail')).then((m) => ({ default: m.UserDetail })))
 // The big TV screens are chunks of their own, fetched once the app is idle so the first visit is instant.
 // (Search stays in the main bundle: the top bar's field navigates to it as the viewer types, and a route
 // still loading would hold that navigation back while the keys keep coming.)
@@ -56,9 +61,9 @@ const screens = {
   browse: () => import('./screens/Browse'),
   live: () => import('./screens/LiveTV'), favorites: () => import('./screens/Favorites'),
 }
-const Browse = lazy(() => screens.browse().then((m) => ({ default: m.Browse })))
-const LiveTV = lazy(() => screens.live().then((m) => ({ default: m.LiveTV })))
-const Favorites = lazy(() => screens.favorites().then((m) => ({ default: m.Favorites })))
+const Browse = lazy(() => loadScreen(screens.browse).then((m) => ({ default: m.Browse })))
+const LiveTV = lazy(() => loadScreen(screens.live).then((m) => ({ default: m.LiveTV })))
+const Favorites = lazy(() => loadScreen(screens.favorites).then((m) => ({ default: m.Favorites })))
 const prefetchScreens = () => { for (const load of Object.values(screens)) void load().catch(() => undefined) }
 if (typeof window !== 'undefined') {
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
@@ -78,6 +83,20 @@ function useScrolledFlag() {
   }, [])
 }
 
+/**
+ * The first stop for Tab in a browser, shown only while it has focus: past the navigation to the screen itself
+ * (where focus was there last, else its first control). nav/spatial.ts lets Tab reach it from the address bar.
+ */
+function SkipLink() {
+  // Enter is the link's own: spatial navigation must not also press the control it last focused.
+  const ownEnter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') e.nativeEvent.stopPropagation() }
+  return (
+    <a id={SKIP_LINK} className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); void setFocus('MAIN') }} onKeyDown={ownEnter}>
+      Skip to content
+    </a>
+  )
+}
+
 function Shell() {
   const [shortcuts, setShortcuts] = useState(false)
   useEffect(() => {
@@ -92,14 +111,19 @@ function Shell() {
     return () => window.removeEventListener('keydown', showHelp)
   }, [])
   const loc = useLocation()
+  const go = useGo()
   useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
   useScrolledFlag()
   return (
     <div className="shell">
+      {!inTvShell() && <SkipLink />}
       <Rail />
       {/* Down from the top bar, and Back while in it, return to what was focused here. */}
       <FocusGroup focusKey="MAIN" as="main" className="main" label={loc.pathname === '/search' ? 'Search' : undefined}>
-        <Suspense fallback={<div className="page-pad"><Skeleton style={{ height: '16rem' }} /></div>}><Outlet context={{ openShortcuts: () => setShortcuts(true) }} /></Suspense>
+        {/* A screen that fails to draw shows what happened in its place; the navigation stays, and another screen starts afresh. */}
+        <ErrorBoundary resetKey={loc.pathname} fallback={(crash, reset) => <ScreenCrash crash={crash} onRetry={reset} onHome={() => { reset(); go('/') }} />}>
+          <Suspense fallback={<div className="page-pad"><Skeleton style={{ height: '16rem' }} /></div>}><Outlet context={{ openShortcuts: () => setShortcuts(true) }} /></Suspense>
+        </ErrorBoundary>
       </FocusGroup>
       <ShortcutHelp open={shortcuts} onClose={() => setShortcuts(false)} />
     </div>
@@ -210,7 +234,7 @@ export function App() {
             <Route path="settings/:section" element={<SettingsAlias />} />
             <Route path="pair" element={<Pair />} />
             <Route path="recordings" element={<Recordings />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>
         <PlayerHost key={`player:${profile.id}`} />

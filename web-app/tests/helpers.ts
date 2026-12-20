@@ -128,3 +128,11 @@ export async function chooseLiveGroup(page: Page, group: string, choice = `All $
   await page.getByRole('menu', { name: group, exact: true }).getByRole('menuitemradio', { name: new RegExp(`^${choice} \\(`) }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
 }
+
+/**
+ * A desktop browser's mouse points without moving focus (html[data-pointer='fine'], lib/layout.ts). Specs that
+ * drive focus by pointing, as a mouse on the TV setup does, call this after the page has loaded.
+ */
+export async function mouseMovesFocus(page: Page) {
+  await page.evaluate(() => { delete document.documentElement.dataset.pointer })
+}

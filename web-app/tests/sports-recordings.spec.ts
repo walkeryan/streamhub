@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, mouseMovesFocus } from './helpers'
 import { fits } from './sports-helpers'
 
 test.beforeEach(async ({ page }) => {
@@ -40,6 +40,7 @@ test('library videos stay apart from live games, keep their exact identity and c
   expect(await fits(page)).toBe(true)
   await page.setViewportSize({ width: 1280, height: 720 })
   const open = section.getByRole('button', { name: 'Open Championship library video' })
+  await mouseMovesFocus(page)
   await open.hover()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/title\/lib%3Aplex-fixture%3A42\?choose=1$/)

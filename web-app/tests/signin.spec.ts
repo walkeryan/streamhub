@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { mouseMovesFocus } from './helpers'
 
 // Three ways to sign in from anywhere (Google, Plex, a username and password), each shown only when
 // the server has it on; invitations accepted any of the three ways; linking and unlinking them. The
@@ -148,6 +149,7 @@ test.describe('username and password', () => {
   test('add a person, accept the setup link with a password, then sign in with it', async ({ page, context }) => {
     await enter(page, '/users', { signedIn: true, ways: 'password' })
     // Reachable without a mouse: it sits beside "Add managed user".
+    await mouseMovesFocus(page)
     await page.getByTestId('users-add').hover()
     await page.keyboard.press('ArrowLeft')
     await expect(page.getByTestId('users-add-person')).toHaveAttribute('data-focused', 'true')

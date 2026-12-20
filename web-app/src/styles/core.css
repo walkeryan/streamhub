@@ -61,6 +61,25 @@ h1, h2, h3, p { margin: 0; }
 html[data-input='touch'] .fx[data-focused='true'] { outline-color: transparent; }
 html[data-input='touch'] :is(.fx[data-focused='true'] :is(.tile, .tile-poster), .tile[data-focused='true']) { outline-color: transparent; transform: none; }
 
+/* A desktop mouse (html[data-pointer='fine'], lib/layout.ts). Hovering no longer moves the remote's focus, so the
+   pointer is drawn here instead: a quiet ring on a tile and its caption, the rest keep their own :hover rules. The
+   rows and lists the TV scrolls by focus show a thin scrollbar, so a mouse can see there is more and drag to it. */
+:where(html[data-pointer='fine']) .tile.fx:not([data-focused='true'], [aria-disabled='true']):hover {
+  outline: var(--focus-border) solid color-mix(in srgb, var(--t-focus-ring) 45%, transparent);
+}
+/* A still names itself on hover as it does on focus; a poster's art already carries its name (ds.css). */
+:where(html[data-pointer='fine']) .tile-landscape.fx:hover > .tile .cap { opacity: 1; }
+html[data-pointer='fine'] :is(.ds-row, .row-scroll, .px-row-track, .chip-scroll, .px-pills, .px-activity-track, .who-grid, .live-cats,
+  .whatson-rows, .browse-jumps, .home-tv .home-rows, .live-catalog-preview) {
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--t-text) 28%, transparent) transparent;
+}
+html[data-pointer='fine'] :is(.ds-row, .row-scroll, .px-row-track, .chip-scroll, .px-pills, .px-activity-track, .who-grid, .live-cats,
+  .whatson-rows, .browse-jumps, .home-tv .home-rows, .live-catalog-preview)::-webkit-scrollbar { display: block; width: 0.5rem; height: 0.5rem; }
+html[data-pointer='fine'] :is(.ds-row, .row-scroll, .px-row-track, .chip-scroll, .px-pills, .px-activity-track, .who-grid, .live-cats,
+  .whatson-rows, .browse-jumps, .home-tv .home-rows, .live-catalog-preview)::-webkit-scrollbar-thumb {
+  border-radius: 999px; background: color-mix(in srgb, var(--t-text) 28%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
   :where(html:not([data-input='touch'])) .fx[data-focused='true'] { transform: none; }

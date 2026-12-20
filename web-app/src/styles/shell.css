@@ -27,6 +27,15 @@
    negative margin collapses through it and pulls <main> under the bar (spatial navigation measures <main>). */
 .under-bar { margin-top: calc(-1 * var(--bar-h)); }
 
+/* "Skip to content" (App.tsx): off screen until Tab lands on it, then over the top left corner, above the bar. */
+.skip-link {
+  position: fixed; z-index: 100; top: 0.75rem; left: 0.75rem; padding: 0.6rem 1rem; border-radius: var(--r-md);
+  background: var(--t-surface-alt); color: var(--t-text); font-weight: 650; text-decoration: none;
+  transform: translateY(calc(-100% - 1.5rem));
+}
+.skip-link:focus { transform: none; outline: var(--focus-border) solid var(--t-focus-ring); outline-offset: 0.125rem; }
+@media (prefers-reduced-motion: no-preference) { .skip-link { transition: transform var(--dur-fast) var(--ease); } }
+
 /* navigation (.rail: the classes, test ids and focus keys keep the name of the left rail this replaced) */
 .rail { position: fixed; z-index: 40; display: flex; }
 .rail-item { display: flex; align-items: center; flex: none; border-radius: var(--r-md); color: var(--t-text-muted); white-space: nowrap; }

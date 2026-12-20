@@ -77,7 +77,7 @@ export const MediaTile = memo(function MediaTile(p: {
     >
       {({ focused }) => (<>
         <div data-focused={focused} data-title={noArt || p.titleAlways ? 'always' : undefined} className={cn('tile', p.captionBelow && 'tile-poster')} style={p.captionBelow ? undefined : { position: 'absolute', inset: 0, borderRadius: 'inherit' }}>
-          <SafeImg className="art" src={art} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
+          <SafeImg className="art" src={art} art={art === p.tile.poster ? 'poster' : 'backdrop'} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
           {!p.captionBelow && <div className="cap"><span className="clamp2">{p.tile.title}{p.tile.year ? ` (${p.tile.year})` : ''}</span></div>}
           {/* A request on its way says where it is, in place of where the title plays. */}
           {/* A request on its way says where it is. Otherwise the folded corner says "plays here", and a

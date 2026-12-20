@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Tile } from '../../api/types'
 import { Crossfade } from '../../components/ui'
+import { SafeImg } from '../../components/SafeImg'
 import { TitleClock } from './TitleClock'
 
 /**
@@ -31,7 +32,7 @@ export function TitlePreviewBody({ seed }: { seed?: Tile }) {
       <div className="tp-hero">
         <h1 className="tp-logo">
           <span className="tp-show">
-            {seed?.logo ? <><img className="tp-logo-img" src={seed.logo} alt="" fetchPriority="high" /><span className="sr-only">{seed.title}</span></>
+            {seed?.logo ? <><SafeImg className="tp-logo-img" src={seed.logo} alt="" priority fallback={<span className="tp-logo-text" aria-hidden="true">{seed.title}</span>} /><span className="sr-only">{seed.title}</span></>
               : seed ? <span className="tp-logo-text">{seed.title}</span> : <span className="tp-sk tp-sk-logo" />}
           </span>
         </h1>

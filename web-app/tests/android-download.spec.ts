@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openMore, signIn } from './helpers'
+import { openMore, signIn, mouseMovesFocus } from './helpers'
 
 test('Android download serves the published TV build under its own filename', async ({ page }) => {
   await signIn(page)
@@ -10,6 +10,7 @@ test('Android download serves the published TV build under its own filename', as
   await page.getByTestId('tab-about').click()
   await expect(page.getByTestId('about')).toContainText('Version 1.2.1')
   const button = page.getByTestId('android-download')
+  await mouseMovesFocus(page)
   await button.hover()
   await expect(button).toHaveAttribute('data-focused', 'true')
   const pending = page.waitForEvent('download')

@@ -4,6 +4,7 @@ import { api, ApiError, unwrap } from '../api/client'
 import type { paths } from '../api/types'
 import { MediaTile } from '../components/Tile'
 import { Attribution } from '../components/ui'
+import { SafeImg } from '../components/SafeImg'
 import { Button, Chip, Empty, ErrorState, PageHeader, Section, SkeletonRow } from '../ds'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
@@ -84,11 +85,11 @@ function ActorFilmography() {
   const credit = (row: Filmography['credits'][number], group: string) =>
     <Focusable key={row.id} role="link" className="actor-credit fx-flat" focusKey={`credits:${group}:${row.id}`}
       onEnter={() => go('/title/' + encodeURIComponent(row.id))}>
-      {row.poster && <img loading="lazy" src={row.poster} alt="" />}
+      <SafeImg src={row.poster} alt="" fallback={null} />
       <span><strong>{row.title}</strong><small>{[row.year, row.kind === 'tv' ? 'TV series' : 'Movie', ...row.roles].filter(Boolean).join(' · ')}</small></span>
     </Focusable>
   return <div className="page-pad search-sections" data-testid="actor-filmography">
-    <div className="actor-head">{data?.photo && <img src={data.photo} alt="" />}<PageHeader title={data?.name || params.get('name') || 'Actor'} /></div>
+    <div className="actor-head"><SafeImg src={data?.photo} alt="" fallback={null} /><PageHeader title={data?.name || params.get('name') || 'Actor'} /></div>
     {!!data?.known_for.length && <Section title="Known for" className="search-section">
       <FocusGroup focusKey="credits:known" className="credit-grid">{data.known_for.map(item => credit(item, 'known'))}</FocusGroup>
     </Section>}

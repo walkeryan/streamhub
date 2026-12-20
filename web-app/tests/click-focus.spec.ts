@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openDiscover, signIn } from './helpers'
+import { openDiscover, signIn, mouseMovesFocus } from './helpers'
 
 test('explicit activation without pointer movement restores its own dialog opener',async({page})=>{
   await signIn(page)
@@ -26,6 +26,7 @@ test('absolute mouse movement focuses a target even when movement deltas are zer
   await openDiscover(page)
   const sort=page.getByRole('button',{name:'Sort: Popular',exact:true})
   await expect(sort).toHaveAttribute('data-focused','true')
+  await mouseMovesFocus(page)
   const target=page.getByRole('button',{name:'Year: Any year',exact:true})
   await target.dispatchEvent('pointermove',{pointerType:'mouse',clientX:620,clientY:200,movementX:0,movementY:0})
   await expect(target).toHaveAttribute('data-focused','true')

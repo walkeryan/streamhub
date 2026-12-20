@@ -174,8 +174,10 @@ export function Home() {
     <div data-testid="home" className={stacked ? 'home home-stacked' : 'home home-tv'}>
       <ArtBackdrop art={active.backdrop ?? active.poster} tintFrom={active.poster ?? active.backdrop} />
       {!stacked && <Clock />}
-      {/* The hero: the title in focus, as its logo (else its name in large type), one line of facts, the synopsis and the cast. */}
-      <section className="home-hero" aria-label="Featured" data-testid="hero" aria-live="polite" data-art={active.backdrop || active.poster ? undefined : 'none'}>
+      {/* The hero: the title in focus, as its logo (else its name in large type), one line of facts, the synopsis and the cast.
+          Not a live region: it follows every move along the rows and turns by itself, and a screen reader already reads
+          the focused tile. Its name says what it features, for whoever arrives in it. */}
+      <section className="home-hero" aria-label={`Featured: ${active.title}`} data-testid="hero" data-art={active.backdrop || active.poster ? undefined : 'none'}>
         <HomeTabs />
         <div className="home-hero-body">
           <h1 className="home-hero-title" data-testid="hero-title" data-logo={showLogo}>

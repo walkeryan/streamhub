@@ -39,6 +39,11 @@ TTL_TRENDING = 6 * 3600
 
 
 def image_url(path: str | None, size: str = "w500") -> str | None:
+    """A TMDB image at one of TMDB's published widths: ``{IMG}/{size}{path}``.
+
+    Clients offer the same path at TMDB's other widths so the browser fetches what a tile needs
+    (``web-app/src/lib/art.ts``): keep the ``/t/p/{size}/{file}`` shape. A whole URL is kept as it is.
+    """
     if not path:
         return None
     if path.startswith("http"):

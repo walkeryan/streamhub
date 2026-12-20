@@ -5,24 +5,10 @@ import type { Room } from '../api/types'
 import { Button, Modal } from '../components/ui'
 import { FocusGroup } from '../nav/Focusable'
 import { useUi } from '../store/ui'
+import { copyText } from '../lib/clipboard'
 
 /** The link a guest opens: this site's join screen for the room. */
 export const roomLink = (room: Pick<Room, 'join_path'>) => new URL(room.join_path, window.location.origin).toString()
-
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true } catch { /* not a secure context, or refused: fall back */ }
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  let done: boolean
-  try { done = document.execCommand('copy') } catch { done = false }
-  area.remove()
-  return done
-}
 
 /** How to get someone into a room: a link to send, a code to read out, a QR code to point a phone at. */
 export function ShareSheet({ room, onClose, onStart, startLabel = 'Start watching' }: {

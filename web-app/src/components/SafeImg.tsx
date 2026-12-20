@@ -1,4 +1,5 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { artSources, type ArtKind } from '../lib/art'
 
 /** Up to two initials ("Demo Sport" -> "DS", "TF1" -> "TF"); never empty. */
 export function initialsOf(name: string): string {
@@ -24,9 +25,12 @@ const CACHED_MS = 50
 
 /**
  * <img> that never shows the browser's broken-image glyph: if `src` is empty or fails to load, `fallback` renders
- * instead. The error state is keyed to the URL, so a new src gets a fresh attempt.
+ * instead. The error state is keyed to the URL, so a new src gets a fresh attempt. Fetched when it nears the screen
+ * and decoded off the main thread unless told otherwise (`loading`, `decoding`, `priority`).
  */
-export function SafeImg({ src, fallback, reveal, priority, ...img }: { src: string | null | undefined; fallback: ReactNode
+export function SafeImg({ src, fallback, reveal, priority, art, ...img }: { src: string | null | undefined; fallback: ReactNode
+  /** TMDB artwork of this kind is offered at the widths TMDB has, for the browser to pick the one the tile needs (lib/art.ts). */
+  art?: ArtKind
   /** Hidden until it has fully loaded, then faded in (`data-loaded`): a slow image never paints top to bottom.
    *  An image the browser already has is shown at once (`data-loaded="instant"`): fading in what was
    *  on screen at the last launch read as the whole screen reloading. */
@@ -38,7 +42,8 @@ export function SafeImg({ src, fallback, reveal, priority, ...img }: { src: stri
   const started = useRef<{ src: string; at: number } | null>(null)
   if (!src || failed === src) return <>{fallback}</>
   const shown = loaded?.src === src ? (loaded.instant ? 'instant' : 'true') : 'false'
-  return <img {...img} {...(priority ? { loading: 'eager', fetchPriority: 'high' } as const : {})} src={src} onError={() => setFailed(src)}
+  const sources = art ? artSources(src, art) : undefined
+  return <img loading="lazy" decoding="async" {...img} {...(priority ? { loading: 'eager', fetchPriority: 'high' } as const : {})} {...(sources ?? {})} src={src} onError={() => setFailed(src)}
     {...(reveal ? {
       'data-loaded': shown,
       onLoad: () => {
