@@ -83,6 +83,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+              Deep links (googletv/DeepLinks.kt): streamhub://title/<hub id> opens the title, streamhub://play/<hub id>
+              plays it from where the person left off; any other streamhub:// link opens Home. Used by the Watch Next
+              row, Google Assistant and other apps. Not BROWSABLE: a web page cannot start playback on this TV.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="streamhub" />
+            </intent-filter>
         </activity>
 
         <!--

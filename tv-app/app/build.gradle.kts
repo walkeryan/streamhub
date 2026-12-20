@@ -87,6 +87,8 @@ dependencies {
     implementation(project(":feature:player"))
     implementation(project(":feature:browse"))
     implementation(libs.androidx.datastore.preferences)
+    // Continue Watching in the launcher's Watch Next row (googletv/WatchNextPublisher.kt).
+    implementation(libs.androidx.tvprovider)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
