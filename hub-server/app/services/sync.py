@@ -350,8 +350,12 @@ class SyncScheduler:
         recorder_tick: Callable[[], Awaitable[Any]] | None = None,
         classify: Callable[[], Awaitable[Any]] | None = None,
         poll_requests: Callable[[], Awaitable[Any]] | None = None,
+        backup: Callable[[], Awaitable[Any]] | None = None,
+        backup_hour_utc: int = 4,
     ) -> None:
         self._sync = sync
+        self._backup = backup
+        self._backup_hour = backup_hour_utc
         self._reconcile_requests = reconcile_requests
         self._poll_requests = poll_requests
         self._recorder_tick = recorder_tick
@@ -425,6 +429,18 @@ class SyncScheduler:
                 max_instances=1,
                 coalesce=True,
                 next_run_time=datetime.now(UTC) + timedelta(minutes=3),
+            )
+        if self._backup is not None:
+            # Daily, in the quiet hours (UTC).
+            sched.add_job(
+                self._backup,
+                "cron",
+                hour=self._backup_hour % 24,
+                minute=17,
+                id="backup",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=6 * 3600,
             )
         sched.start()
         self._sched = sched

@@ -49,6 +49,16 @@ class AppSettings(BaseSettings):
     dvr_dir: Path | None = None
     dvr_reserve_dir: Path | None = None
     database_url: str | None = None
+    # Daily consistent backups of the database and secret.key (services/backups.py), and one before
+    # every schema upgrade. BACKUP_DIR defaults to CONFIG_DIR/backups.
+    backup_enabled: bool = True
+    backup_dir: Path | None = None
+    backup_keep: int = 7
+    backup_keep_pre_migrate: int = 3
+    backup_hour_utc: int = 4
+    # Posted {"text": "..."} when something needs a person (today: a failed backup). Works with
+    # Slack, Discord (/slack suffix), ntfy and most chat webhooks.
+    alert_webhook_url: str | None = Field(default=None, repr=False)
     # Origins other than the server's own that may call the API with credentials. None by default:
     # the web app is served from the same origin, and the dev server proxies /api.
     cors_origins: str = ""
@@ -130,6 +140,10 @@ class AppSettings(BaseSettings):
         if default.is_dir():
             return default
         return self.config_dir / "transcode"
+
+    @property
+    def backup_path(self) -> Path:
+        return self.backup_dir or self.config_dir / "backups"
 
     @property
     def cache_dir(self) -> Path:

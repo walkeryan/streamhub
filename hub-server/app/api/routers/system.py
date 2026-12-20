@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from app.api import schemas as S
 from app.api.deps import Admin, C, P, limited
 from app.infra.settings import APP_VERSION
 from app.services.auth import Principal
+from app.services.backups import BackupError
 from app.services.errors import NotFound, ServiceError
 from app.services.tv_release import read_release
 
@@ -218,3 +220,27 @@ async def about() -> dict[str, Any]:
         "mdblist_attribution": MDBLIST_ATTRIBUTION,
         "fanart_attribution": FANART_ATTRIBUTION,
     }
+
+
+@router.get("/system/backups", response_model=S.Backups, tags=["system"])
+async def list_backups(c: C, p: Admin) -> dict[str, Any]:
+    """Backups of the database and key, newest first, and how the last attempt went."""
+    items = await asyncio.to_thread(c.backups.list)
+    return {
+        "enabled": c.backups.enabled,
+        "folder": str(c.backups.backup_dir),
+        "last": await asyncio.to_thread(c.backups.last_status),
+        "backups": [asdict(b) for b in items],
+    }
+
+
+@router.post("/system/backups", response_model=S.Backup, status_code=201, tags=["system"])
+async def create_backup(c: C, p: Admin) -> dict[str, Any]:
+    """Make a backup now (database copy, secret.key and manifest)."""
+    if not c.backups.enabled:
+        raise ServiceError("backups are off, or the database isn't the built-in SQLite one")
+    try:
+        info = await c.backups.create()
+    except BackupError as exc:
+        raise ServiceError(f"backup failed: {exc}") from exc
+    return asdict(info)
