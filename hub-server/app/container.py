@@ -26,7 +26,7 @@ from app.domain.ports import AdapterContext, Cache
 from app.infra.cache import SqlCache
 from app.infra.crypto import Crypto
 from app.infra.db import Database
-from app.infra.http import make_client
+from app.infra.http import Outbound
 from app.infra.image_cache import ImageCache
 from app.infra.loop_lag import LoopLagMonitor
 from app.infra.settings import AppSettings
@@ -154,10 +154,14 @@ class Container:
     http_factory: Any
     loop_lag: LoopLagMonitor
     capture: Capture | None = None
+    outbound: Outbound | None = None
 
 
 def build_container(settings: AppSettings, http_factory: Any = None, cache: Cache | None = None) -> Container:
-    http_factory = http_factory or (lambda **kw: make_client(**kw))
+    outbound = None
+    if http_factory is None:
+        outbound = Outbound()
+        http_factory = outbound.client
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.db_url)
     crypto = Crypto(settings.resolved_secret_key)
@@ -403,6 +407,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         http_factory=http_factory,
         loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
         capture=capture,
+        outbound=outbound,
     )
 
 
@@ -453,4 +458,6 @@ async def shutdown(c: Container) -> None:
         await c.capture.shutdown()
     await c.sync.wait_idle()
     await c.proxy.shutdown()
+    if c.outbound is not None:
+        await c.outbound.aclose()
     await c.db.dispose()
