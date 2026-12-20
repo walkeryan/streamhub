@@ -81,7 +81,7 @@ class RestyleScreenshotTest {
     /** A live channel outside a room: buffered rewind and Go Live first. */
     @Test fun settingsDrawerLive() = drawer(
         "player-settings-live",
-        vod.copy(channel = true, hasBufferWindow = true, bufferedSeconds = 540, autoplay = null, backMinimises = null, canRetry = true, sources = emptyList(), nowTitle = "Harbour News 24", nowFacts = "Live · 1080p · Stereo"),
+        vod.copy(channel = true, watchingLive = true, bufferedSeconds = 540, autoplay = null, backMinimises = null, canRetry = true, sources = emptyList(), nowTitle = "Harbour News 24", nowFacts = "Live · 1080p · Stereo"),
     )
 
     @Test fun streamInfo() = rule.shoot("player-stream-info", Behind.Picture) {

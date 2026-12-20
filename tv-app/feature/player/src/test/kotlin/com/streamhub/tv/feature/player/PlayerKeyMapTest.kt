@@ -90,16 +90,16 @@ class PlayerKeyMapTest {
         assertEquals(PlayerCommand.Zap(-1), live(KeyEvent.KEYCODE_CHANNEL_DOWN))
     }
 
-    @Test fun liveSelectOpensTheChannelListAndHoldingItOpensTheMenu() {
+    @Test fun liveSelectBringsUpTheControlsAndHoldingItOpensTheMenu() {
         for (key in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-            assertEquals(PlayerCommand.OpenChannelList, live(key))
+            assertEquals(PlayerCommand.ShowControls, live(key))
             assertEquals(PlayerCommand.OpenMenu, live(key, longPress = true))
         }
     }
 
-    @Test fun liveLeftIsArchiveAndRightIsMenu() {
-        assertEquals(PlayerCommand.OpenArchive, live(KeyEvent.KEYCODE_DPAD_LEFT))
-        assertEquals(PlayerCommand.OpenMenu, live(KeyEvent.KEYCODE_DPAD_RIGHT))
+    @Test fun liveArrowsSeekWithoutOpeningAMenu() {
+        assertEquals(PlayerCommand.Seek(-10000), live(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(PlayerCommand.Seek(10000), live(KeyEvent.KEYCODE_DPAD_RIGHT))
     }
 
     @Test fun digitsTypeAChannelNumberOnlyInLive() {

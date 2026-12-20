@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,10 @@ fun DisclaimerGate(
         runCatching { acceptFocus.requestFocus() }
         while (remaining > 0) { delay(1000); remaining-- }
     }
+    // A disabled button takes no focus, so the request above finds nothing: asked again once it can be pressed.
+    LaunchedEffect(remaining == 0) {
+        if (remaining == 0) { withFrameNanos { }; runCatching { acceptFocus.requestFocus() } }
+    }
     ScreenBackground {
         Column(Modifier.align(Alignment.Center).padding(SafeArea).width(800.dp)) {
             Wordmark(Modifier.padding(bottom = 14.dp), fontSize = 20.sp)
@@ -89,7 +94,7 @@ fun DisclaimerGate(
                 }
             }
             Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Accept keeps focus while disabled (focusable but inert) so it is the default focus.
+                // Accept is the default focus from the moment it can be pressed.
                 ShButton(
                     if (remaining > 0) "$acceptLabel ($remaining)" else acceptLabel,
                     onClick = { if (remaining == 0) onAccept() },

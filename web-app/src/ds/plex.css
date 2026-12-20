@@ -36,7 +36,7 @@
   border: 2px solid transparent; outline: none !important; box-shadow: none !important;
 }
 .px-pill[data-chosen='true'] { color: var(--t-text); border-color: var(--t-text); }
-.px-pill.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); border-color: var(--px-fill); }
+:where(html:not([data-input='touch'])) .px-pill.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); border-color: var(--px-fill); }
 @media (hover: hover) { .px-pill:not([data-focused='true']):hover { color: var(--t-text); background: var(--px-glass); } }
 
 /* ---------- filter chips (a row of choices under the pills) ---------- */
@@ -46,10 +46,10 @@
   background: var(--px-glass-hi); color: var(--t-text); font-size: 0.82rem; font-weight: 650;
 }
 .px-chips .chip[aria-pressed='true'], .px-chips .chip[aria-selected='true'], .px-chip[aria-pressed='true'] { background: color-mix(in srgb, var(--t-text) 30%, transparent); color: var(--t-text); box-shadow: none; }
-.px-chips .fx[data-focused='true'], .px-chip.fx[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.3rem 1rem rgb(0 0 0 / .35); }
+:where(html:not([data-input='touch'])) .px-chips .fx[data-focused='true'], :where(html:not([data-input='touch'])) .px-chip.fx[data-focused='true'] { transform: none; outline: none; background: var(--px-fill); color: var(--px-on-fill); box-shadow: 0 0.3rem 1rem rgb(0 0 0 / .35); }
 .px-chips .ds-glass { width: 1.8rem; height: 1.8rem; min-width: 1.8rem; min-height: 1.8rem; background: var(--px-glass-hi); border: 0; box-shadow: none; }
 .px-chips .ds-glass svg { width: 1rem; height: 1rem; }
-.px-chips .ds-glass.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); }
+:where(html:not([data-input='touch'])) .px-chips .ds-glass.fx[data-focused='true'] { background: var(--px-fill); color: var(--px-on-fill); }
 .px-chip-word { font-size: 0.85rem; font-weight: 650; color: var(--px-dim); }
 .px-count { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 0.55rem; border-radius: 0.35rem; background: color-mix(in srgb, var(--t-bg) 70%, transparent); font-size: 0.75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 
@@ -94,7 +94,7 @@
   background: var(--t-surface-alt); box-shadow: 0 0.6rem 1.4rem rgb(0 0 0 / .35);
   transition: transform var(--px-move) var(--px-ease);
 }
-.px-livecard-art.fx[data-focused='true'] { transform: scale(1.05); outline: 0.2rem solid var(--px-fill); outline-offset: 0.18rem; box-shadow: 0 1rem 2.2rem rgb(0 0 0 / .5); }
+:where(html:not([data-input='touch'])) .px-livecard-art.fx[data-focused='true'] { transform: scale(1.05); outline: 0.2rem solid var(--px-fill); outline-offset: 0.18rem; box-shadow: 0 1rem 2.2rem rgb(0 0 0 / .5); }
 .px-livecard-fill { position: absolute; inset: 0; }
 .px-livecard-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .px-livecard-logo { position: relative; max-width: 55%; max-height: 50%; object-fit: contain; filter: drop-shadow(0 2px 8px rgb(0 0 0 / .5)); }
@@ -108,7 +108,7 @@
 .px-livecard-bar i { display: block; height: 100%; background: var(--t-accent); border-radius: inherit; }
 .px-livecard-title ~ .px-livecard-bar { bottom: 0.3rem; }
 .px-livecard-cap { max-width: 100%; font-size: 0.8rem; font-weight: 650; color: var(--px-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.px-livecard:has([data-focused='true']) .px-livecard-cap { color: var(--t-text); }
+:where(html:not([data-input='touch'])) .px-livecard:has([data-focused='true']) .px-livecard-cap { color: var(--t-text); }
 
 /* ---------- rows of cards ---------- */
 .px-row { display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; }
@@ -129,8 +129,8 @@
 .px-grid .ds-captioned .tile-poster, .px-captioned .ds-captioned .tile-poster { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: var(--px-radius); }
 .px-grid .ds-cap-below, .px-captioned .ds-cap-below { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 0.45rem; font-size: 0.82rem; font-weight: 650; line-height: 1.25; }
 .px-grid .ds-cap-below small, .px-captioned .ds-cap-below small { font-size: 0.72rem; font-weight: 600; color: var(--px-dim); }
-.px-grid .ds-captioned.fx[data-focused='true'], .px-captioned .ds-captioned.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; }
-.px-grid .ds-captioned.fx[data-focused='true'] .tile-poster, .px-captioned .ds-captioned.fx[data-focused='true'] .tile-poster {
+:where(html:not([data-input='touch'])) .px-grid .ds-captioned.fx[data-focused='true'], :where(html:not([data-input='touch'])) .px-captioned .ds-captioned.fx[data-focused='true'] { transform: none; outline: none; box-shadow: none; }
+:where(html:not([data-input='touch'])) .px-grid .ds-captioned.fx[data-focused='true'] .tile-poster, :where(html:not([data-input='touch'])) .px-captioned .ds-captioned.fx[data-focused='true'] .tile-poster {
   outline: 0.2rem solid var(--px-fill); outline-offset: 0.2rem; transform: scale(1.04); box-shadow: 0 1rem 2rem rgb(0 0 0 / .5);
 }
 .px-grid .ds-captioned .tile-poster { transition: transform var(--px-move) var(--px-ease); }
@@ -145,8 +145,8 @@
 }
 .px-row-item > .px-value { flex: none; font-size: 0.8rem; font-weight: 650; color: var(--px-dim); }
 .px-row-item[aria-current='true'], .px-row-item[aria-selected='true'], .px-row-item[aria-pressed='true'] { color: var(--t-text); background: var(--px-glass); }
-.px-row-item.fx[data-focused='true'] { transform: none; outline: none; box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .35); background: var(--px-fill); color: var(--px-on-fill); }
-.px-row-item.fx[data-focused='true'] > .px-value { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
+:where(html:not([data-input='touch'])) .px-row-item.fx[data-focused='true'] { transform: none; outline: none; box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / .35); background: var(--px-fill); color: var(--px-on-fill); }
+:where(html:not([data-input='touch'])) .px-row-item.fx[data-focused='true'] > .px-value { color: color-mix(in srgb, var(--px-on-fill) 70%, transparent); }
 @media (hover: hover) { .px-row-item:not([data-focused='true']):hover { background: var(--px-glass-hi); } }
 
 /* ---------- skeletons: ds/Skeleton.tsx, styles/skeleton.css ---------- */
