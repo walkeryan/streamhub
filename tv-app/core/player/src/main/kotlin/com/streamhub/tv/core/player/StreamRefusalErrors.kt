@@ -26,6 +26,18 @@ internal fun streamRefusal(error: Throwable?): ApiException? {
     return null
 }
 
+/** The HTTP status behind a player failure, if a non-2xx answer caused it. */
+@OptIn(UnstableApi::class)
+internal fun httpStatus(error: Throwable?): Int? {
+    var cause = error
+    repeat(MAX_CAUSE_DEPTH) {
+        val e = cause ?: return null
+        if (e is HttpDataSource.InvalidResponseCodeException) return e.responseCode
+        cause = e.cause
+    }
+    return null
+}
+
 private const val MAX_CAUSE_DEPTH = 8
 
 /**

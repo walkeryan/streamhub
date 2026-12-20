@@ -76,6 +76,8 @@ class CaptureResult:
     path: str | None = None  # absolute, or relative to RECORDINGS_DIR
     size_bytes: int = 0
     error: str | None = None
+    # Something to know about a recording that is still complete enough to keep, e.g. a gap where the stream dropped.
+    note: str | None = None
 
 
 class CaptureBackend(Protocol):
@@ -1263,11 +1265,13 @@ class RecorderService:
                 error = "Partial recording: the source became available after the programme started."
             if not error and not result.path:
                 error = "The capture produced no file."
+            # A done recording keeps a note (a gap where the stream dropped) where a failed one keeps its error.
+            shown = f"{error} {result.note}" if error and result.note else error or result.note
             await self._transition(
                 fresh,
                 ("recording",),
                 "failed" if error else "done",
-                error=error[:ERROR_MAX] if error else None,
+                error=shown[:ERROR_MAX] if shown else None,
                 path=result.path,
                 captured_until=self.clock(),
                 size_bytes=result.size_bytes if result.path else None,

@@ -21,7 +21,7 @@ from app.infra.db import Database
 from app.infra.logging import redact_text
 from app.infra.models import Channel, Programme, Source, SyncRun, utcnow
 from app.services.settings_service import SettingsService
-from app.services.sources import DbCatalogSink, SourceService
+from app.services.sources import CatalogShrinkError, DbCatalogSink, SourceService
 from app.services.visibility import set_watch
 
 log = logging.getLogger(__name__)
@@ -55,12 +55,12 @@ class SyncService:
         lk = self._locks.get(source_id)
         return bool(lk and lk.locked())
 
-    def spawn(self, source_id: str, *, with_epg: bool = True) -> None:
+    def spawn(self, source_id: str, *, with_epg: bool = True, accept_shrink: bool = False) -> None:
         async def _run() -> None:
             # The task inherits the spawning request's context; a sync must see every row
             # whatever that caller may watch.
             set_watch(None)
-            await self.sync_source(source_id)
+            await self.sync_source(source_id, accept_shrink=accept_shrink)
             if with_epg:
                 await self.refresh_epg(source_id)
 
@@ -90,7 +90,9 @@ class SyncService:
                 await s.commit()
 
     # ------------------------------------------------------------------ catalog
-    async def sync_source(self, source_id: str) -> bool:
+    async def sync_source(self, source_id: str, *, accept_shrink: bool = False) -> bool:
+        """Refresh one source's catalog. ``accept_shrink`` lets an admin accept a run that
+        returned far less than the last one (see ``sources.shrink_reason``)."""
         lock = self._lock(source_id)
         if lock.locked():
             return False
@@ -119,15 +121,28 @@ class SyncService:
                 if row.type in (SourceType.M3U.value, SourceType.XTREAM.value):
                     await self._sources.language.prepare()
                 gen = int((row.hints or {}).get("sync_gen") or 0) + 1
-                sink = DbCatalogSink(self._db, row, gen, self._sources.language, self._sources.default_language(row))
+                sink = DbCatalogSink(
+                    self._db,
+                    row,
+                    gen,
+                    self._sources.language,
+                    self._sources.default_language(row),
+                    accept_shrink=accept_shrink,
+                )
                 await prov.sync(sink)
-                counts = await sink.finalize()
-                hints = dict(row.hints or {})
-                hints.update(sink.hints)
-                hints["sync_gen"] = gen
-                async with self._db.session() as s:
-                    await s.execute(update(Source).where(Source.id == source_id).values(hints=hints))
-                    await s.commit()
+                try:
+                    counts = await sink.finalize()
+                except CatalogShrinkError as exc:
+                    # Rows from this run keep their new generation, so the next good run sweeps
+                    # everything older; the stored counts stay those of the last good run.
+                    await self._save_hints(source_id, row.hints, sink.hints, gen)
+                    msg = str(exc)
+                    await self._sources.set_status(source_id, SourceStatus.ERROR, error=msg)
+                    await self._finish_run(
+                        run_id, False, msg, {**sink.counts(), "previous": exc.previous, "held_back": 1}
+                    )
+                    return False
+                await self._save_hints(source_id, row.hints, sink.hints, gen)
                 await self._sources.set_status(source_id, SourceStatus.OK, last_sync=utcnow(), counts=counts)
                 await self._finish_run(run_id, True, None, counts)
                 log.info("source synced", extra={"source": source_id, **counts})
@@ -143,6 +158,16 @@ class SyncService:
                 await self._sources.set_status(source_id, SourceStatus.ERROR, error=msg)
                 await self._finish_run(run_id, False, msg, {})
             return False
+
+    async def _save_hints(self, source_id: str, stored: dict[str, Any] | None, found: dict[str, Any], gen: int) -> None:
+        hints = dict(stored or {})
+        hints.update(found)
+        hints["sync_gen"] = gen
+        if hints.get("shrink_pending") is None:
+            hints.pop("shrink_pending", None)
+        async with self._db.session() as s:
+            await s.execute(update(Source).where(Source.id == source_id).values(hints=hints))
+            await s.commit()
 
     async def _after_catalog_sync(self) -> None:
         if self.after_catalog_sync is None:
@@ -325,8 +350,12 @@ class SyncScheduler:
         recorder_tick: Callable[[], Awaitable[Any]] | None = None,
         classify: Callable[[], Awaitable[Any]] | None = None,
         poll_requests: Callable[[], Awaitable[Any]] | None = None,
+        backup: Callable[[], Awaitable[Any]] | None = None,
+        backup_hour_utc: int = 4,
     ) -> None:
         self._sync = sync
+        self._backup = backup
+        self._backup_hour = backup_hour_utc
         self._reconcile_requests = reconcile_requests
         self._poll_requests = poll_requests
         self._recorder_tick = recorder_tick
@@ -400,6 +429,18 @@ class SyncScheduler:
                 max_instances=1,
                 coalesce=True,
                 next_run_time=datetime.now(UTC) + timedelta(minutes=3),
+            )
+        if self._backup is not None:
+            # Daily, in the quiet hours (UTC).
+            sched.add_job(
+                self._backup,
+                "cron",
+                hour=self._backup_hour % 24,
+                minute=17,
+                id="backup",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=6 * 3600,
             )
         sched.start()
         self._sched = sched

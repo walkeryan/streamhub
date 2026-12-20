@@ -39,6 +39,48 @@ from app.services.registry import SourceRegistry, UnknownSourceType
 log = logging.getLogger(__name__)
 
 LAZY_GEN = -1  # rows fetched lazily (seasons/episodes, details) — never swept by sync
+
+# A sync that returns far less than the last good one is more likely a provider hiccup (an empty
+# or error reply, a half-loaded panel) than a real cut, and sweeping on it would delete the
+# catalog along with the favorites, history and overrides tied to it. Such a run keeps the
+# previous catalog. The same smaller size on the next run is taken as real; an empty reply is
+# only accepted when an admin syncs with accept_shrink.
+SHRINK_MIN_PREVIOUS = 20  # below this many items, only an empty run counts as suspicious
+SHRINK_RATIO = 0.5  # a run below this share of the last good one is held back
+SHRINK_REPEAT_TOLERANCE = 0.1  # a second run within this share of the held one is accepted
+
+
+class CatalogShrinkError(Exception):
+    """A sync returned far less than the last good one, so nothing was swept."""
+
+    def __init__(self, message: str, *, previous: int, current: int) -> None:
+        super().__init__(message)
+        self.previous = previous
+        self.current = current
+
+
+def _total(counts: Any) -> int:
+    if not isinstance(counts, dict):
+        return 0
+    return sum(v for v in counts.values() if isinstance(v, int) and not isinstance(v, bool))
+
+
+def shrink_reason(previous: int, current: int, pending: int | None) -> str | None:
+    """Why a run of ``current`` items should not replace a catalog of ``previous``; None if it may."""
+    if previous <= 0 or current >= previous:
+        return None
+    if current > 0 and (previous < SHRINK_MIN_PREVIOUS or current >= previous * SHRINK_RATIO):
+        return None
+    if current > 0 and pending and abs(current - pending) <= max(1, pending * SHRINK_REPEAT_TOLERANCE):
+        return None  # the same smaller catalog twice in a row: the provider really cut it
+    if current == 0:
+        return f"source returned nothing (last good sync had {previous} items); kept the previous catalog"
+    return (
+        f"source returned {current} items, far fewer than the {previous} of the last good sync; "
+        "kept the previous catalog (a second sync with the same result will accept it)"
+    )
+
+
 CHANNEL_OFFSET_STEP = 1000
 IDENTIFIER_COLUMNS = ("tmdb_id", "imdb_id")  # a sync may replace these, never clear them
 
@@ -360,10 +402,13 @@ class DbCatalogSink:
         gen: int,
         language: LanguageInferrer,
         default_language: str | None = None,
+        *,
+        accept_shrink: bool = False,
     ) -> None:
         self._db = db
         self._source = source
         self._gen = gen
+        self._accept_shrink = accept_shrink
         self._lang = language
         self._default_language = default_language
         self._offset = int((source.hints or {}).get("channel_offset") or 0)
@@ -500,9 +545,31 @@ class DbCatalogSink:
     async def set_config_hint(self, key: str, value: Any) -> None:
         self.hints[key] = value
 
+    def counts(self) -> dict[str, int]:
+        return {"channels": self.channel_count, **self.item_counts}
+
     async def finalize(self) -> dict[str, int]:
-        """Sweep rows not seen in this run; apply overrides; return counts."""
+        """Sweep rows not seen in this run; apply overrides; return counts.
+
+        Raises CatalogShrinkError, without sweeping, when the run looks like a provider failure
+        rather than a real change (see ``shrink_reason``). ``hints["shrink_pending"]`` then holds
+        this run's size so that the next run can tell a real cut from another hiccup.
+        """
         sid = self._source.id
+        counts = self.counts()
+        current = _total(counts)
+        previous = _total(self._source.counts)
+        pending = (self._source.hints or {}).get("shrink_pending")
+        reason = (
+            None
+            if self._accept_shrink
+            else shrink_reason(previous, current, pending if isinstance(pending, int) else None)
+        )
+        if reason is not None:
+            self.hints["shrink_pending"] = current
+            log.warning("catalog sync held back", extra={"source": sid, "previous": previous, "current": current})
+            raise CatalogShrinkError(reason, previous=previous, current=current)
+        self.hints["shrink_pending"] = None
         async with self._db.session() as s:
             await s.execute(delete(Channel).where(Channel.source_id == sid, Channel.sync_gen != self._gen))
             await s.execute(
@@ -513,7 +580,6 @@ class DbCatalogSink:
             )
             await s.commit()
         await apply_overrides(self._db, sid)
-        counts = {"channels": self.channel_count, **self.item_counts}
         return counts
 
 

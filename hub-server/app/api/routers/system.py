@@ -1,9 +1,13 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe, /health, /about."""
+/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe,
+/health, /ready, /about."""
 
 from __future__ import annotations
 
 import asyncio
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Response
@@ -16,6 +20,7 @@ from app.api import schemas as S
 from app.api.deps import Admin, C, P, limited
 from app.infra.settings import APP_VERSION
 from app.services.auth import Principal
+from app.services.backups import BackupError
 from app.services.errors import NotFound, ServiceError
 from app.services.tv_release import read_release
 
@@ -144,6 +149,55 @@ async def health(c: C) -> dict[str, Any]:
     return {"status": "ok" if ok else "degraded", "version": APP_VERSION, "db": ok}
 
 
+READY_DB_TIMEOUT = 3.0
+
+
+async def _db_ready(c: C) -> bool:
+    async def probe() -> None:
+        async with c.db.session() as s:
+            await s.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(probe(), READY_DB_TIMEOUT)
+    except Exception:
+        return False
+    return True
+
+
+def _writable(path: Path) -> bool:
+    """True when a file can be made in ``path`` (created if missing), so recordings and conversion can work."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".ready-"):
+            pass
+    except OSError:
+        return False
+    return True
+
+
+@router.get(
+    "/ready",
+    response_model=S.Ready,
+    responses={503: {"model": S.Ready, "description": "not ready"}},
+    tags=["system"],
+)
+async def ready(c: C, response: Response) -> dict[str, Any]:
+    """Readiness for Docker, Unraid and CI: 503 unless the database answers and the data folders take writes.
+
+    ``/health`` stays a 200 that reports state for people; this one is for machines that act on failure.
+    """
+    checks = {
+        "db": await _db_ready(c),
+        "config": await asyncio.to_thread(_writable, c.settings.config_dir),
+        "transcode": await asyncio.to_thread(_writable, c.settings.transcode_path),
+    }
+    ok = all(checks.values())
+    if not ok:
+        response.status_code = 503
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "ready" if ok else "not_ready", "version": APP_VERSION, "checks": checks}
+
+
 @router.get("/qr", tags=["system"], response_class=Response, dependencies=[limited("qr")])
 async def qr(data: str = Query(..., min_length=1, max_length=1024)) -> Response:
     """SVG QR code for pairing / Plex link screens (TV shows it next to the 6-char code)."""
@@ -167,3 +221,27 @@ async def about() -> dict[str, Any]:
         "mdblist_attribution": MDBLIST_ATTRIBUTION,
         "fanart_attribution": FANART_ATTRIBUTION,
     }
+
+
+@router.get("/system/backups", response_model=S.Backups, tags=["system"])
+async def list_backups(c: C, p: Admin) -> dict[str, Any]:
+    """Backups of the database and key, newest first, and how the last attempt went."""
+    items = await asyncio.to_thread(c.backups.list)
+    return {
+        "enabled": c.backups.enabled,
+        "folder": str(c.backups.backup_dir),
+        "last": await asyncio.to_thread(c.backups.last_status),
+        "backups": [asdict(b) for b in items],
+    }
+
+
+@router.post("/system/backups", response_model=S.Backup, status_code=201, tags=["system"])
+async def create_backup(c: C, p: Admin) -> dict[str, Any]:
+    """Make a backup now (database copy, secret.key and manifest)."""
+    if not c.backups.enabled:
+        raise ServiceError("backups are off, or the database isn't the built-in SQLite one")
+    try:
+        info = await c.backups.create()
+    except BackupError as exc:
+        raise ServiceError(f"backup failed: {exc}") from exc
+    return asdict(info)
