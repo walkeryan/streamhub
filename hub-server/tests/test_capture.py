@@ -243,14 +243,16 @@ def test_ffmpeg_arguments_for_both_paths(tmp_path: Path) -> None:
     assert url_args("ffmpeg", url, headers, out, live=True) == [
         *["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"],
         *["-user_agent", "Player/2.0", "-headers", "Referer: http://ref.example.test/\r\n"],
+        *["-rw_timeout", "15000000", "-reconnect_on_network_error", "1"],
         *["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10", "-reconnect_at_eof", "1"],
         *["-fflags", "+genpts", "-i", url],
         *copy,
     ]
     # A finite archive download reconnects on errors but ends at the end of its input.
     archive = url_args("ffmpeg", url, {}, out, live=False)
-    assert "-reconnect_at_eof" not in archive and archive[5:11] == [
-        *["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
+    assert "-reconnect_at_eof" not in archive and archive[5:15] == [
+        *["-rw_timeout", "15000000", "-reconnect_on_network_error", "1"],
+        *["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"],
     ]
     for args in (pipe_args("ffmpeg", out), archive):
         assert "-c" in args and args[args.index("-c") + 1] == "copy"  # never a transcode
