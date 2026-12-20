@@ -177,6 +177,14 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
   they were issued to: `/stream/{token}…` checks the grant's user (from the validation the grant guard already
   caches, so no lookup per segment), and artwork URLs signed for a user without `remote.access` are marked home-only
   and never publicly cacheable. See "Deploying behind a reverse proxy or tunnel" below.
+- **Home and away bit rate caps** (`api/deps.py::bitrate_cap`, `services/media_info.py::within_cap`): Settings
+  `home_max_bitrate_kbps` and `away_max_bitrate_kbps` (kbit/s, 1400 to 80000; null, the default, is no cap). For a
+  request from home or from elsewhere, `POST /playback/resolve` lowers `max_height` to the tallest quality whose rate
+  fits under that cap and a TV's `max_bitrate_kbps` to the cap, never raising either; a file this server opens whose
+  bit rate is over the cap is transcoded, and every transcode is held to the cap. A TV playing the file itself, a
+  channel and a room are not capped. Home is `home_networks` (and `home_public_address`), except that Tailscale's
+  `100.64.0.0/10` is away for the caps unless `tailscale_is_home` is on: a phone on Tailscale may be on mobile data.
+  Who may use the server from where (`remote.access`) is not changed by it.
 - **TV app release**: `GET /api/v1/app/tv` (no sign-in) answers from `tv-release.json` in `WEB_DIST/downloads/`, next
   to the APK, which is served at `/downloads/<file>`. See "TV app release manifest" below. No manifest, or an invalid
   one, is a 404, which the TV app reads as "no update service".
@@ -266,7 +274,10 @@ refuses anyone.
 - If the tunnel connector runs on the same host, its address is typically loopback or the container gateway; list
   that address, not the tunnel's public one.
 - `home_networks` (Settings) says which client addresses count as home. An overlay network's range is in the
-  defaults (`100.64.0.0/10`); remove it there if devices on the overlay should count as remote.
+  defaults (`100.64.0.0/10`); remove it there if devices on the overlay should count as remote. For the away bit
+  rate cap that range is remote anyway unless "Count Tailscale as home" (`tailscale_is_home`) is on. A device that
+  reaches the server's home address through a Tailscale subnet router arrives from the router's home address, and is
+  home.
 
 To check: sign in as a user without `remote.access` from outside; every call but `GET /auth/me` should answer 403
 `remote_access_denied`, and that user's row in the session list should show the outside address.

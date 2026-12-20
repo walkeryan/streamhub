@@ -1029,6 +1029,9 @@ class Settings(_M):
     home_public_address_seen: str | None = Field(
         default=None, description="system.manage only: that address as last looked up; null when off or unknown"
     )
+    home_max_bitrate_kbps: int | None = Field(default=None, description="video kbit/s playback at home is held to")
+    away_max_bitrate_kbps: int | None = Field(default=None, description="video kbit/s playback away is held to")
+    tailscale_is_home: bool = Field(default=False, description="Tailscale's 100.64.0.0/10 counts as home for the caps")
     home_shelves: list[str] | None = Field(default=None, description="system.manage only: Home's shelves, in order")
     home_shelves_unknown: list[str] | None = Field(
         default=None, description="system.manage only: the home_shelves entries no shelf has right now"
@@ -1066,6 +1069,9 @@ class SettingsPatch(_M):
     notify_webhook: str | None = Field(default=None, max_length=1024, description="empty or null clears it")
     home_networks: str | None = Field(default=None, max_length=1024, description="null restores the defaults")
     home_public_address: StrictBool | None = None
+    home_max_bitrate_kbps: int | None = Field(default=None, ge=1400, le=80000, description="null: no cap")
+    away_max_bitrate_kbps: int | None = Field(default=None, ge=1400, le=80000, description="null: no cap")
+    tailscale_is_home: StrictBool | None = None
     home_shelves: list[Annotated[str, Field(max_length=200)]] | None = Field(
         default=None, max_length=24, description="null or empty lets Home choose its shelves"
     )

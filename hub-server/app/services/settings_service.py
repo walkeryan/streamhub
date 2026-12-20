@@ -31,6 +31,11 @@ DEFAULTS: dict[str, Any] = {
     "home_networks": DEFAULT_HOME_NETWORKS,
     # Count the household's own internet address as home too (see app/services/public_address.py).
     "home_public_address": False,
+    # The video bit rate (kbit/s) playback is held to at home and away from it (``deps.bitrate_cap``);
+    # None is no cap. Tailscale's range is away for these unless ``tailscale_is_home`` is on.
+    "home_max_bitrate_kbps": None,
+    "away_max_bitrate_kbps": None,
+    "tailscale_is_home": False,
     # The shelves Home shows, in order ("Name", "movies:Name", "shows:Name"); empty: Home chooses.
     "home_shelves": [],
     # Background media analysis (``services/media_analysis``) for files the hub can open itself:
@@ -51,15 +56,31 @@ SWITCHES = (
     "password_sign_in",
     "plex_friends_auto_approve",
     "home_public_address",
+    "tailscale_is_home",
     "scrub_previews",
     "intro_detection",
 )
+# The bit rate caps a server may set, in kbit/s: from the lowest quality it converts to (480p) up.
+BITRATE_CAPS = ("home_max_bitrate_kbps", "away_max_bitrate_kbps")
+MIN_BITRATE_CAP_KBPS = 1400
+MAX_BITRATE_CAP_KBPS = 80000
 MAX_HOME_SHELVES = 24
 TMDB_KEY = "tmdb_api_key_enc"
 MDBLIST_KEY = "mdblist_api_key_enc"
 FANART_KEY = "fanart_api_key_enc"
 REQUEST_MANAGER_URL = "request_manager_url"
 REQUEST_MANAGER_KEY = "request_manager_api_key_enc"
+
+
+def clean_bitrate_cap(value: object) -> int | None:
+    """A bit rate cap in kbit/s, or None for no cap. Raises ``ValueError`` outside the range a server can hold to."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError("invalid bit rate cap")
+    if not MIN_BITRATE_CAP_KBPS <= value <= MAX_BITRATE_CAP_KBPS:
+        raise ValueError("invalid bit rate cap")
+    return value
 
 
 def clean_request_manager_url(url: str | None) -> str | None:
@@ -218,6 +239,7 @@ class SettingsService:
             # The address may embed a secret path; only whether one is set is public.
             "notify_webhook_set": bool(self.get("notify_webhook")),
             "home_networks": self.get("home_networks") or DEFAULT_HOME_NETWORKS,
+            **{key: self.get(key) for key in BITRATE_CAPS},
             "home_shelves": list(self.get("home_shelves") or []),
             "direct_addresses": list(self.get("direct_addresses") or []),
         }
@@ -255,6 +277,8 @@ class SettingsService:
             if k == "home_networks":
                 # Null goes back to the defaults; anything else must be a list of networks.
                 v = DEFAULT_HOME_NETWORKS if v is None else clean_networks(v)
+            if k in BITRATE_CAPS:
+                v = clean_bitrate_cap(v)
             if k == "home_shelves":
                 v = clean_shelves(v)
             if k == "direct_addresses":

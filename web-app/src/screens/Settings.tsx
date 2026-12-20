@@ -16,6 +16,7 @@ import { inShell, inTouchShell, inTvShell, openNativeScreen, tvAppScreens } from
 import { StreamRecovery } from '../components/StreamRecovery'
 import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
+import { BitrateCapSettings } from '../components/BitrateCapSettings'
 import { HomeNetworkSettings } from '../components/HomeNetworkSettings'
 import { MediaAnalysisSettings } from '../components/MediaAnalysisSettings'
 import { useEffect, useState } from 'react'
@@ -571,6 +572,7 @@ function ServerPlaybackSettings() {
       {opt('Stream proxy', 'proxy_mode', ['auto', 'always', 'never'], data.proxy_mode)}
       {opt('Guide refresh', 'epg_refresh_hours', [6, 12, 24, 48], data.epg_refresh_hours, (v) => `Every ${v} h`)}
       {opt('Hardware transcoding', 'transcode_hw', ['none', 'vaapi', 'nvenc', 'qsv'], data.transcode_hw)}
+      {admin && <BitrateCapSettings />}
       <section className="acct-field">
         <h3 className="acct-kicker">TMDB API key {data.tmdb_api_key_set ? '(saved)' : '(not set)'}</h3>
         <div className="acct-actions">
