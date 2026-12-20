@@ -130,3 +130,16 @@ async def test_pair_http_frees_this_devices_own_stream_of_each_channel_first(api
     assert order == [f"release {pane['id']}" for pane in request["panes"]] + ["reserve"]
     assert all(call.args[0] == api.profile_id for call in released.await_args_list)
     await api.post("/playback/multiview/release", json={"lease_id": r.json()["lease_id"]})
+
+
+def test_a_panes_playlist_lists_half_a_minute_so_a_startup_burst_does_not_roll_past_it(tmp_path):
+    from app.proxy.stream_proxy import LIVE_SEGMENTS, PAIR_SEGMENTS, ffmpeg_args
+
+    def listed(**extra):
+        args = ffmpeg_args(
+            "ffmpeg", "http://src/1.ts", {}, tmp_path, live=True, transcode="none", vaapi_device="", **extra
+        )
+        return int(args[args.index("-hls_list_size") + 1])
+
+    assert listed() == LIVE_SEGMENTS == 6
+    assert listed(window=PAIR_SEGMENTS) == 15

@@ -92,6 +92,12 @@ HLS_SWITCH_GRACE_S = 5.0
 HLS_ADMISSION_WAIT_S = 5.0
 HLS_STOP_TIMEOUT_S = 0.5
 PAIR_TTL_S = 60.0
+# Segments a live playlist lists (2 s each); older ones are deleted.
+LIVE_SEGMENTS = 6
+# A pane of a pair is listed for longer. A source that opens with a burst of backlog rolls a short
+# list past its first segments before a player has fetched them, and a pane that falls out of the
+# list has no second connection to rejoin on: half a minute keeps it inside.
+PAIR_SEGMENTS = 15
 MAX_PAIR_LEASES = 16
 VOD_SEGMENT_S = 4
 VOD_READRATE = "2"
@@ -601,6 +607,7 @@ def ffmpeg_args(
     vaapi_device: str,
     buffered: bool = False,
     segment_limit: int = MAX_SEGMENTS,
+    window: int = LIVE_SEGMENTS,
 ) -> list[str]:
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if transcode == "vaapi":
@@ -636,7 +643,7 @@ def ffmpeg_args(
         "-hls_time",
         "2",
         "-hls_list_size",
-        str(segment_limit) if buffered else "6" if live else "0",
+        str(segment_limit) if buffered else str(window) if live else "0",
         "-hls_flags",
         flags,
         "-hls_segment_filename",
@@ -1815,6 +1822,7 @@ class StreamProxy:
                 vaapi_device=self.vaapi_device,
                 buffered=buffered,
                 segment_limit=WATCHED_SEGMENTS if self.dvr.watched_session else MAX_SEGMENTS,
+                window=PAIR_SEGMENTS if pair_lease_id else LIVE_SEGMENTS,
             )
             return [("", legacy)]
 

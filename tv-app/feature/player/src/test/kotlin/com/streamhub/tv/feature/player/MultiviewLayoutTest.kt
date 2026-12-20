@@ -1,6 +1,7 @@
 package com.streamhub.tv.feature.player
 
 import androidx.compose.ui.input.key.Key
+import com.streamhub.tv.core.data.model.AlternateFeed
 import com.streamhub.tv.core.data.model.Channel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -165,6 +166,29 @@ class MultiviewLayoutTest {
         assertEquals(MultiviewKey.Down, multiviewKey(Key.ChannelDown))
         assertEquals(MultiviewKey.Ok, multiviewKey(Key.DirectionCenter))
         assertNull(multiviewKey(Key.Back))
+    }
+
+    @Test fun aStillPictureFirstJoinsItsOwnStreamAgainAndOnlyThenGivesUp() {
+        assertEquals(StallStep.Wait, stallStep(STALL_REJOIN_MS - 1, rejoins = 0, played = true))
+        assertEquals(StallStep.Rejoin, stallStep(STALL_REJOIN_MS, rejoins = 0, played = true))
+        assertEquals(StallStep.Rejoin, stallStep(STALL_REJOIN_MS, rejoins = STALL_MAX_REJOINS - 1, played = true))
+        assertEquals(StallStep.GiveUp, stallStep(STALL_REJOIN_MS, rejoins = STALL_MAX_REJOINS, played = true))
+        // A pane that has not shown a picture yet is given longer: starting is not stalling.
+        assertEquals(StallStep.Wait, stallStep(STALL_REJOIN_MS, rejoins = 0, played = false))
+        assertEquals(StallStep.Rejoin, stallStep(STALL_START_MS, rejoins = 0, played = false))
+    }
+
+    @Test fun aFailedPaneMovesToAnotherFeedOfItsGameButNeverBackNorOntoTheOtherPane() {
+        val feeds = listOf(AlternateFeed("ch:tv:2", "Sports 2"), AlternateFeed("rec:1", "A recording"), AlternateFeed("ch:tv:3", "Sports 3", 3), AlternateFeed("ch:tv:9", "Sports 9", 9))
+        // The other pane is on Sports 2: the next one is taken.
+        assertEquals("ch:tv:3", nextFeed(feeds, tried = setOf("ch:tv:1"), otherPane = "ch:tv:2")?.channelId)
+        assertEquals("ch:tv:9", nextFeed(feeds, tried = setOf("ch:tv:1", "ch:tv:3"), otherPane = "ch:tv:2")?.channelId)
+        assertNull(nextFeed(feeds, tried = setOf("ch:tv:1", "ch:tv:3", "ch:tv:9"), otherPane = "ch:tv:2"))
+        assertNull(nextFeed(emptyList(), tried = emptySet(), otherPane = null))
+        // The feed is the channel of the list when it is in it; one that is not is made from what the feed says.
+        assertEquals(channels[2], channelOf(feeds[2], channels))
+        val outside = channelOf(feeds[3], channels)
+        assertEquals("tv", outside.sourceId); assertEquals(9, outside.number); assertEquals("Sports 9", outside.name)
     }
 
     @Test fun aRefusalIsSaidInPlainWords() {
