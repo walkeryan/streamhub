@@ -2243,6 +2243,12 @@ class PlaybackResolver:
             "audio_tracks": vod.tracks if vod is not None else [],
             "audio_track": plan.audio_track if plan else None,
             "start_position_ms": plan.start_s * 1000 if plan else None,
+            # As on the title's own resolve: a source pick (variant_id) plays the same converted form.
+            "picture_subtitles": [
+                {"number": n, "language": lang, "name": name, "forced": forced}
+                for n, lang, name, forced in (plan.picture_subtitles if plan else [])
+            ],
+            "burned_subtitle": plan.burn_subtitle if plan else None,
             "media_info": media_info(
                 source_name=src.name,
                 probe=probe,

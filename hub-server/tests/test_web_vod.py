@@ -1148,7 +1148,10 @@ async def test_tv_converted_form_draws_a_picture_subtitle_it_is_asked_for(
     response = await api.client.get(local(d["url"]))
     assert response.status_code == 200, response.text
     args = runs[-1]
-    assert args[args.index("-filter_complex") + 1].startswith("[0:s:0][0:V:0]scale2ref")
+    # The subtitle is sized to the picture and laid over it after any colour conversion.
+    graph = args[args.index("-filter_complex") + 1]
+    assert "[0:s:0]" in graph and "scale2ref" in graph
+    assert graph.endswith("overlay=eof_action=pass:format=auto[v]")
     assert "[v]" in args and "0:V:0?" not in args
     # A text subtitle travels beside the stream; only a picture one is drawn in.
     refused = await api.post("/playback/resolve", json={**request, "burn_subtitle": 1})
