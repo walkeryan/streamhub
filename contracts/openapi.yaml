@@ -3154,7 +3154,7 @@ paths:
     patch: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/SourceCreate' } } } }, responses: { '200': { description: ok } } }
     delete: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '204': { description: ok } } }
   /sources/{id}/sync:
-    post: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '202': { description: accepted } } }
+    post: { summary: Start a sync; a run that returns far fewer items than the last good one is held back unless accept_shrink is true, parameters: [{name: id, in: path, required: true, schema: {type: string}}, {name: accept_shrink, in: query, required: false, schema: {type: boolean, default: false}}], responses: { '202': { description: accepted } } }
   /sources/{id}/test:
     post: { parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: { '200': { description: ok, content: { application/json: { schema: { type: object, properties: { ok: {type: boolean}, message: {type: string} } } } } } } }
   /sources/plex/pin:
@@ -3973,8 +3973,12 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [answer], properties: { answer: {type: string, description: "hex HMAC-SHA256 of the nonce under the probe key"} } } } } }
         '429': { description: Too many probes from this address }
+  /system/loop:
+    get: { summary: Event-loop lag (last minute and since start) and where the last stall was stuck; admin only, responses: { '200': { description: ok } } }
   /health:
     get: { security: [], responses: { '200': { description: ok } } }
+  /ready:
+    get: { security: [], summary: Readiness for Docker and CI (database answers and data folders take writes), responses: { '200': { description: ready }, '503': { description: not ready } } }
   /about:
     get: { security: [], summary: Version + TMDB/JustWatch/MDBList attribution strings, responses: { '200': { description: ok } } }
   /system/backups:

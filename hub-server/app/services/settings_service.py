@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -60,6 +61,9 @@ MDBLIST_KEY = "mdblist_api_key_enc"
 FANART_KEY = "fanart_api_key_enc"
 REQUEST_MANAGER_URL = "request_manager_url"
 REQUEST_MANAGER_KEY = "request_manager_api_key_enc"
+# Never shown in settings: see playback_epochs.
+STREAM_TOKEN_GENERATION = "stream_token_generation"
+PLAYBACK_EPOCH = "playback_epoch"
 
 
 def clean_request_manager_url(url: str | None) -> str | None:
@@ -310,3 +314,19 @@ class SettingsService:
 
     async def set_recovery_paused(self, paused: bool) -> None:
         await self._put("playback_recovery_paused", paused)
+
+    async def playback_epochs(self, *, renew: bool = False) -> tuple[str, str]:
+        """The stream-token generation and the recovery epoch players resolve against, kept across restarts.
+
+        Both used to be new on every start, so a restart or an update ended everyone's playback:
+        their stream tokens stopped verifying and the web player was refused when it resolved again.
+        Only "Stop all streams" (``renew``) changes them now. They are made on first use.
+        """
+        tokens, epoch = self.get(STREAM_TOKEN_GENERATION), self.get(PLAYBACK_EPOCH)
+        if renew or not isinstance(tokens, str) or not tokens:
+            tokens = secrets.token_hex(16)
+            await self._put(STREAM_TOKEN_GENERATION, tokens)
+        if renew or not isinstance(epoch, str) or not epoch:
+            epoch = secrets.token_hex(16)
+            await self._put(PLAYBACK_EPOCH, epoch)
+        return tokens, epoch

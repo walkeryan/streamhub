@@ -1,10 +1,13 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe, /health, /about."""
+/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe,
+/health, /ready, /about."""
 
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Response
@@ -143,6 +146,55 @@ async def health(c: C) -> dict[str, Any]:
     except Exception:
         ok = False
     return {"status": "ok" if ok else "degraded", "version": APP_VERSION, "db": ok}
+
+
+READY_DB_TIMEOUT = 3.0
+
+
+async def _db_ready(c: C) -> bool:
+    async def probe() -> None:
+        async with c.db.session() as s:
+            await s.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(probe(), READY_DB_TIMEOUT)
+    except Exception:
+        return False
+    return True
+
+
+def _writable(path: Path) -> bool:
+    """True when a file can be made in ``path`` (created if missing), so recordings and conversion can work."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".ready-"):
+            pass
+    except OSError:
+        return False
+    return True
+
+
+@router.get(
+    "/ready",
+    response_model=S.Ready,
+    responses={503: {"model": S.Ready, "description": "not ready"}},
+    tags=["system"],
+)
+async def ready(c: C, response: Response) -> dict[str, Any]:
+    """Readiness for Docker, Unraid and CI: 503 unless the database answers and the data folders take writes.
+
+    ``/health`` stays a 200 that reports state for people; this one is for machines that act on failure.
+    """
+    checks = {
+        "db": await _db_ready(c),
+        "config": await asyncio.to_thread(_writable, c.settings.config_dir),
+        "transcode": await asyncio.to_thread(_writable, c.settings.transcode_path),
+    }
+    ok = all(checks.values())
+    if not ok:
+        response.status_code = 503
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "ready" if ok else "not_ready", "version": APP_VERSION, "checks": checks}
 
 
 @router.get("/qr", tags=["system"], response_class=Response, dependencies=[limited("qr")])
