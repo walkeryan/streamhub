@@ -72,7 +72,7 @@ StreamHub works behind SWAG, Nginx Proxy Manager or Traefik. Three things matter
 
 1. **WebSocket upgrades** should be forwarded (the config below does this), so any real-time features keep working.
 2. **`X-Forwarded-Proto`** must be set, so the server knows the client connected over HTTPS.
-3. **Trust the proxy.** The server only honours `X-Forwarded-*` headers from addresses listed in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). Set it to the proxy's address or Docker network, for example `172.18.0.0/16`.
+3. **Trust the proxy.** The server only honours `X-Forwarded-*` headers from addresses listed in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). Set it to the proxy's address or Docker network, for example `172.18.0.0/16`, or to the proxy container's name, which still holds when Docker gives the container a new address.
 
 **SWAG / plain nginx**
 

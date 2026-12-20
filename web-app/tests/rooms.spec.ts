@@ -135,10 +135,21 @@ test('a room is public by default: it is on everyone else\'s Home, and one press
   await expect(sheet.getByTestId('room-share-hint')).toContainText('sees this room on their Home screen')
   await sheet.getByTestId('room-start').click()
   await expect(host.getByTestId('player')).toBeVisible()
-  // The host's own Home does not offer the host their room.
+  // The host's own Home shows the room as theirs, with a way back in, under the same heading.
+  const hostHome = await host.context().newPage()
+  await hostHome.goto('/')
+  const own = hostHome.getByTestId('public-room')
+  await expect(own).toHaveCount(1)
+  await expect(own).toHaveAttribute('data-mine', 'true')
+  await expect(own).toContainText('You are hosting Ember Road')
+  await expect(own.getByTestId('public-room-join')).toHaveText('Rejoin')
+  // Home opens on the first poster of the wide layout; the section above that row stays in view.
+  await expect(hostHome.getByTestId('watching-now').getByRole('heading', { name: 'Watch Together' })).toBeInViewport()
+  await hostHome.close()
   await guest.reload()
   const offered = guest.getByTestId('public-room')
   await expect(offered).toHaveCount(1)
+  await expect(guest.getByTestId('watching-now').getByRole('heading', { name: 'Watch Together' })).toBeInViewport()
   await expect(offered).toContainText('Guest is watching Ember Road')
   await offered.getByTestId('public-room-join').click()
   await expect(guest).toHaveURL(new RegExp(`/room/${code}`))
@@ -203,7 +214,7 @@ test('a room is joined by its code, from More', async ({ browser }) => {
   await expect(guest.getByTestId('room-lock')).toHaveCount(0)
 
   // Leaving asks first; the others see the seat empty.
-  await guest.getByTestId('room-leave').click()
+  await guest.getByTestId('player-close').click()
   await guest.getByTestId('room-leave-go').click()
   await expect(guest).toHaveURL(new RegExp(`${encodeURIComponent(FILM)}$`))
   await expect(host.getByTestId('room-member')).toHaveText(['Guest (host)'])
@@ -578,7 +589,7 @@ test('on a phone the room player keeps back and title on one row; the members ar
   const buttons = await page.locator('[data-testid="player-bar"] .pbar-row .fx').evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top + r.height / 2), width: r.width, height: r.height, right: r.right } }))
   expect(new Set(buttons.map((b) => b.top)).size).toBe(2)
   expect(buttons.every((b) => b.width >= 44 && b.height >= 44 && b.right <= 390)).toBe(true)
-  await expect(page.getByTestId('room-leave')).toHaveAttribute('aria-label', 'Leave room')
+  await expect(page.getByTestId('player-close')).toHaveAttribute('aria-label', 'Leave room')
   // What the room's buttons crowded out of the bar is in the settings menu; speed and quality are not a member's to choose.
   await expect(page.getByTestId('player-pip')).toHaveCount(0)
   await page.getByTestId('player-menu-btn').tap()

@@ -1876,6 +1876,7 @@ components:
         notify_webhook_set: {type: boolean, readOnly: true, description: "A notification webhook is stored. The address is never returned."}
         notify_webhook: {type: string, nullable: true, writeOnly: true, description: "PATCH only: http(s) address told about sign-ups waiting for approval; empty or null clears it"}
         home_networks: {type: string, nullable: true, description: "Comma-separated addresses and CIDR blocks a user without remote.access may use the server from. Null for callers without system.manage; PATCH null restores the defaults (private, loopback, link-local and 100.64.0.0/10 ranges)"}
+        direct_addresses: {type: array, nullable: true, items: {type: string}, description: "Origins (http or https, no path) a player may fetch video from without the reverse proxy or tunnel in between, in the order to try them; at most 4. Null for callers without system.manage; PATCH null or [] clears it. See GET /connections."}
         home_public_address: {type: boolean, nullable: true, description: "Default false. When true the hub looks up the address it reaches the internet from (every ten minutes, and at once when switched on; the last address found is kept if a lookup fails) and counts that one address as home too, so a household device that opens the hub by its public name through a trusted tunnel or proxy is on the home network. Off where the internet address is shared with others (carrier-grade NAT). Null for callers without system.manage."}
         home_public_address_seen: {type: string, nullable: true, readOnly: true, description: "The household's internet address as last looked up; null while home_public_address is off, before a lookup succeeded, or for callers without system.manage."}
         home_shelves: {type: array, nullable: true, maxItems: 24, items: {type: string, maxLength: 200}, description: "The shelves Home shows after New Releases, in order (at most 12 are shown). An entry is a shelf (category) name, or movies:Name / shows:Name for one side only. Empty: Home chooses its shelves. Stored trimmed, without blanks or repeats. Null for callers without system.manage; PATCH null or [] clears it."}
@@ -3954,6 +3955,25 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [version_code, version_name, apk_url, sha256], properties: { version_code: {type: integer}, version_name: {type: string}, apk_url: {type: string, description: "/downloads/<file>"}, sha256: {type: string, description: 64 lower-case hex digits} } } } } }
         '404': { description: No release is published here (no manifest, or an invalid one) }
+  /connections:
+    get:
+      summary: Addresses a signed-in player may fetch video from directly
+      description: >-
+        The direct_addresses setting, in the order to try them, and a probe key. A player asks each address
+        GET /direct/probe with a nonce of its own; the first whose answer is the hex HMAC-SHA256 of that nonce
+        under the probe key (the key as bytes from hex) is this same server, and /stream/... addresses may be
+        fetched there instead: the same path, query and headers, on that origin. An address that does not
+        answer, or answers wrongly, is some other machine and is left alone. Empty direct: nothing to try.
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [direct, probe_key], properties: { direct: { type: array, items: {type: string}, description: "origins, e.g. http://192.168.1.10:8787" }, probe_key: { type: string, description: 64 hex digits } } } } } }
+  /direct/probe:
+    get:
+      security: []
+      summary: Proves to a player holding the probe key that this address is the server that issued it
+      parameters: [{ name: nonce, in: query, required: true, schema: {type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$"} }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [answer], properties: { answer: {type: string, description: "hex HMAC-SHA256 of the nonce under the probe key"} } } } } }
+        '429': { description: Too many probes from this address }
   /health:
     get: { security: [], responses: { '200': { description: ok } } }
   /about:

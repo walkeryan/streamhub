@@ -16,14 +16,14 @@
     transition: background-color 140ms ease-out, color 140ms ease-out;
   }
   .nr-item svg { flex: none; width: 1.05rem; height: 1.05rem; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5)); }
-  .nr-item.fx[data-focused='true'] { transform: none; outline-color: transparent; box-shadow: none; background: #fff; color: #101216; }
-  .nr-item.fx[data-focused='true'] svg { filter: none; }
+  :where(html:not([data-input='touch'])) .nr-item.fx[data-focused='true'] { transform: none; outline-color: transparent; box-shadow: none; background: #fff; color: #101216; }
+  :where(html:not([data-input='touch'])) .nr-item.fx[data-focused='true'] svg { filter: none; }
   @media (hover: hover) { .nr-item:hover { background: color-mix(in srgb, #fff 14%, transparent); } }
   .nr-lbl, .nr-chev, .nr-head { display: none; }
   .nr-item[data-slim='false'] { display: none; }
   .nr-profile > span[aria-hidden] { box-shadow: 0 0 0 2px color-mix(in srgb, #fff 30%, transparent); }
   .nr-item[aria-current='page'] svg { color: var(--t-accent); }
-  .nr-item.fx[data-focused='true'][aria-current='page'] svg { color: #101216; }
+  :where(html:not([data-input='touch'])) .nr-item.fx[data-focused='true'][aria-current='page'] svg { color: #101216; }
 
   /* open */
   .nr[data-open='true'] .nr-panel {
@@ -34,7 +34,7 @@
   }
   .nr[data-open='true'] .nr-item { display: flex; justify-content: flex-start; gap: 0.9rem; width: auto; height: 2.75rem; padding: 0 0.9rem; font-size: 1.12rem; font-weight: 600; color: #fff; }
   .nr[data-open='true'] .nr-item svg, .nr-sub .nr-item svg { width: 1.4rem; height: 1.4rem; filter: none; }
-  .nr[data-open='true'] .nr-item.fx[data-focused='true'] { color: #101216; }
+  :where(html:not([data-input='touch'])) .nr[data-open='true'] .nr-item.fx[data-focused='true'] { color: #101216; }
   .nr[data-open='true'] .nr-lbl { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .nr[data-open='true'] .nr-more { display: none; }
   .nr[data-open='true'] .nr-profile { height: 2.9rem; padding-left: 0.45rem; margin-bottom: 0.1rem; font-size: 1rem; }

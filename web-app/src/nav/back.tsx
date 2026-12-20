@@ -2,7 +2,7 @@ import { dispatchCastPlay } from '../cast/controller'
 import { useEffect, useRef } from 'react'
 import { useSession } from '../store/session'
 import { useLocation, useNavigate } from 'react-router'
-import { doesFocusableExist, getCurrentFocusKey, setFocus } from './spatial'
+import { doesFocusableExist, getCurrentFocusKey, PICKER_LAYER, setFocus } from './spatial'
 import { handOffUrl, inShell, setShellBack } from '../shell'
 
 /* ---------------- Back stack: Escape / Backspace / platform Back ---------------- */
@@ -118,6 +118,9 @@ export function useRestoreFocus(ready: boolean, fallback: string): void {
     const id = window.setTimeout(() => {
       done.current = loc.key
       const saved = memory.get(loc.key)
+      // "Who's watching?" covers the screen (the TV's menu opens it by a route, which is a new entry here):
+      // the screen behind it leaves the cursor on the picker.
+      if (document.querySelector(PICKER_LAYER)) return
       // The viewer got ahead of the screen while it was loading: a field already tapped keeps the caret,
       // a text field the remote is on keeps focus (on the TV it has no caret until OK), an open dialog keeps
       // focus inside it.

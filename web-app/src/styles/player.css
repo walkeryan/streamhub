@@ -52,13 +52,13 @@
   .player-ui .ds-glass:not([aria-disabled='true']):hover { color: var(--t-accent); background: rgba(255,255,255,.1); transform: none; box-shadow: none; }
 }
 /* A remote's focus has to read from across a room: a filled disc, ringed in the accent. */
-.player-ui .ds-glass.fx[data-focused='true'] {
+:where(html:not([data-input='touch'])) .player-ui .ds-glass.fx[data-focused='true'] {
   outline: 0; transform: scale(1.08); color: #0a0e1c; background: #fff;
   box-shadow: 0 0 0 0.15rem var(--t-accent), 0 0 1rem color-mix(in srgb, var(--t-accent) 45%, transparent);
 }
-.player-ui .ds-glass.fx[data-focused='true'] svg { filter: none; }
+:where(html:not([data-input='touch'])) .player-ui .ds-glass.fx[data-focused='true'] svg { filter: none; }
 .player-ui .ds-glass[aria-pressed='true'] { color: var(--t-accent); background: transparent; border: 0; }
-.player-ui .ds-glass[aria-pressed='true'].fx[data-focused='true'] { color: #0a0e1c; background: #fff; }
+:where(html:not([data-input='touch'])) .player-ui .ds-glass[aria-pressed='true'].fx[data-focused='true'] { color: #0a0e1c; background: #fff; }
 .player-ui .ds-glass[aria-disabled='true'] { opacity: 0.35; }
 /* Play / pause: the transport's centre, larger and plain (no white disc). */
 .player-ui .ds-glass.pbtn-play { width: max(3.5rem, 52px); height: max(3.5rem, 52px); }
@@ -120,7 +120,7 @@
 /* ---------- scrubber ---------- */
 .scrub { display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
 /* Focus is shown on the bar itself (thicker rail, ringed thumb), not as a box around the whole row. */
-.scrub.fx[data-focused='true'] { outline: 0; box-shadow: none; }
+:where(html:not([data-input='touch'])) .scrub.fx[data-focused='true'] { outline: 0; box-shadow: none; }
 .scrub-hit { position: relative; height: 1.75rem; display: flex; align-items: center; cursor: pointer; }
 .scrub[aria-disabled='true'] .scrub-hit { cursor: default; }
 .scrub-rail {
@@ -128,7 +128,7 @@
   background: rgba(255,255,255,.3); box-shadow: 0 0 0 1px rgba(0,0,0,.4);
   transition: height var(--dur-fast) var(--ease);
 }
-.scrub[data-focused='true'] .scrub-rail, .scrub-hit[data-dragging='true'] .scrub-rail { height: 0.5rem; }
+:where(html:not([data-input='touch'])) .scrub[data-focused='true'] .scrub-rail, .scrub-hit[data-dragging='true'] .scrub-rail { height: 0.5rem; }
 .scrub-loaded, .scrub-played { position: absolute; top: 0; bottom: 0; }
 .scrub-loaded { background: rgba(255,255,255,.62); }
 .scrub-played { left: 0; background: var(--t-accent); }
@@ -138,7 +138,7 @@
   box-shadow: 0 0 0 0.125rem rgba(0,0,0,.5), 0 0.125rem 0.375rem rgba(0,0,0,.5);
   transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-.scrub[data-focused='true'] .scrub-thumb:not(.scrub-ghost) { transform: scale(1.3); box-shadow: 0 0 0 0.1875rem var(--t-focus-ring), 0 0 0.75rem var(--t-focus-glow); }
+:where(html:not([data-input='touch'])) .scrub[data-focused='true'] .scrub-thumb:not(.scrub-ghost) { transform: scale(1.3); box-shadow: 0 0 0 0.1875rem var(--t-focus-ring), 0 0 0.75rem var(--t-focus-glow); }
 /* Where a drag or a run of key presses will land: a hollow thumb, so it cannot be taken for the playing position. */
 .scrub-ghost { background: rgba(8,10,16,.55); border: 0.1875rem solid #fff; transform: scale(1.3); }
 /* A restart is on its way: the thumb is already at the target and says it is waiting. */
@@ -160,14 +160,14 @@
 .player .scrub-hit { height: 2rem; }
 @media (pointer: coarse) { .player .scrub-hit { height: max(2.75rem, 44px); } }
 .player .scrub-rail { height: 0.35rem; overflow: visible; background: rgba(255,255,255,.25); box-shadow: none; }
-.player .scrub[data-focused='true'] .scrub-rail, .player .scrub-hit[data-dragging='true'] .scrub-rail { height: 0.45rem; }
+:where(html:not([data-input='touch'])) .player .scrub[data-focused='true'] .scrub-rail, .player .scrub-hit[data-dragging='true'] .scrub-rail { height: 0.45rem; }
 .player .scrub-loaded { background: rgba(255,255,255,.35); border-radius: 999px; }
 .player .scrub-played { border-radius: 999px; }
 .player .scrub-thumb {
   width: 1.1rem; height: 1.1rem; margin: -0.55rem 0 0 -0.55rem; background: #fff;
   box-shadow: 0 0 0 0.3rem color-mix(in srgb, var(--t-accent) 45%, transparent), 0 2px 6px rgba(0,0,0,.5);
 }
-.player .scrub[data-focused='true'] .scrub-thumb:not(.scrub-ghost) { transform: scale(1.25); box-shadow: 0 0 0 0.35rem color-mix(in srgb, var(--t-accent) 70%, transparent), 0 0 0.9rem var(--t-focus-glow); }
+:where(html:not([data-input='touch'])) .player .scrub[data-focused='true'] .scrub-thumb:not(.scrub-ghost) { transform: scale(1.25); box-shadow: 0 0 0 0.35rem color-mix(in srgb, var(--t-accent) 70%, transparent), 0 0 0.9rem var(--t-focus-glow); }
 .player .scrub-ghost { background: rgba(8,10,16,.55); border: 0.15rem solid #fff; }
 /* Intro and credits: raised marks on the bar, so where to skip from is visible before it comes. */
 .scrub-mark { position: absolute; top: 50%; height: 0.75rem; margin-top: -0.375rem; border-radius: 0.2rem; background: rgba(255,255,255,.55); pointer-events: none; z-index: 1; mix-blend-mode: screen; }
@@ -211,6 +211,9 @@
 .pm-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: max(var(--safe-y), 1rem) 0.75rem 0.5rem 1.25rem; border-bottom: 1px solid color-mix(in srgb, var(--t-text) 10%, transparent); }
 .pm-header h2 { margin: 0; font-size: 1.125rem; font-weight: 700; }
 .pm-close { display: grid; place-items: center; width: max(44px, 2.5rem); height: max(44px, 2.5rem); border-radius: 50%; }
+/* The channel list over a live channel: clear of the status bar, its close button beside the heading. */
+.player-list { padding-top: calc(1.5rem + var(--shell-inset-top, env(safe-area-inset-top, 0px))); padding-bottom: calc(1.5rem + var(--shell-inset-bottom, env(safe-area-inset-bottom, 0px))); }
+.player-list-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .pm-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0.5rem 0.5rem 1rem; }
 .pm-body > section { padding: 0.5rem 0.5rem 0.75rem; }
 .pm-body > section > h3 { margin: 0 0 0.25rem; padding: 0 0.5rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-text-muted); }
@@ -244,7 +247,7 @@
 .pm-settings { padding: 0.25rem 0; }
 .pm-actions { border-block-start: 1px solid color-mix(in srgb, var(--t-text) 12%, transparent); margin-top: .45rem; padding-top: .45rem; }
 .pm-action { gap: .8rem; }
-.pm-drawer :is(.pm-row,.pm-choice,.pm-action,.pm-close,.chip)[data-focused='true'] {
+:where(html:not([data-input='touch'])) .pm-drawer :is(.pm-row,.pm-choice,.pm-action,.pm-close,.chip)[data-focused='true'] {
   transform: none; box-shadow: none; outline: 2px solid var(--t-focus-ring); outline-offset: -2px;
   background: color-mix(in srgb, var(--t-text) 8%, var(--t-surface));
 }
@@ -313,7 +316,7 @@
   transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 .pskip svg { width: 1.1rem; height: 1.1rem; }
-.pskip.fx[data-focused='true'], .pskip:hover { outline: 0; transform: scale(1.05); box-shadow: 0 0 0 0.2rem var(--t-accent), 0 0 1.2rem color-mix(in srgb, var(--t-accent) 60%, transparent); }
+:where(html:not([data-input='touch'])) .pskip.fx[data-focused='true'], .pskip:hover { outline: 0; transform: scale(1.05); box-shadow: 0 0 0 0.2rem var(--t-accent), 0 0 1.2rem color-mix(in srgb, var(--t-accent) 60%, transparent); }
 .pupnext {
   display: flex; gap: 0.8rem; width: min(21.5rem, calc(100vw - 2rem)); padding: 0.7rem; border-radius: 0.8rem;
   background: rgba(18,23,42,.88); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
@@ -322,7 +325,7 @@
 @keyframes pupnext-in { from { opacity: 0; transform: translateY(0.5rem); } }
 .pupnext-thumb { position: relative; flex: none; width: 8.8rem; aspect-ratio: 16 / 9; border-radius: 0.5rem; overflow: hidden; background: #1a2035; cursor: pointer; }
 .pupnext-thumb img, .pupnext-noart { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.pupnext-thumb.fx[data-focused='true'] { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
+:where(html:not([data-input='touch'])) .pupnext-thumb.fx[data-focused='true'] { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
 .pupnext-ring { position: absolute; inset: 0; display: grid; place-items: center; }
 .pupnext-ring svg { position: absolute; width: 2.8rem; height: 2.8rem; transform: rotate(-90deg); }
 .pupnext-ring circle { fill: none; stroke-width: 3; }
@@ -340,8 +343,8 @@
 }
 .pupnext-btn svg { width: 1rem; height: 1rem; }
 .pupnext-primary { background: var(--t-accent); color: var(--t-accent-text); border-color: transparent; }
-.pupnext-btn.fx[data-focused='true'], .pupnext-btn:hover { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
-.pupnext-primary.fx[data-focused='true'], .pupnext-primary:hover { box-shadow: 0 0 0 0.15rem #fff; }
+:where(html:not([data-input='touch'])) .pupnext-btn.fx[data-focused='true'], .pupnext-btn:hover { outline: 0; box-shadow: 0 0 0 0.15rem var(--t-accent); }
+:where(html:not([data-input='touch'])) .pupnext-primary.fx[data-focused='true'], .pupnext-primary:hover { box-shadow: 0 0 0 0.15rem #fff; }
 .pstill { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; padding: 1.5rem; background: rgba(5,7,14,.78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .pstill-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.18; filter: blur(24px); }
 .pstill-box { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.6rem; max-width: 30rem; text-align: center; }
@@ -356,6 +359,48 @@
   .pupnext-thumb { width: 7rem; }
   .pskip { font-size: 0.9375rem; }
 }
+
+/* ---------- everywhere but a phone: the Android TV player's layout ----------
+   One experience on the TV, a desktop and a tablet. Top left: the show line, the title, then how long it runs
+   and its picture. Top right: the time and when it ends. Along the bottom one line: the transport, the elapsed
+   time, a thin timeline, what is left; above its right end a row of round dark buttons. What the TV has no
+   need of (leave, volume, skip, full screen) keeps a place in the same shapes. */
+.player-ui:not([data-compact]) .top { align-items: flex-start; padding-bottom: 5rem; background: linear-gradient(180deg, rgba(0,0,0,.66) 0%, rgba(0,0,0,.3) 60%, transparent 100%); }
+.player-ui:not([data-compact]) .ptitle { gap: 0.15rem; padding-top: 0.2rem; }
+.player-ui:not([data-compact]) .ptitle-line { order: -1; font-size: 0.9375rem; font-weight: 500; color: rgba(255,255,255,.82); text-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.player-ui:not([data-compact]) .ptitle-main { font-size: 1.5rem; font-weight: 750; line-height: 1.2; }
+.ptitle-facts { display: flex; align-items: baseline; gap: 0.8rem; margin: 0; font-size: 0.9375rem; font-weight: 500; line-height: 1.35; color: rgba(255,255,255,.82); text-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.ptitle-facts [data-chip] { font-weight: 750; color: #fff; }
+.pclock { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 0.1rem; margin-left: 0.75rem; padding-top: 0.2rem; text-align: end; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(0,0,0,.5); white-space: nowrap; }
+.pclock b { font-size: 1.0625rem; font-weight: 750; line-height: 1.3; color: #fff; }
+.pclock span { font-size: 0.9375rem; font-weight: 500; line-height: 1.35; color: rgba(255,255,255,.82); }
+.player-ui:not([data-compact]) .room-strip { padding-top: 0.45rem; }
+
+.player-ui:not([data-compact]) .bottom { gap: 0.5rem; }
+.player-ui:not([data-compact]) .pbar { gap: 0.5rem; }
+/* The round buttons: dark glass discs in a row, at the right, above the end of the timeline. */
+.pbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; min-width: 0; }
+.player-ui .pbar-actions .ds-glass { width: max(2.75rem, 44px); height: max(2.75rem, 44px); background: rgba(22,24,30,.72); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+.player-ui .pbar-actions .ds-glass svg { width: 1.3rem; height: 1.3rem; filter: none; }
+@media (hover: hover) { .player-ui .pbar-actions .ds-glass:not([aria-disabled='true']):hover { background: rgba(44,47,56,.86); color: #fff; } }
+.player-ui .pbar-actions .ds-glass[aria-pressed='true'] { background: rgba(22,24,30,.72); color: var(--t-accent); }
+.player-ui .pbar-actions .ds-glass.fx[data-focused='true'] { background: #fff; color: #0a0e1c; }
+.pbar-actions .pvol { flex-direction: row-reverse; }
+/* The line: play (and skip, or the channel keys) as plain glyphs, the times in the TV's type, the timeline between. */
+.pbar-line { display: flex; align-items: center; gap: 1rem; min-height: max(2.75rem, 44px); }
+.pbar-transport { display: flex; align-items: center; gap: 0.125rem; flex: none; margin-left: -0.6rem; }
+.player-ui .pbar-line .ds-glass.pbtn-play { width: max(2.75rem, 44px); height: max(2.75rem, 44px); }
+.player-ui .pbar-line .ds-glass.pbtn-play svg { width: 1.75rem; height: 1.75rem; }
+.pbar-line .scrub { flex: 1; min-width: 0; }
+.pbar-line .ptime-el, .pbar-line .ptime { min-width: 0; font-size: 1.0625rem; font-weight: 650; color: #fff; }
+.pbar-line .plive { margin-left: 0; }
+/* The timeline: a thin rail, the played part in the accent, a small white dot (no ring until it has focus). */
+.player-ui:not([data-compact]) .scrub-rail { height: 0.1875rem; background: rgba(255,255,255,.28); }
+:where(html:not([data-input='touch'])) .player-ui:not([data-compact]) .scrub[data-focused='true'] .scrub-rail, .player-ui:not([data-compact]) .scrub-hit[data-dragging='true'] .scrub-rail, .player-ui:not([data-compact]) .scrub-hit:hover .scrub-rail { height: 0.3125rem; }
+.player-ui:not([data-compact]) .scrub-loaded { background: rgba(255,255,255,.5); }
+.player-ui:not([data-compact]) .scrub-thumb { width: 0.8125rem; height: 0.8125rem; margin: -0.40625rem 0 0 -0.40625rem; box-shadow: 0 1px 4px rgba(0,0,0,.55); }
+:where(html:not([data-input='touch'])) .player-ui:not([data-compact]) .scrub[data-focused='true'] .scrub-thumb:not(.scrub-ghost) { transform: scale(1.35); box-shadow: 0 0 0 0.2rem rgba(255,255,255,.3), 0 1px 6px rgba(0,0,0,.6); }
+.player-ui:not([data-compact]) .scrub-mark { height: 0.4375rem; margin-top: -0.21875rem; }
 
 /* ---------- a phone, upright or on its side (data-compact, playerLayout.ts) ---------- */
 /* The picture dims under the controls, the transport sits in its middle, and the bars hug the edges. */
@@ -379,7 +424,7 @@
 .player-ui[data-compact] .pbar-center .ds-glass.pbtn-ep svg { width: 1.5rem; height: 1.5rem; }
 /* Over the picture's middle there is no scrim: the glyphs carry their own shadow. */
 .player-ui[data-compact] .pbar-center .ds-glass svg { filter: drop-shadow(0 1px 6px rgba(0,0,0,.6)); }
-.player-ui[data-compact] .pbar-center .ds-glass.fx[data-focused='true'] svg { filter: none; }
+:where(html:not([data-input='touch'])) .player-ui[data-compact] .pbar-center .ds-glass.fx[data-focused='true'] svg { filter: none; }
 .player-ui[data-compact] .pbar-extra { gap: 0.375rem; }
 .player[data-compact] > .seek-hint { top: calc(50% - 4rem); transform: translateY(-100%); }
 .player[data-compact] > .seek-hint[data-side='left'] { left: 8%; }
@@ -389,6 +434,10 @@
 .player[data-compact] > .seek-hint .seek-ring svg { width: 2.5rem; height: 2.5rem; }
 .player[data-compact] > .player-flash { top: calc(var(--shell-inset-top, env(safe-area-inset-top)) + 4.25rem); }
 .player[data-compact] > .osd { left: 0.75rem; right: 0.75rem; }
+/* A phone on its side has no room between the top line and the bar: the channel banner lay over play, the channel
+   buttons and the rewind bar and took their taps. While the controls are up it stays away (the top line names the
+   channel); zapping with the controls hidden still shows it. */
+@media (max-height: 30rem) { .player[data-compact] > .player-ui[data-show='true'] ~ .osd { opacity: 0; pointer-events: none; } }
 .player[data-compact] > .numpad { right: 0.75rem; }
 /* On its side a phone has little height: the bars give up most of their padding. */
 @media (max-height: 500px) {

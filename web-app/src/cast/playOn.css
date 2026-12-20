@@ -9,7 +9,7 @@
   display: flex; align-items: center; gap: 0.85rem; min-height: 3.5rem; padding: 0.55rem 0.8rem;
   border-radius: var(--r-md); cursor: pointer;
 }
-.play-on-row:hover, .play-on-row[data-focused='true'] { background: color-mix(in srgb, var(--t-text) 9%, transparent); }
+.play-on-row:hover, :where(html:not([data-input='touch'])) .play-on-row[data-focused='true'] { background: color-mix(in srgb, var(--t-text) 9%, transparent); }
 .play-on-icon {
   flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 999px;
   background: var(--t-surface-alt); color: var(--t-text);

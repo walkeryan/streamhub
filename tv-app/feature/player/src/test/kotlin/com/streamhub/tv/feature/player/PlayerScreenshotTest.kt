@@ -20,7 +20,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
@@ -47,7 +52,7 @@ import java.io.File
  * (`-Pstreamhub.screenshotArt=<dir>` puts backdrop.jpg / ep2.jpg / ep4.jpg from there behind them).
  * Fictional titles only.
  */
-@OptIn(ExperimentalCoilApi::class)
+@OptIn(ExperimentalCoilApi::class, ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-xhdpi")
@@ -86,7 +91,7 @@ class PlayerScreenshotTest {
 
     private val actions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = {}, onMinimise = {}, onSettings = {}, onAbout = {})
 
-    private fun shoot(name: String, content: @Composable () -> Unit) {
+    private fun shoot(name: String, keys: List<Key> = emptyList(), content: @Composable () -> Unit) {
         assumeTrue("screenshots only when -Pstreamhub.screenshots is given", out.isNotBlank())
         val backdrop = bitmap("backdrop.jpg")
         val images = mapOf("ep2" to bitmap("ep2.jpg"), "thumb" to bitmap("ep4.jpg"))
@@ -107,6 +112,10 @@ class PlayerScreenshotTest {
             }
         }
         rule.waitForIdle()
+        // The remote's presses, to put focus where the picture needs it.
+        if (keys.isNotEmpty()) {
+            keys.forEach { k -> rule.onRoot().performKeyInput { pressKey(k) }; rule.waitForIdle() }
+        }
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
         // The window's own drawing, into a software canvas (Robolectric's native graphics).
@@ -161,6 +170,45 @@ class PlayerScreenshotTest {
     @Test fun skipIndicator() = shoot("skip-indicator") {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SkipIndicator(90_000, 6) }
     }
+
+    private val film = model.copy(kicker = null, title = "The Long Way Round", episodeButtons = false, chapters = emptyList(), meta = "2024 · 1 h 52 min")
+    private val channel = ControlsModel(
+        kicker = "102 · Northline News", title = "Evening Report", positionMs = 540_000, bufferedMs = 540_000, durationMs = 540_000,
+        seeking = false, thumbnailUrl = null, markers = emptyList(), playing = true, seekable = true, episodeButtons = false,
+        hasPrevious = false, hasNext = false, audioLabel = "English", subtitleLabel = "Off", clock = "5:31 PM", watched = true,
+    )
+    private val liveActions = ControlsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, onWatchTogether = null, onMinimise = null, onSettings = {}, onLive = {}, onChannels = {})
+
+    @Composable private fun Controls(model: ControlsModel, actions: ControlsActions) {
+        val input = androidx.compose.ui.platform.LocalInputModeManager.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+        VodControls(model, actions, ControlsFocus.Timeline, ControlsLinks(), remember { FocusRequester() })
+    }
+
+    /** A live channel at the broadcast: Channels, Live, subtitles and settings above the watched timeline. */
+    @Test fun liveControls() = shoot("live-controls") { Controls(channel, liveActions) }
+
+    /** Up from the timeline lands on subtitles; Left twice is Channels, widened into its pill. */
+    @Test fun liveChannelsFocused() = shoot("live-channels-focused", listOf(Key.DirectionUp, Key.DirectionLeft, Key.DirectionLeft)) { Controls(channel, liveActions) }
+
+    @Test fun liveLiveFocused() = shoot("live-live-focused", listOf(Key.DirectionUp, Key.DirectionLeft)) { Controls(channel, liveActions) }
+
+    /** Paused behind the broadcast, scrubbing: the time behind live rides above the knob. */
+    @Test fun liveBehindLive() = shoot("live-behind") { Controls(channel.copy(positionMs = 395_000, playing = false, seeking = true), liveActions) }
+
+    @Test fun liveBehindLiveNearTheEdge() = shoot("live-behind-edge") { Controls(channel.copy(positionMs = 500_000, seeking = true), liveActions) }
+
+    /** The rightmost and the longest pills: settings at the safe margin, subtitles with a long track name. */
+    @Test fun settingsFocused() = shoot("film-settings-focused", listOf(Key.DirectionUp, Key.DirectionRight)) { Controls(film, actions) }
+
+    @Test fun subtitlesFocusedWithALongTrack() = shoot("episode-subtitles-focused", listOf(Key.DirectionUp)) { Controls(model.copy(subtitleLabel = "English (SDH)"), actions) }
+
+    @Test fun previousEpisodeFocused() = shoot("episode-previous-focused", listOf(Key.DirectionUp, Key.DirectionLeft, Key.DirectionLeft, Key.DirectionLeft)) { Controls(model, actions) }
+
+    /** Scrubbing in the last third of a title: the thumbnail comes up beside the round buttons. */
+    @Test fun scrubbingNearTheEnd() = shoot("scrub-late") { Controls(model.copy(seeking = true, thumbnailUrl = "art://thumb", positionMs = 2_650_000), actions) }
+
+    @Test fun scrubbingNearTheEndWithoutThumbnails() = shoot("scrub-late-plain") { Controls(film.copy(seeking = true, positionMs = 2_650_000), actions) }
 
     @Test fun stillWatching() = shoot("still-watching") {
         StillWatchingPanel(next, onContinue = {}, onBack = {})

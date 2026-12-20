@@ -12,9 +12,7 @@ sealed interface PlayerCommand {
     /** +1 = next channel in the list, -1 = previous. */
     data class Zap(val delta: Int) : PlayerCommand
     data class Digit(val value: Int) : PlayerCommand
-    data object OpenChannelList : PlayerCommand
     data object OpenMenu : PlayerCommand
-    data object OpenArchive : PlayerCommand
     /** Bring up the film control row with focus on the scrubber. */
     data object ShowControls : PlayerCommand
     data object ShowInfo : PlayerCommand
@@ -75,7 +73,8 @@ data class BackContext(
  * The player's remote mapping as a pure function of Android key codes, so it is unit-tested
  * without a device.
  *
- *  Live:  Up/Down, CH+/CH- zap · 0-9 channel number · Select channel list · Left archive · Right menu
+ *  Live:  Up/Down, CH+/CH- zap · 0-9 channel number · Left/Right seek 10 s
+ *         Select brings up the control row (Select again pauses; its Channels button opens the channel list)
  *  Film:  Select or Down brings up the control row (scrubber + buttons) · Left/Right seek 10 s
  *  Both:  hold Select or Menu = audio/subtitle/picture menu · media keys always work
  *  Title: media next / previous = next / previous episode
@@ -102,14 +101,14 @@ object PlayerKeyMap {
      * @param inRoom playing as a member of a watch room
      * @param aboutOpen the "About this title" card is up
      */
-    fun resolve(key: Int, isLive: Boolean, menuOpen: Boolean, controlsVisible: Boolean, longPress: Boolean = false, inRoom: Boolean = false, watchedBuffer: Boolean = false, aboutOpen: Boolean = false): PlayerCommand {
+    fun resolve(key: Int, isLive: Boolean, menuOpen: Boolean, controlsVisible: Boolean, longPress: Boolean = false, inRoom: Boolean = false, aboutOpen: Boolean = false): PlayerCommand {
         if (key == KeyEvent.KEYCODE_BACK) return PlayerCommand.Back
         if (menuOpen) return PlayerCommand.None
         when (key) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> return PlayerCommand.TogglePlayPause
             KeyEvent.KEYCODE_MEDIA_PLAY -> return PlayerCommand.Play
             KeyEvent.KEYCODE_MEDIA_PAUSE -> return PlayerCommand.Pause
-            KeyEvent.KEYCODE_MEDIA_REWIND -> return if (watchedBuffer && !inRoom) PlayerCommand.OpenArchive else PlayerCommand.Seek(-MEDIA_SEEK_STEP_MS)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> return PlayerCommand.Seek(-MEDIA_SEEK_STEP_MS)
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> return PlayerCommand.Seek(MEDIA_SEEK_STEP_MS)
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> return PlayerCommand.OpenMenu
             KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE -> return PlayerCommand.ShowInfo
@@ -121,7 +120,7 @@ object PlayerKeyMap {
             longPress -> PlayerCommand.OpenMenu
             aboutOpen -> PlayerCommand.CloseAbout
             controlsVisible -> PlayerCommand.None
-            isLive -> if (inRoom) PlayerCommand.TogglePlayPause else PlayerCommand.OpenChannelList
+            isLive && inRoom -> PlayerCommand.TogglePlayPause
             else -> PlayerCommand.ShowControls
         }
         if (controlsVisible) return PlayerCommand.None
@@ -136,8 +135,8 @@ object PlayerKeyMap {
             KeyEvent.KEYCODE_DPAD_DOWN -> if (isLive) PlayerCommand.Zap(-1) else PlayerCommand.ShowControls
             KeyEvent.KEYCODE_CHANNEL_UP -> if (isLive) PlayerCommand.Zap(+1) else PlayerCommand.None
             KeyEvent.KEYCODE_CHANNEL_DOWN -> if (isLive) PlayerCommand.Zap(-1) else PlayerCommand.None
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (isLive) PlayerCommand.OpenArchive else PlayerCommand.Seek(-SEEK_STEP_MS)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (isLive) PlayerCommand.OpenMenu else PlayerCommand.Seek(SEEK_STEP_MS)
+            KeyEvent.KEYCODE_DPAD_LEFT -> PlayerCommand.Seek(-SEEK_STEP_MS)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> PlayerCommand.Seek(SEEK_STEP_MS)
             else -> PlayerCommand.None
         }
     }

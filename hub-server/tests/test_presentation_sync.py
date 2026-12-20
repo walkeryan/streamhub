@@ -135,6 +135,44 @@ async def test_sync_stores_presentation_fields(api: Api) -> None:
 
 
 @respx.mock
+async def test_adult_titles_named_in_adult_hidden_text_leave_the_catalog_at_the_next_sync(api: Api) -> None:
+    respx.get(f"{MANAGER}/player_api.php").mock(
+        side_effect=panel(
+            get_vod_categories=[
+                {"category_id": "2", "category_name": "EN - NEW RELEASE"},
+                {"category_id": "9", "category_name": "FOR ADULTS"},
+            ],
+            get_vod_streams=[
+                {"stream_id": 1, "name": "EN - Night Ferry (2023)", "category_id": "2"},
+                {"stream_id": 2, "name": "XXX - Night Ferry", "category_id": "9", "is_adult": "1"},
+                {"stream_id": 3, "name": "XXX - Ferrymen #2", "category_id": "9"},
+                {"stream_id": 4, "name": "XXX - Night Train", "category_id": "9", "is_adult": "1"},
+            ],
+            get_series_categories=[{"category_id": "9", "category_name": "FOR ADULTS"}],
+            get_series=[{"series_id": 5, "name": "XXX - The Ferry Diaries", "category_id": "9"}],
+            get_series_info={"episodes": {}},
+            get_live_categories=[],
+            get_live_streams=[],
+        )
+    )
+    sid = await add_xtream(api, adult_categories=["FOR ADULTS"])
+    assert set(await titles(api, sid)) == {"1", "2", "3", "4", "s:5"}
+
+    patched = await api.patch(f"/sources/{sid}", json={"config": {"adult_hidden_text": ["ferry"]}})
+    assert patched.status_code == 200, patched.text
+    assert await api.c.sync.sync_source(sid)
+    rows = await titles(api, sid)
+    # Gone: the adult film and series that say it, by the panel's flag or by their category. The ordinary
+    # film of the same name and the adult film that does not say it are untouched.
+    assert set(rows) == {"1", "4"}
+    assert not rows["1"].adult and rows["4"].adult
+
+    await api.patch(f"/sources/{sid}", json={"config": {"adult_hidden_text": []}})
+    assert await api.c.sync.sync_source(sid)
+    assert set(await titles(api, sid)) == {"1", "2", "3", "4", "s:5"}
+
+
+@respx.mock
 async def test_brand_and_library_titles_listed_for_a_language_profile(api: Api) -> None:
     respx.get(f"{MANAGER}/player_api.php").mock(
         side_effect=panel(
