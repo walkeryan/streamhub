@@ -19,7 +19,7 @@ import httpx
 
 from app.domain.entities import CatalogItem, MediaKind, SourceRef, StreamTarget, TestResult
 from app.domain.ports import AdapterContext, CatalogSink
-from app.infra.http import request_with_retry
+from app.infra.http import json_body, request_with_retry
 from app.services.video_quality import jellyfin_av
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ class JellyfinSource:
         if resp.status_code == 401:
             raise PermissionError("jellyfin unauthorized")
         resp.raise_for_status()
-        return resp.json()
+        return await json_body(resp)
 
     # ---- auth
     async def authenticate(self) -> dict[str, Any]:

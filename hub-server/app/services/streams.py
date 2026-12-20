@@ -37,6 +37,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.infra.metrics import METRICS
 from app.infra.models import Profile, utcnow
 from app.proxy.stream_proxy import UpstreamRefused
 from app.services.content_policy import restricts
@@ -125,7 +126,9 @@ async def open_failed(
         and exc.status in LIMIT_REFUSALS
         and c.proxy.refused_at_limit(source_id, maximum)
     ):
+        METRICS.inc("streamhub_stream_open_failures_total", source=source_id, reason="busy")
         return await source_busy(c, source_id, profile_id, "The source refused another connection.")
+    METRICS.inc("streamhub_stream_open_failures_total", source=source_id, reason="upstream")
     return BadGateway(message)
 
 

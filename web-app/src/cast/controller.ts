@@ -14,6 +14,17 @@ type CommandBody = {
   action: 'load' | 'play' | 'pause' | 'seek' | 'stop'; id?: string; variant_id?: string; source_id?: string
   audio_track?: number; position_ms?: number; catchup_programme_id?: string; rewind_at?: string; buffer_at?: string
 }
+/** A cast request with no answer by now is given up: one lost request must not leave a remote or a receiver waiting. */
+export const CAST_REQUEST_TIMEOUT_MS = 8000
+/** A signal that aborts with `outer` (if any) or after `ms`, whichever comes first; `done` lets go of both. */
+export function within(outer: AbortSignal | undefined, ms: number): { signal: AbortSignal; done: () => void } {
+  const inner = new AbortController()
+  const stop = () => inner.abort()
+  const timer = window.setTimeout(stop, ms)
+  if (outer?.aborted) stop()
+  else outer?.addEventListener('abort', stop, { once: true })
+  return { signal: inner.signal, done: () => { window.clearTimeout(timer); outer?.removeEventListener('abort', stop) } }
+}
 export type ReceiverSync = { session: CastSession | null; controller_name: string | null; command: (CastCommand & { session_id?: string }) | null }
 export async function castRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, keepalive = false): Promise<T> {
   const response = await authenticatedFetch(new Request(new URL(API_BASE + '/cast/' + path, window.location.origin), {
@@ -84,7 +95,9 @@ export async function sendCastCommand(payload: CommandBody, retry = false) {
   const action = { session: session.id, payload, request, seq: null, at: Date.now() }
   useCastController.setState({ outstanding: action, problem: null })
   try {
-    const { seq } = await castRequest<{ seq: number }>('commands', 'POST', { session_id: session.id, request_id: request, ...payload })
+    // With a time limit: a lost request shows Retry (which resends it under the same key) instead of greying the remote out.
+    const limit = within(undefined, CAST_REQUEST_TIMEOUT_MS)
+    const { seq } = await castRequest<{ seq: number }>('commands', 'POST', { session_id: session.id, request_id: request, ...payload }, limit.signal).finally(limit.done)
     if (useCastController.getState().outstanding?.request === request) useCastController.setState({ outstanding: { ...action, seq } })
   } catch (error) {
     if (useCastController.getState().outstanding?.request === request) useCastController.setState({ problem: (error as Error).message })

@@ -78,6 +78,16 @@ class Database:
         await asyncio.to_thread(run_migrations, self.sync_url())
 
 
+def alembic_head() -> str | None:
+    """The newest schema revision this build knows."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(HUB_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(HUB_ROOT / "alembic"))
+    return ScriptDirectory.from_config(cfg).get_current_head()
+
+
 def run_migrations(sync_url: str) -> None:
     from alembic import command
     from alembic.config import Config

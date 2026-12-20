@@ -208,6 +208,10 @@ class StreamTokens:
     def revoke_all(self) -> None:
         self._generation = secrets.token_hex(16)
 
+    def use_generation(self, generation: str) -> None:
+        """Adopt the stored generation, so tokens issued before a restart still play after it."""
+        self._generation = generation
+
     def issue(self, grant: StreamGrant) -> str:
         return self._crypto.encrypt_json(
             {

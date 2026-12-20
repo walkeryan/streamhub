@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, at_home, client_ip, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
+from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
@@ -314,7 +315,8 @@ async def recovery_stop(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[s
     async with c.proxy.recovery_lock:
         c.proxy.pause()
         c.tokens.revoke_all()
-        # Persist before stopping: a restart must not silently resume playback.
+        # Persist before stopping: a restart must not silently resume playback, or let old tokens play again.
+        await adopt_playback_epochs(c, renew=True)
         await c.app_settings.set_recovery_paused(True)
         return await c.proxy.stop_owned()
 

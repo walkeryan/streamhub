@@ -6,6 +6,7 @@ names concrete adapter classes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -25,15 +26,17 @@ from app.adapters.xmltv.parser import XmltvEpgProvider
 from app.domain.ports import AdapterContext, Cache
 from app.infra.cache import SqlCache
 from app.infra.crypto import Crypto
-from app.infra.db import Database
-from app.infra.http import make_client
+from app.infra.db import Database, alembic_head
+from app.infra.http import Outbound
 from app.infra.image_cache import ImageCache
-from app.infra.settings import AppSettings
+from app.infra.loop_lag import LoopLagMonitor
+from app.infra.settings import APP_VERSION, AppSettings
 from app.proxy.capture import Capture
 from app.proxy.dvr import DvrManager
 from app.proxy.stream_proxy import StreamProxy
 from app.services.auth import AuthService
 from app.services.availability import AvailabilityService
+from app.services.backups import BackupService, sqlite_path
 from app.services.catalog import CatalogService
 from app.services.channels import ChannelService
 from app.services.chapter_frames import ChapterFrames
@@ -153,11 +156,17 @@ class Container:
     public_address: PublicAddress
     dashboard: AdminDashboard
     http_factory: Any
+    loop_lag: LoopLagMonitor
+    backups: BackupService
     capture: Capture | None = None
+    outbound: Outbound | None = None
 
 
 def build_container(settings: AppSettings, http_factory: Any = None, cache: Cache | None = None) -> Container:
-    http_factory = http_factory or (lambda **kw: make_client(**kw))
+    outbound = None
+    if http_factory is None:
+        outbound = Outbound()
+        http_factory = outbound.client
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.db_url)
     crypto = Crypto(settings.resolved_secret_key)
@@ -224,8 +233,23 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     recorder.content_policy = content_policy
     sync.after_epg_refresh = recorder.refreshed
     classifier = ClassificationJob(db, tmdb, app_settings)
+    backups = BackupService(
+        db_path=sqlite_path(settings.db_url) if settings.backup_enabled else None,
+        config_dir=settings.config_dir,
+        backup_dir=settings.backup_path,
+        keep=settings.backup_keep,
+        keep_pre_migrate=settings.backup_keep_pre_migrate,
+        app_version=APP_VERSION,
+        notify=_webhook_alert(settings, http_factory),
+    )
     scheduler = SyncScheduler(
-        sync, requests.reconcile, recorder.run_tick, classifier.run_batch, poll_requests=requests.poll_due
+        sync,
+        requests.reconcile,
+        recorder.run_tick,
+        classifier.run_batch,
+        poll_requests=requests.poll_due,
+        backup=backups.scheduled if backups.enabled else None,
+        backup_hour_utc=settings.backup_hour_utc,
     )
     active = ActiveStreams()
     tokens = StreamTokens(crypto, settings.stream_token_ttl_s)
@@ -414,14 +438,44 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         public_address=public_address,
         dashboard=dashboard,
         http_factory=http_factory,
+        loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
+        backups=backups,
         capture=capture,
+        outbound=outbound,
     )
 
 
+async def adopt_playback_epochs(c: Container, *, renew: bool = False) -> None:
+    """Use the stored stream-token generation and recovery epoch (new ones with ``renew``).
+
+    Kept in the database so a restart or an update doesn't end everyone's playback; only "Stop
+    all streams" renews them.
+    """
+    generation, epoch = await c.app_settings.playback_epochs(renew=renew)
+    c.tokens.use_generation(generation)
+    c.proxy.recovery_epoch = epoch
+
+
+def _webhook_alert(settings: AppSettings, http_factory: Any) -> Any:
+    url = settings.alert_webhook_url
+    if not url:
+        return None
+
+    async def send(text: str) -> None:
+        async with http_factory(timeout=10.0) as client:
+            (await client.post(url, json={"text": text})).raise_for_status()
+
+    return send
+
+
 async def startup(c: Container, *, start_background: bool = True) -> None:
+    # Migrations only go forward, so an existing database is copied first; a failed copy stops here.
+    if c.backups.enabled:
+        await c.backups.snapshot_before_migrate(await asyncio.to_thread(alembic_head))
     await c.db.migrate()
     await c.app_settings.load()
     c.proxy.paused = bool(c.app_settings.get("playback_recovery_paused"))
+    await adopt_playback_epochs(c)
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)
     if generated and not c.settings.google_auth_required:
@@ -436,6 +490,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         )
     await c.sync.reset_stuck()
     if start_background:
+        c.loop_lag.start()
         c.proxy.start()
         c.rooms.start()
         c.matchup_art.start()
@@ -449,6 +504,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
 
 async def shutdown(c: Container) -> None:
     c.scheduler.shutdown()
+    await c.loop_lag.shutdown()
     await c.analysis.shutdown()
     await c.logos.shutdown()
     await c.rooms.shutdown()
@@ -463,4 +519,6 @@ async def shutdown(c: Container) -> None:
         await c.capture.shutdown()
     await c.sync.wait_idle()
     await c.proxy.shutdown()
+    if c.outbound is not None:
+        await c.outbound.aclose()
     await c.db.dispose()
