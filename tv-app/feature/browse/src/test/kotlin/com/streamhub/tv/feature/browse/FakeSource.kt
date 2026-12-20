@@ -138,6 +138,7 @@ class FakePreview : LivePreviewBackend {
 
 class FakeSource : BrowseSource, ListsSource {
     val titleCalls = mutableListOf<String>()
+    /** What Home reads: a test swaps it to stand for another person. */
     var homeResponse = Fixtures.home
     override suspend fun home() = homeResponse
     var feed = ForYouFeed(movies = Fixtures.recentRow)

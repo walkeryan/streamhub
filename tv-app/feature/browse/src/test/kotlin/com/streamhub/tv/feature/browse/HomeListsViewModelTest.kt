@@ -160,6 +160,21 @@ class HomeListsViewModelTest {
         assertFalse(vm.state.value.items.any { it.id == gone.id })
     }
 
+    @Test fun myListReadsItselfAgainWhenTheCountMovedWhileItWasAway() = runTest(dispatcher) {
+        val vm = MyListViewModel(source, source)
+        vm.open(MyListTab.Watchlist)
+        vm.follow(0)
+        advanceUntilIdle()
+        // Someone else picked on "Who's watching?" while My List was off screen.
+        source.lists.watchlist = Fixtures.recentRow.take(2)
+        vm.follow(0)
+        advanceUntilIdle()
+        assertEquals(Fixtures.showsRow.take(3), vm.state.value.items)
+        vm.follow(1)
+        advanceUntilIdle()
+        assertEquals(Fixtures.recentRow.take(2), vm.state.value.items)
+    }
+
     @Test fun requestsListMineAndForApproversEveryones() = runTest(dispatcher) {
         val pending = MediaRequest("r1", titleId = "tmdb:movie:1", title = "Ironwood", state = "pending_approval", progress = RequestProgress("requested"), profileName = "Kim")
         val moving = MediaRequest("r2", titleId = "tmdb:movie:2", title = "Low Tide", state = "sent", progress = RequestProgress("downloading", percent = 40))

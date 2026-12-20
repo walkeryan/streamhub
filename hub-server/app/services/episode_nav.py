@@ -8,12 +8,15 @@ Specials (season 0) are never crossed into from a regular season, nor out of.
 
 Rows come from what the catalog has stored; the source is asked only when a season it should have
 returned nothing, and then briefly. Nothing here may hold up or fail playback: the caller bounds it.
+
+``following`` is the same walk carried on to the end of the series, for Continue Watching's next
+episode: every episode after one, in the order Up next would step through them.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 from app.infra.models import Title
@@ -80,6 +83,26 @@ class EpisodeNavigator:
                     break
         return out
 
+    async def following(self, episode: Title) -> AsyncIterator[Title]:
+        """The episodes after ``episode`` to the end of its series, nearest first: ``neighbours().next``,
+        then the one after that, and so on. Seasons are read one at a time, as far as the caller goes."""
+        season, show = await self._parents(episode)
+        parent = season or show
+        if parent is None:
+            return
+        siblings = await self._episodes(parent)
+        if season is None:
+            siblings.sort(key=lambda e: (e.season_number is None, e.season_number or 0, *_ep_key(e)))
+        for ep in _split(siblings, episode)[1]:
+            yield ep
+        number = episode.season_number
+        if season is None or show is None or number is None or number <= 0:
+            return
+        seasons = await self._merged_seasons(show)
+        for n in sorted(k for k in seasons if k > number):
+            for ep in await self._episodes(seasons[n]):
+                yield ep
+
     async def _parents(self, episode: Title) -> tuple[Title | None, Title | None]:
         if not episode.parent_ext_id:
             return None, None
@@ -127,8 +150,8 @@ class EpisodeNavigator:
         return chosen
 
 
-def _around(siblings: list[Title], episode: Title) -> tuple[Title | None, Title | None]:
-    """The episodes either side of ``episode`` in its own list: by number when it has one, else by place."""
+def _split(siblings: list[Title], episode: Title) -> tuple[list[Title], list[Title]]:
+    """``episode``'s own list either side of it, each in order: by number when it has one, else by place."""
     others = [e for e in siblings if (e.source_id, e.ext_id) != (episode.source_id, episode.ext_id)]
     if (
         episode.episode_number is not None
@@ -138,10 +161,16 @@ def _around(siblings: list[Title], episode: Title) -> tuple[Title | None, Title 
         n = episode.episode_number
         before = [e for e in others if e.episode_number is not None and e.episode_number < n]
         after = [e for e in others if e.episode_number is not None and e.episode_number > n]
-        return (before[-1] if before else None), (after[0] if after else None)
+        return before, after
     keys = [(e.source_id, e.ext_id) for e in siblings]
     try:
         i = keys.index((episode.source_id, episode.ext_id))
     except ValueError:
-        return None, None
-    return (siblings[i - 1] if i > 0 else None), (siblings[i + 1] if i + 1 < len(siblings) else None)
+        return [], []
+    return siblings[:i], siblings[i + 1 :]
+
+
+def _around(siblings: list[Title], episode: Title) -> tuple[Title | None, Title | None]:
+    """The episodes either side of ``episode`` in its own list."""
+    before, after = _split(siblings, episode)
+    return (before[-1] if before else None), (after[0] if after else None)

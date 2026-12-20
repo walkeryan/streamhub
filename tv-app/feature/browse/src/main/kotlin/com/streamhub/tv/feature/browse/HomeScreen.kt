@@ -95,8 +95,8 @@ fun HomeScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val more by extras.state.collectAsStateWithLifecycle()
     LaunchedEffect(tab) { if (state.tab != tab) vm.select(tab) }
-    var lastRefresh by remember { mutableIntStateOf(refreshKey) }
-    LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.refresh(); extras.forgetRemoved(); extras.load() } }
+    // The model, not the screen, remembers the last count it saw: Home may come back after a profile switch.
+    LaunchedEffect(refreshKey) { if (vm.follow(refreshKey)) { extras.forgetRemoved(); extras.load() } }
     // Rooms and notices as the web asks for them (every 20 s and every minute).
     LaunchedEffect(active) { while (active) { delay(20_000); extras.poll() } }
     // A group's picks and who joined, every 5 s while For You shows it.

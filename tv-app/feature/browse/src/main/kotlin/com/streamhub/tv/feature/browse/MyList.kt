@@ -132,6 +132,20 @@ class MyListViewModel @Inject constructor(private val source: BrowseSource, priv
 
     fun open(tab: MyListTab) { if (loaded != tab) select(tab) }
 
+    /** The app's refresh count as this model last saw it (see [HomeViewModel.follow]). */
+    private var seenRefresh: Int? = null
+
+    /**
+     * The app's refresh count is [key]. My List can be away when it goes up (someone else picked on
+     * "Who's watching?") and comes back new while this model stays, so the count is kept here and a
+     * change since this model last saw it reads the list again.
+     */
+    fun follow(key: Int) {
+        val last = seenRefresh
+        seenRefresh = key
+        if (last != null && last != key) reload()
+    }
+
     fun select(tab: MyListTab) {
         loaded = tab
         _state.value = MyListState(tab = tab)
@@ -215,8 +229,7 @@ class MyListViewModel @Inject constructor(private val source: BrowseSource, priv
 @Composable
 fun MyListScreen(vm: MyListViewModel, tab: MyListTab, source: BrowseSource, access: BrowseAccess, memory: FocusMemory, onOpen: (Tile) -> Unit, onTab: (MyListTab) -> Unit, onBrowse: () -> Unit, refreshKey: Int = 0, active: Boolean = true) {
     LaunchedEffect(tab) { vm.open(tab) }
-    var lastRefresh by remember { androidx.compose.runtime.mutableIntStateOf(refreshKey) }
-    LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.reload() } }
+    LaunchedEffect(refreshKey) { vm.follow(refreshKey) }
     val state by vm.state.collectAsStateWithLifecycle()
     MyListContent(state, source, access, memory, onOpen, onChanged = vm::changed, onTab = { onTab(it); vm.select(it) }, onKind = vm::pickKind, onSearch = vm::search, onPage = vm::page, onCurrent = vm::current, onRate = vm::rate, onSave = vm::toggleSaved, onBrowse = onBrowse, active = active)
 }
