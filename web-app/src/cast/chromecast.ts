@@ -4,6 +4,7 @@ import type { PlaybackDescriptor } from '../api/types'
 import { inTvShell } from '../shell'
 import { useSession } from '../store/session'
 import { useUi } from '../store/ui'
+import { castEnd } from './castEnd'
 import type { CastContext, CastSdkWindow, ChromeMedia, RemotePlayer, RemotePlayerController } from './castSdk'
 
 /**
@@ -62,6 +63,8 @@ let controller: RemotePlayerController | null = null
 let loadingSdk: Promise<boolean> | null = null
 let media: ChromeMedia | null = null
 let retried = 0
+/** Where a title was last carried on from after its stream ended short (see `castEnd`). */
+let carriedOn: { id: string; ms: number } | null = null
 
 /** Fetch Google's sender library (once) and start listening. False where this browser cannot cast. */
 export function loadChromecast(): Promise<boolean> {
@@ -136,13 +139,18 @@ function sync() {
 function ended(item: Item, positionMs: number) {
   const reason = media?.idleReason ?? null
   media = null
-  const finished = reason === 'FINISHED' || (!!item.durationMs && !item.live && positionMs >= item.durationMs - 5000 && reason !== 'ERROR')
-  report(item, 'stopped', finished && item.durationMs ? item.durationMs : positionMs)
-  // A stream that was paused past the server's patience is gone: ask for it again where it stopped, once.
-  if (reason === 'ERROR' && Date.now() - retried > 60_000 && context?.getCurrentSession()) {
+  const end = castEnd(item, reason, positionMs, carriedOn?.id === item.load.id ? carriedOn.ms : null, Date.now() - retried)
+  report(item, 'stopped', end === 'finished' && item.durationMs ? item.durationMs : positionMs)
+  const connected = !!context?.getCurrentSession()
+  if (end === 'carry-on' && connected) {
+    // The stream ended short of the film (its source dropped, or it was left paused): a new one from there.
+    carriedOn = { id: item.load.id, ms: positionMs }
+    void chromecastLoad({ ...item.load, positionMs })
+  } else if (end === 'retry' && connected) {
+    // A stream that was paused past the server's patience is gone: ask for it again where it stopped, once.
     retried = Date.now()
     void chromecastLoad({ ...item.load, positionMs: item.live ? null : positionMs })
-  } else if (reason === 'ERROR') useChromecast.setState({ problem: 'The Chromecast could not play this.' })
+  } else if (end === 'retry' || end === 'failed') useChromecast.setState({ problem: 'The Chromecast could not play this.' })
 }
 
 window.setInterval(() => {
