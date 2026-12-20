@@ -11,7 +11,11 @@ Admission supports two distinct new live codec-copy HLS producers only. Direct,
 external-app, transcoded, archive, and DVR playback are unsupported. Both provider
 capacities must be known. Capacity one on a shared source rejects the whole pair
 without starting either stream. An already-active requested producer must be
-stopped before reserving a pair. No capacity values are changed by admission.
+stopped before reserving a pair; the requesting device's own ordinary stream of a
+requested channel (the channel it was watching when it asked for a second) is
+stopped by admission itself, as a feed switch's `replaces` is. A stream another
+device or viewer, a recording, a room or the buffer uses is not, and the pair is
+rejected with `source_busy`. No capacity values are changed by admission.
 
 The shared lock counts HLS producers, HTTP proxy requests (including playlists),
 shared-live upstreams, and pending pair reservations. Multiple ordinary viewers

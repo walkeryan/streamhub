@@ -46,6 +46,13 @@ class PlayerFactory @Inject constructor(
         return StreamHubPlayer(context, api, sessions, reportProgress, handleAudioFocus, allowLiveReconnect, engine)
     }
 
+    /**
+     * One of two players shown side by side. It reports no progress, leaves audio focus to its screen and
+     * decodes its own sound, so the screen's volume decides which of the two is heard.
+     */
+    fun createPane(): StreamHubPlayer =
+        StreamHubPlayer(context, api, sessions, reportProgress = false, handleAudioFocus = false, allowLiveReconnect = false, engine = PlayerEngine(context, handleAudioFocus = false, decodeAllAudio = true))
+
     /** Main thread. Has an idle engine ready for the next player (and the decoder lists read). */
     fun warm() {
         warmCodecs()
