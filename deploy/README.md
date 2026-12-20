@@ -55,6 +55,7 @@ docker push ghcr.io/walkeryan/streamhub:latest
 | `BACKUP_KEEP` / `BACKUP_KEEP_PRE_MIGRATE` | `7` / `3` | Daily and manual backups kept, and pre-upgrade backups kept, separately. |
 | `BACKUP_HOUR_UTC` | `4` | Hour of the daily backup. |
 | `ALERT_WEBHOOK_URL` | none | Optional. Posted `{"text": "..."}` when a backup fails. Works with Slack, Discord (`/slack` suffix), ntfy and most chat webhooks. |
+| `METRICS_TOKEN` | none | Turns on `/metrics` for Prometheus, which must send it as a Bearer token. See below. |
 
 Volumes: `/config` (persistent state, back it up) and `/transcode` (scratch, use tmpfs).
 Optional device: `/dev/dri` for VA-API. The entrypoint adds the app user to the render node's group automatically.
@@ -91,6 +92,27 @@ To roll back a bad release:
    The restore checks the backup's integrity and checksum first, and moves the current database and
    key aside as `*.before-restore-<time>` rather than deleting them.
 4. Start the container.
+
+## Metrics and alerts
+
+Set `METRICS_TOKEN` to a long random string (for example `openssl rand -hex 32`) and `/metrics` answers in the Prometheus text format. Without it, `/metrics` is off.
+
+```yaml
+# prometheus.yml
+rule_files:
+  - streamhub-alerts.yml
+scrape_configs:
+  - job_name: streamhub
+    metrics_path: /metrics
+    authorization:
+      credentials: <the METRICS_TOKEN>
+    static_configs:
+      - targets: ["streamhub:8787"]
+```
+
+`deploy/prometheus/streamhub-alerts.yml` alerts when the hub stops answering or keeps restarting, a source's sync or guide refresh keeps failing or goes stale, a recording fails, or a source keeps failing to open streams. Route them with Alertmanager to wherever you want to hear about them.
+
+What it reports: sync and guide refresh results per source, recordings by state and failures in the last day, open streams, failed stream opens per source, and the hub's version and start time. Labels hold source ids and fixed words, never titles or addresses.
 
 ## Verification
 

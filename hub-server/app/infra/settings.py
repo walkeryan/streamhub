@@ -67,6 +67,8 @@ class AppSettings(BaseSettings):
     forwarded_allow_ips: str = "127.0.0.1"
     # /api/docs and /api/openapi.json describe every route to whoever asks: off unless enabled.
     api_docs_enabled: bool = False
+    # Prometheus scrapes /metrics with this as a Bearer token; empty leaves /metrics off.
+    metrics_token: str = ""
     log_level: str = "INFO"
     log_format: str = "json"  # json | text
     enable_scheduler: bool = True
