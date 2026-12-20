@@ -11,26 +11,27 @@ import androidx.lifecycle.lifecycleScope
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
 import com.streamhub.tv.core.data.auth.shellEntry
-import com.streamhub.tv.core.data.model.Channel
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MultiviewHandoff
 import com.streamhub.tv.feature.player.MultiviewScreen
 import com.streamhub.tv.feature.player.MultiviewViewModel
+import com.streamhub.tv.feature.player.PaneTitle
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Two live channels at once (two games), one of them heard: [MultiviewScreen] as an activity over the
- * shell. [PlayerActivity] opens it from a live channel's "Two channels" button, leaving the channel and
- * its list in [MultiviewHandoff], and closes itself.
+ * Two pictures at once (two games, or a game beside a film), one of them heard: [MultiviewScreen] as an
+ * activity over the shell. MainActivity opens it with the pair in [MultiviewHandoff], once the viewer
+ * has played a second title while a [com.streamhub.tv.feature.player.MultiviewPick] was waiting.
  *
- * It ends in one of two ways. Closed (Back, "Close both"): the shell is where it was. "Watch only this
- * channel": both streams are given back first, then the channel is played the ordinary way, through the
- * coordinator, and the shell opens the player for it as for any press of Play.
+ * It ends in one of three ways. Closed (Back, "Close both"): the shell is where it was. "Watch only
+ * this": both streams are given back first, then the title is played the ordinary way, through the
+ * coordinator, and the shell opens the player for it as for any press of Play. "Change this one": both
+ * are given back and the shell is left with a pick waiting, so the viewer browses for the replacement.
  */
 @AndroidEntryPoint
 class MultiviewActivity : ComponentActivity() {
@@ -51,14 +52,23 @@ class MultiviewActivity : ComponentActivity() {
         setContent {
             val selected by themes.selectedThemeId.collectAsStateWithLifecycle(ThemeRepository.DEFAULT_THEME)
             StreamHubTheme(tokens = themes.tokens(selected)) {
-                MultiviewScreen(onExit = ::close, onWatchOnly = ::watchOnly, vm = vm)
+                MultiviewScreen(onExit = ::close, onWatchOnly = ::watchOnly, onChange = ::change, vm = vm)
             }
         }
         // Signed out meanwhile: nothing here can play.
         lifecycleScope.launch { sessions.session.first { shellEntry(it) == ShellEntry.Pair }; close() }
     }
 
-    private fun watchOnly(channel: Channel) {
+    private fun change(pane: Int) {
+        if (leaving) return
+        leaving = true
+        lifecycleScope.launch {
+            vm.pickFor(pane)?.let { MultiviewHandoff.pick.value = it }
+            finish()
+        }
+    }
+
+    private fun watchOnly(channel: PaneTitle) {
         if (leaving) return
         leaving = true
         lifecycleScope.launch {

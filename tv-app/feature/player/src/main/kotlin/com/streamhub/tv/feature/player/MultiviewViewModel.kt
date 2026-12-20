@@ -13,10 +13,13 @@ import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.sameSwitchSession
 import com.streamhub.tv.core.data.model.AlternateFeed
-import com.streamhub.tv.core.data.model.Channel
 import com.streamhub.tv.core.data.model.MultiviewRequest
+import com.streamhub.tv.core.data.model.PlaybackDescriptor
+import com.streamhub.tv.core.data.model.PlaybackMode
 import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.repo.AtomicMultiviewLease
+import com.streamhub.tv.core.data.repo.AudioPlaybackAttempt
+import com.streamhub.tv.core.data.repo.audioPlaybackAttempt
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.player.PlayerFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -92,24 +95,48 @@ data class CustomPane(val cx: Float, val cy: Float, val w: Float) {
 /** "Move and resize": which picture the arrows work on, and whether they move it or size it. */
 data class Arrange(val slot: Int, val resize: Boolean = false, /** The second picture's turn: OK after its sizing is "done". */ val second: Boolean = false)
 
-/** What the two-channel screen opens with: the channel that was playing and the list it was chosen from. */
-data class MultiviewStart(val first: Channel, val channels: List<Channel>)
+/**
+ * What one of the two pictures plays: a live channel, a film, an episode. [name] may be empty until the
+ * server has said what it is (a title chosen in the web app comes as an id). [startMs]: where a film
+ * goes on from, when that is not where the server last saw it.
+ */
+data class PaneTitle(val id: String, val name: String = "", val sourceId: String? = null, val variantId: String? = null, val startMs: Long? = null) {
+    val live: Boolean get() = id.startsWith("ch:")
+    /** What to call it on screen. */
+    val label: String get() = name.ifBlank { if (live) "This channel" else "This title" }
+}
+
+/** What the split screen opens with: its two pictures, and which one is heard. */
+data class MultiviewStart(val panes: List<PaneTitle>, val audioPane: Int = 0)
 
 /**
- * Carries [MultiviewStart] from the player to the two-channel screen. Process-wide: the two activities
- * share the process, and a channel list is too large for an intent.
+ * A picture is being chosen for the split screen in the app's own browse and search: [keep] stays, and
+ * the next title played takes [pane]. [previous] is what [pane] had, when a running pair asked for
+ * another: calling the choice off goes back to it.
+ */
+data class MultiviewPick(val keep: PaneTitle, val pane: Int = 1, val previous: PaneTitle? = null, val audioPane: Int = 0)
+
+/** The pair once [chosen] is played, or null when it is what the other picture already shows. */
+fun pickedPair(pick: MultiviewPick, chosen: PaneTitle): MultiviewStart? {
+    if (chosen.id == pick.keep.id) return null
+    return MultiviewStart(if (pick.pane == 0) listOf(chosen, pick.keep) else listOf(pick.keep, chosen), pick.audioPane)
+}
+
+/** The pair to go back to when the choice is called off, or null when there was only [MultiviewPick.keep]. */
+fun cancelledPair(pick: MultiviewPick): MultiviewStart? = pick.previous?.let { pickedPair(pick, it) }
+
+/**
+ * Carries a [MultiviewStart] to the split screen, and a [MultiviewPick] to the shell while the viewer
+ * browses for the other picture. Process-wide: the activities share the process.
  */
 object MultiviewHandoff {
     @Volatile var start: MultiviewStart? = null
+    val pick = MutableStateFlow<MultiviewPick?>(null)
 }
 
 data class MultiviewState(
-    /** The channel of each pane; pane 0 is the one the screen was opened from. */
-    val selected: List<Channel?> = listOf(null, null),
-    /** The channels a pane can be given. */
-    val channels: List<Channel> = emptyList(),
-    /** The pane a channel is being chosen for, or null. */
-    val picker: Int? = null,
+    /** What each pane plays; pane 0 is the one the screen was opened from. */
+    val selected: List<PaneTitle?> = listOf(null, null),
     /** Starting or stopping; nothing can be changed meanwhile. */
     val busy: Boolean = false,
     /** Both channels are playing. */
@@ -184,12 +211,6 @@ fun heardAfter(s: MultiviewState, side: Int): Int {
     return panes[if (side == 0) leftSlot else 1 - leftSlot]
 }
 
-/** The channels [pane] can be given: every channel but the other pane's. */
-fun pickable(channels: List<Channel>, selected: List<Channel?>, pane: Int): List<Channel> {
-    val other = selected.getOrNull(1 - pane)?.id
-    return channels.filter { it.id != other && it.id.startsWith("ch:") }
-}
-
 /** What the screen does about a pane whose picture is not moving. */
 enum class StallStep { Wait, Rejoin, GiveUp }
 
@@ -221,25 +242,34 @@ const val STALL_STEADY_MS = 30_000L
 fun nextFeed(alternates: List<AlternateFeed>, tried: Set<String>, otherPane: String?): AlternateFeed? =
     alternates.firstOrNull { it.channelId.startsWith("ch:") && it.channelId != otherPane && it.channelId !in tried }
 
-/** [feed] as a channel: the one in the list when it is there, or what the feed itself says of it. */
-fun channelOf(feed: AlternateFeed, channels: List<Channel>): Channel =
-    channels.firstOrNull { it.id == feed.channelId }
-        ?: Channel(id = feed.channelId, sourceId = feed.channelId.split(":").getOrElse(1) { "" }, number = feed.channelNumber ?: 0, name = feed.channelName, group = "")
+/** [feed] as a pane's channel. */
+fun paneOf(feed: AlternateFeed): PaneTitle = PaneTitle(feed.channelId, feed.channelName)
+
+/** The panes with every empty name filled from what the server said each one is. */
+fun named(selected: List<PaneTitle?>, descriptors: List<PlaybackDescriptor>): List<PaneTitle?> =
+    selected.mapIndexed { index, pane -> if (pane != null && pane.name.isBlank()) pane.copy(name = descriptors.getOrNull(index)?.title.orEmpty()) else pane }
+
+/** A title that plays in another app (a streaming service's own) has no picture to put beside another. */
+class OpensElsewhere(val title: String) : Exception("$title opens in another app")
 
 /** What to tell the viewer when the pair could not start; [code] is the server's error code, if it gave one. */
 fun multiviewFailure(code: String?): String = when (code) {
     "source_busy", "source_limit_reached", "multiview_capacity" ->
         "Your TV provider is not allowing two channels at once right now. Something else may be using it: another screen, or a recording."
     "stream_limit_reached" -> "This profile is not allowed two streams at once. The limit is in Settings, under Users."
-    else -> "The two channels could not be started together."
+    else -> "The two could not be started together."
 }
 
 /**
- * Two live channels side by side, one of them heard.
+ * Two pictures at once, one of them heard: two live channels, or a channel beside a film or an episode.
  *
- * The server admits the two together or not at all (`POST /playback/multiview`, see
- * contracts/multiview.md): there is never one pane playing while the other is refused. So giving a
- * pane another channel stops both and asks again for the new pair.
+ * Two live channels are admitted by the server together or not at all (`POST /playback/multiview`, see
+ * contracts/multiview.md): there is never one pane playing while the other is refused. A pair with a
+ * film or an episode in it is two ordinary plays (`POST /playback/resolve` each), since only one of
+ * them, at most, holds a connection to the TV provider. Either way, giving a pane something else
+ * stops both and starts the new pair.
+ *
+ * What a pane plays is chosen in the app's own browse and search ([MultiviewPick]), not here.
  *
  * A pane in trouble is helped in three steps, the cheapest first:
  *  1. it joins its own stream again at the live edge (the player does this for a failure, [watch] for a
@@ -309,38 +339,23 @@ class MultiviewViewModel @Inject constructor(
         }
     }
 
-    /** Opens with [start]'s channel in the first pane and asks for the second. Once: a restored screen keeps what it had. */
+    /** Opens with [start]'s two pictures and plays them. Once: a restored screen keeps what it had. */
     fun begin(start: MultiviewStart) {
-        if (mutable.value.selected.any { it != null }) return
-        mutable.update { it.copy(selected = listOf(start.first, null), channels = start.channels, picker = 1) }
+        if (mutable.value.selected.any { it != null } || start.panes.size != 2) return
+        mutable.update { it.copy(selected = start.panes, audioPane = start.audioPane.coerceIn(0, 1)) }
+        start()
     }
 
-    // ------------------------------------------------------------------ choosing channels
-
-    /** Another channel for [pane]: both stop (a new pair is a new request to the server) and the list opens. */
-    fun changeChannel(pane: Int) {
-        if (pane !in 0..1 || mutable.value.busy) return
-        wanted = false
-        mutable.update { it.copy(menu = false, failure = null) }
-        stopThen { mutable.update { it.copy(picker = pane) } }
-    }
-
-    fun select(channel: Channel) {
+    /**
+     * Another title for [pane]: both stop, and what the shell needs to let the viewer browse for it
+     * comes back (the other pane stays, this pane's title is what calling it off returns to).
+     */
+    suspend fun pickFor(pane: Int): MultiviewPick? {
+        if (pane !in 0..1) return null
+        stopAndWait()
         val s = mutable.value
-        val pane = s.picker ?: return
-        if (pickable(s.channels, s.selected, pane).none { it.id == channel.id }) return
-        mutable.update { it.copy(selected = it.selected.toMutableList().also { list -> list[pane] = channel }, picker = null) }
-        triedFeeds[pane].clear()
-        retries = 0
-        start()
-    }
-
-    /** The list closed without a choice: the pair as it was plays again. False when there is no pair to go back to. */
-    fun closePicker(): Boolean {
-        mutable.update { it.copy(picker = null) }
-        if (mutable.value.selected.any { it == null }) return false
-        start()
-        return true
+        val keep = s.selected.getOrNull(1 - pane) ?: return null
+        return MultiviewPick(keep, pane, s.selected.getOrNull(pane), s.audioPane)
     }
 
     // ------------------------------------------------------------------ while playing
@@ -379,6 +394,11 @@ class MultiviewViewModel @Inject constructor(
         applyVolumes(pane)
         mutable.update { it.copy(audioPane = pane) }
     }
+
+    /** Play or pause, for a film or an episode that has the sound. A live channel has no pause here. */
+    fun playPause() { heardFilm()?.togglePlayPause() }
+    fun seekBy(ms: Long) { heardFilm()?.seekBy(ms) }
+    private fun heardFilm() = mutable.value.takeIf { it.active && it.selected.getOrNull(it.audioPane)?.live == false }?.let { players[it.audioPane] }
 
     private fun applyVolumes(heard: Int) = players.forEachIndexed { index, player -> player.exoPlayer.volume = if (index == heard) 1f else 0f }
 
@@ -432,21 +452,41 @@ class MultiviewViewModel @Inject constructor(
      * channel, don't prompt me at all"). The options call still proves the pane's own variant before a pair is
      * reserved; opening it is the consent, sent explicitly so a server that still checks channel audio admits it.
      */
-    private suspend fun preflight(channel: Channel, original: Session, generation: Long): PlaybackRequest {
+    private suspend fun preflight(channel: PaneTitle, original: Session, generation: Long): PlaybackRequest {
         val options = api.playbackOptions(channel.id, channel.sourceId); ensure(original, generation)
-        require(options.id == channel.id && options.options.any { it.sourceId == channel.sourceId && it.variantId == channel.id }) { "Channel audio options unavailable" }
-        return PlaybackRequest(channel.id, sourceId = channel.sourceId, variantId = channel.id, allowUnverifiedAudio = true)
+        // A channel chosen in the web app comes without its source: the option that is this channel names it.
+        val own = options.options.firstOrNull { it.variantId == channel.id && (channel.sourceId == null || it.sourceId == channel.sourceId) }
+        require(options.id == channel.id && own != null) { "Channel audio options unavailable" }
+        return PlaybackRequest(channel.id, sourceId = own.sourceId, variantId = channel.id, allowUnverifiedAudio = true)
+    }
+
+    /** Two live channels: the server admits both or neither. */
+    private suspend fun pair(panes: List<PaneTitle>, original: Session, generation: Long): List<PlaybackDescriptor> {
+        val requests = panes.map { channel -> preflight(channel, original, generation) }
+        ensure(original, generation)
+        val recovery = api.playbackGeneration(); ensure(original, generation)
+        return lease.open(original, MultiviewRequest(requests, recovery.generation)) { valid(original, generation) }.panes
+    }
+
+    /** A pair with a film or an episode in it: each is played the ordinary way, as a press of Play would. */
+    private suspend fun each(panes: List<PaneTitle>, original: Session, generation: Long): List<PlaybackDescriptor> = panes.map { pane ->
+        val attempt = audioPlaybackAttempt(PlaybackRequest(pane.id, sourceId = pane.sourceId, variantId = pane.variantId), preflight = pane.variantId == null, api::playbackOptions, api::resolve)
+        ensure(original, generation)
+        val descriptor = (attempt as? AudioPlaybackAttempt.Ready)?.descriptor ?: error("No stream for ${pane.id}")
+        if (descriptor.mode == PlaybackMode.HANDOFF) throw OpensElsewhere(descriptor.title.ifBlank { pane.label })
+        // Going back in a live channel needs the whole screen's controls: not offered beside another picture.
+        descriptor.copy(bufferAvailable = false)
     }
 
     /** Starts the selected pair. Also "Try again". */
     fun start() {
         val s = mutable.value
-        val channels = s.selected.filterNotNull()
-        if (s.active || !foreground || channels.size != 2 || channels[0].id == channels[1].id) return
+        val panes = s.selected.filterNotNull()
+        if (s.active || !foreground || panes.size != 2 || panes[0].id == panes[1].id) return
         if (startJob?.isActive == true) return
         wanted = true
         val generation = ++epoch
-        mutable.update { it.copy(busy = true, failure = null, menu = false, picker = null) }
+        mutable.update { it.copy(busy = true, failure = null, menu = false) }
         val stopping = stopJob
         startJob = viewModelScope.launch {
             // A stop under way gives its connections back first: the server counts them.
@@ -458,14 +498,12 @@ class MultiviewViewModel @Inject constructor(
                 coordinator.clearForProfileSwitch() // The player this screen was opened from lets go of its channel before two are asked for.
                 ensure(original, generation)
                 coordinator.registerActivePlayer(registration) { wanted = false; halt() }
-                val requests = channels.map { channel -> preflight(channel, original, generation) }
+                val descriptors = if (panes.all { it.live }) pair(panes, original, generation) else each(panes, original, generation)
                 ensure(original, generation)
-                val recovery = api.playbackGeneration(); ensure(original, generation)
-                val granted = lease.open(original, MultiviewRequest(requests, recovery.generation)) { valid(original, generation) }
-                ensure(original, generation)
+                mutable.update { it.copy(selected = named(it.selected, descriptors)) }
                 if (!requestFocus()) error("Audio focus unavailable")
                 applyVolumes(mutable.value.audioPane)
-                players.forEachIndexed { index, player -> ensure(original, generation); player.play(granted.panes[index], original) }
+                players.forEachIndexed { index, player -> ensure(original, generation); val d = descriptors[index]; player.play(d, original, panes[index].startMs ?: d.resumePositionMs) }
                 check(players.none { it.state.value.error != null }) { "A pane failed during startup" }
                 mutable.update { it.copy(active = true, busy = false) }
                 settledJob?.cancel()
@@ -478,7 +516,10 @@ class MultiviewViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 players.forEach { it.stop() }; lease.close(); abandonFocus()
-                if (epoch == generation) { wanted = false; fail(multiviewFailure((e as? ApiException)?.error?.code)) }
+                if (epoch == generation) {
+                    wanted = false
+                    fail(if (e is OpensElsewhere) "${e.title} plays in another app, so it cannot share the screen." else multiviewFailure((e as? ApiException)?.error?.code))
+                }
             } finally {
                 if (epoch == generation) mutable.update { it.copy(busy = false) }
             }
@@ -501,6 +542,8 @@ class MultiviewViewModel @Inject constructor(
             delay(WATCH_EVERY_MS)
             if (!mutable.value.active) continue
             for (pane in 0..1) {
+                // A film stands still when it is paused or over: only a live channel is expected to keep moving.
+                if (mutable.value.selected.getOrNull(pane)?.live != true) continue
                 val position = players[pane].exoPlayer.currentPosition
                 val moved = last[pane] >= 0 && position != last[pane]
                 last[pane] = position
@@ -528,16 +571,16 @@ class MultiviewViewModel @Inject constructor(
     private fun failover(pane: Int) {
         if (failoverJob?.isActive == true || !mutable.value.active) return
         val s = mutable.value
-        val channel = s.selected.getOrNull(pane) ?: return recover()
+        val channel = s.selected.getOrNull(pane)?.takeIf { it.live } ?: return recover()
         val generation = epoch
         failoverJob = viewModelScope.launch {
             triedFeeds[pane] += channel.id
             val feeds = runCatching { api.playbackAlternates(channel.id).alternates }.getOrElse { if (it is CancellationException) throw it; emptyList() }
             if (epoch != generation) return@launch // The viewer did something meanwhile: theirs stands.
-            val next = nextFeed(feeds, triedFeeds[pane], s.selected.getOrNull(1 - pane)?.id)?.let { channelOf(it, s.channels) }
+            val next = nextFeed(feeds, triedFeeds[pane], s.selected.getOrNull(1 - pane)?.id)?.let(::paneOf)
             if (next == null) { recover(); return@launch }
             mutable.update { it.copy(selected = it.selected.toMutableList().also { list -> list[pane] = next }) }
-            say("${channel.name} stopped. Now on ${next.name}, the same game.")
+            say("${channel.label} stopped. Now on ${next.label}, the same game.")
             stopThen { start() }
         }
     }
@@ -550,7 +593,7 @@ class MultiviewViewModel @Inject constructor(
 
     /** A pane stopped and has no other feed: the pair is asked for again, a few times, before the viewer is told. */
     private fun recover() {
-        if (retries >= MAX_RETRIES) { wanted = false; stopThen { fail("One of the channels stopped and would not come back.") }; return }
+        if (retries >= MAX_RETRIES) { wanted = false; stopThen { fail("One of the two stopped and would not come back.") }; return }
         retries++
         stopThen { mutable.update { it.copy(busy = true) }; delay(RETRY_PAUSE_MS); start() }
     }
@@ -570,9 +613,16 @@ class MultiviewViewModel @Inject constructor(
         epoch++
         val pending = startJob; startJob = null; pending?.cancelAndJoin()
         settledJob?.cancel(); watchJob?.cancel()
+        keepPlaces()
         players.forEach { it.stop() }
         lease.close(); abandonFocus(); coordinator.unregisterActivePlayer(registration)
         mutable.update { it.copy(active = false, busy = false) }
+    }
+
+    /** A film or an episode that has been playing goes on from where it is when the pair next starts. */
+    private fun keepPlaces() {
+        val places = players.map { it.state.value.positionMs }
+        mutable.update { s -> s.copy(selected = s.selected.mapIndexed { pane, title -> if (title != null && !title.live && places[pane] > 0) title.copy(startMs = places[pane]) else title }) }
     }
 
     /** Stops, one stop after another, then runs [after] (which may start again). */

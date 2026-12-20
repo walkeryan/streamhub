@@ -47,13 +47,14 @@ class PlayerFactory @Inject constructor(
     }
 
     /**
-     * One of two players shown side by side. It reports no progress, leaves audio focus to its screen and
+     * One of two players shown side by side. It reports progress as any player does (a film watched
+     * beside a game is still watched; a live channel reports none), leaves audio focus to its screen and
      * decodes its own sound, so the screen's volume decides which of the two is heard. A failure is met by
      * joining its own stream again at the live edge (the pair's address stays good), not by a new request.
      */
     fun createPane(): StreamHubPlayer =
         StreamHubPlayer(
-            context, api, sessions, reportProgress = false, handleAudioFocus = false, allowLiveReconnect = false, rejoinInPlace = true,
+            context, api, sessions, reportProgress = true, handleAudioFocus = false, allowLiveReconnect = false, rejoinInPlace = true,
             engine = PlayerEngine(context, handleAudioFocus = false, decodeAllAudio = true, bufferMs = LoadingPolicy.PANE_BUFFER_MS),
         )
 

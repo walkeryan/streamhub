@@ -3,8 +3,9 @@ package com.streamhub.tv.feature.player
 import androidx.compose.ui.input.key.Key
 import com.streamhub.tv.core.data.model.AlternateFeed
 import com.streamhub.tv.core.data.model.Channel
+import com.streamhub.tv.core.data.model.PlaybackDescriptor
+import com.streamhub.tv.core.data.model.PlaybackMode
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +14,9 @@ import org.junit.Test
 class MultiviewLayoutTest {
     private fun channel(n: Int) = Channel(id = "ch:tv:$n", sourceId = "tv", number = n, name = "Sports $n", group = "Sports")
     private val channels = (1..4).map(::channel)
-    private val pair = MultiviewState(selected = listOf(channels[0], channels[1]), channels = channels, active = true)
+    private val panes = channels.map { PaneTitle(it.id, it.name, it.sourceId) }
+    private val pair = MultiviewState(selected = listOf(panes[0], panes[1]), active = true)
+    private fun descriptor(id: String, title: String, live: Boolean = false) = PlaybackDescriptor(id = id, mode = PlaybackMode.HLS, live = live, title = title)
 
     @Test fun leftAndRightGiveTheSoundToThePictureOnThatSide() {
         assertEquals(0, heardAfter(pair, 0))
@@ -140,23 +143,42 @@ class MultiviewLayoutTest {
         assertTrue(small.width < 300f && small.x > 480f && small.y > 270f)
     }
 
-    @Test fun aPaneCanBeGivenAnyChannelButTheOtherPanes() {
-        assertEquals(listOf("ch:tv:2", "ch:tv:3", "ch:tv:4"), pickable(channels, listOf(channels[0], null), 1).map { it.id })
-        // Changing a pane: its own channel stays in the list (it is where focus starts), the other's does not.
-        assertEquals(listOf("ch:tv:1", "ch:tv:3", "ch:tv:4"), pickable(channels, listOf(channels[0], channels[1]), 0).map { it.id })
-        // Only channels: a recording in the list cannot be half of a pair.
-        assertTrue(pickable(channels + channel(9).copy(id = "rec:9"), listOf(channels[0], null), 1).none { it.id == "rec:9" })
+    @Test fun whatIsPlayedWhileChoosingTakesItsPlaceBesideTheOneThatIsKept() {
+        val film = PaneTitle("tmdb:movie:7", "The Long Tide", startMs = 61_000)
+        // Opened from the player: the title that was on is first and the one chosen beside it second.
+        assertEquals(listOf(panes[0], film), pickedPair(MultiviewPick(panes[0]), film)?.panes)
+        // "Change this one" for the first pane of a running pair: the new title takes that place, the sound stays where it was.
+        val change = MultiviewPick(keep = panes[1], pane = 0, previous = panes[0], audioPane = 1)
+        assertEquals(MultiviewStart(listOf(film, panes[1]), audioPane = 1), pickedPair(change, film))
+        // The same title twice is not a pair.
+        assertNull(pickedPair(change, panes[1].copy(name = "")))
+        // Called off: a running pair comes back as it was; from the player there is only the one title to go back to.
+        assertEquals(listOf(panes[0], panes[1]), cancelledPair(change)?.panes)
+        assertNull(cancelledPair(MultiviewPick(panes[0])))
     }
 
-    @Test fun twoChannelsIsOfferedOnALiveChannelWithAnotherToPutBesideIt() {
-        val live = PlayerScreenState(live = true, channels = channels, index = 2)
-        val start = twoChannelsStart(live)
-        assertNotNull(start)
-        assertEquals("ch:tv:3", start!!.first.id)
-        assertNull(twoChannelsStart(live.copy(live = false)))
-        assertNull(twoChannelsStart(live.copy(roomCode = "ABCD")))
-        assertNull(twoChannelsStart(live.copy(channels = listOf(channels[2]), index = 0)))
-        assertNull(twoChannelsStart(live.copy(index = -1)))
+    @Test fun aPaneIsAChannelOrATitleAndIsNamedOnceTheServerSaysWhatItIs() {
+        assertTrue(PaneTitle("ch:tv:1").live)
+        assertTrue(!PaneTitle("tmdb:movie:7").live)
+        assertEquals("This channel", PaneTitle("ch:tv:1").label)
+        assertEquals("This title", PaneTitle("lib:9").label)
+        val told = named(listOf(PaneTitle("ch:tv:1"), panes[1]), listOf(descriptor("ch:tv:1", "Sports 1"), descriptor("ch:tv:2", "Something else")))
+        // A name the viewer already saw is kept; an empty one is filled.
+        assertEquals(listOf("Sports 1", "Sports 2"), told.map { it?.name })
+    }
+
+    @Test fun splitScreenIsOfferedOnAChannelAndOnAFilmButNotInARoomNorInCatchUp() {
+        val live = PlayerScreenState(live = true, channels = channels, index = 2, descriptor = descriptor("ch:tv:3", "Sports 3", live = true))
+        assertEquals(PaneTitle("ch:tv:3", "Sports 3", sourceId = "tv"), splitStart(live))
+        // A channel opened without a list is still its own id.
+        assertEquals(PaneTitle("ch:tv:3", "Sports 3"), splitStart(live.copy(channels = emptyList(), index = -1)))
+        val film = PlayerScreenState(descriptor = descriptor("tmdb:movie:7", "The Long Tide").copy(variantId = "v1"))
+        assertEquals(PaneTitle("tmdb:movie:7", "The Long Tide", variantId = "v1"), splitStart(film))
+        assertNull(splitStart(live.copy(roomCode = "ABCD")))
+        assertNull(splitStart(live.copy(descriptor = live.descriptor?.copy(archiveStart = "2026-01-04T18:00:00Z"))))
+        assertNull(splitStart(PlayerScreenState()))
+        assertTrue(splitPickTitle(MultiviewPick(panes[0])).endsWith("beside Sports 1"))
+        assertTrue(splitPickTitle(MultiviewPick(PaneTitle("ch:tv:1"))).endsWith("the other picture"))
     }
 
     @Test fun theRemotesKeys() {
@@ -185,10 +207,7 @@ class MultiviewLayoutTest {
         assertEquals("ch:tv:9", nextFeed(feeds, tried = setOf("ch:tv:1", "ch:tv:3"), otherPane = "ch:tv:2")?.channelId)
         assertNull(nextFeed(feeds, tried = setOf("ch:tv:1", "ch:tv:3", "ch:tv:9"), otherPane = "ch:tv:2"))
         assertNull(nextFeed(emptyList(), tried = emptySet(), otherPane = null))
-        // The feed is the channel of the list when it is in it; one that is not is made from what the feed says.
-        assertEquals(channels[2], channelOf(feeds[2], channels))
-        val outside = channelOf(feeds[3], channels)
-        assertEquals("tv", outside.sourceId); assertEquals(9, outside.number); assertEquals("Sports 9", outside.name)
+        assertEquals(PaneTitle("ch:tv:9", "Sports 9"), paneOf(feeds[3]))
     }
 
     @Test fun aRefusalIsSaidInPlainWords() {

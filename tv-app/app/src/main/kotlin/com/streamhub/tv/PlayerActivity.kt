@@ -26,7 +26,8 @@ import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MiniPlayerCommand
 import com.streamhub.tv.feature.player.MultiviewHandoff
-import com.streamhub.tv.feature.player.MultiviewStart
+import com.streamhub.tv.feature.player.MultiviewPick
+import com.streamhub.tv.feature.player.PaneTitle
 import com.streamhub.tv.feature.player.PlayerScreen
 import com.streamhub.tv.feature.player.PlayerViewModel
 import com.streamhub.tv.feature.player.miniPlayerInfo
@@ -233,17 +234,17 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * "Two channels": the two-channel screen opens with this channel on the left, and this player closes.
-     * The channel's stream is let go first (the coordinator stops the registered player), so the hub is
-     * not asked for two while this one still holds a connection.
+     * "Split screen": this player closes and the app's browse comes back with a banner; what the viewer
+     * plays there next opens beside this title ([MultiviewPick], taken up by MainActivity). The stream is
+     * let go first (the coordinator stops the registered player), and a film keeps its place.
      */
-    private fun openTwoChannels(start: MultiviewStart) {
+    private fun openTwoChannels(first: PaneTitle) {
         if (isFinishing || isInPictureInPictureMode) return
         lifecycleScope.launch {
+            val at = vm.player.state.value.positionMs.takeIf { !first.live && it > 0 }
             vm.player.stop()
             coordinator.clearForProfileSwitch()
-            MultiviewHandoff.start = start
-            startActivity(Intent(this@PlayerActivity, MultiviewActivity::class.java))
+            MultiviewHandoff.pick.value = MultiviewPick(first.copy(startMs = at))
             close()
         }
     }
