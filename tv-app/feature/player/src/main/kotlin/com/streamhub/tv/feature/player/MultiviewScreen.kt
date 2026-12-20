@@ -194,6 +194,14 @@ fun MultiviewContent(
                 modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.width.dp, r.height.dp),
             ) { picture(slot, pane, it) }
         }
+        // The names, beside their pictures (see labelSpot), drawn after both so neither picture covers one.
+        panes.forEachIndexed { slot, pane ->
+            val title = s.selected.getOrNull(pane)?.takeIf { it.name.isNotBlank() } ?: return@forEachIndexed
+            val spot = labelSpot(rects[slot], rects[1 - slot], maxWidth.value, maxHeight.value)
+            Box(Modifier.offset(spot.x.dp, spot.y.dp).size(spot.width.dp, spot.height.dp), contentAlignment = if (spot.atEnd) Alignment.CenterEnd else Alignment.CenterStart) {
+                PaneLabel(title.name, heard = s.audioPane == pane)
+            }
+        }
         if (plain) {
             KeyCatcher(
                 enabled = s.active,
@@ -222,7 +230,7 @@ fun MultiviewContent(
     }
 }
 
-/** One picture, 16:9, with its channel's name under a corner; the one that is heard has the frame and the speaker. */
+/** One picture, 16:9; the one that is heard has the frame. Its name is drawn beside it, by the screen. */
 @Composable
 private fun Pane(channel: PaneTitle?, heard: Boolean, buffering: Boolean, small: Boolean, over: Boolean, arranging: Boolean, framed: Boolean, modifier: Modifier, picture: @Composable (Modifier) -> Unit) {
     val t = LocalThemeTokens.current
@@ -235,15 +243,19 @@ private fun Pane(channel: PaneTitle?, heard: Boolean, buffering: Boolean, small:
     ) {
         picture(Modifier.fillMaxSize().padding(3.dp))
         if (buffering) Text("Loading…", Modifier.align(Alignment.Center), color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
-        if (channel != null && channel.name.isNotBlank()) {
-            Row(
-                Modifier.align(Alignment.BottomStart).padding(if (small) 7.dp else 10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                if (heard) Image(GlassIcons.Audio, null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(t.accent))
-                Text(channel.name, color = if (heard) Color.White else Color.White.copy(alpha = 0.72f), fontSize = 13.sp, fontWeight = if (heard) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+    }
+}
+
+/** A picture's name; the one that is heard has the speaker. */
+@Composable
+private fun PaneLabel(name: String, heard: Boolean) {
+    val t = LocalThemeTokens.current
+    Row(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        if (heard) Image(GlassIcons.Audio, null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(t.accent))
+        Text(name, color = if (heard) Color.White else Color.White.copy(alpha = 0.72f), fontSize = 13.sp, fontWeight = if (heard) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
