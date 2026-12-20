@@ -90,7 +90,8 @@ export function Home() {
   const hero = data?.hero ?? []
   const rows = useMemo(() => {
     const list = (data?.rows ?? []).filter((r) => !prefs.hidden.includes(r.id) && r.tiles.length > 0)
-    const pos = (id: string) => { const i = prefs.order.indexOf(id); return i < 0 ? 1000 : i }
+    // Continue Watching always leads, whatever order the rows were dragged into.
+    const pos = (id: string) => { if (id === 'continue_watching') return -1; const i = prefs.order.indexOf(id); return i < 0 ? 1000 : i }
     return [...list].sort((a, b) => pos(a.id) - pos(b.id))
   }, [data, prefs])
 

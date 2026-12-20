@@ -180,7 +180,8 @@ class HomeService:
 
         The layout service numbers rows by their position in HOME_ROWS. A row still on that default
         takes Home's own place instead: shelves right after On Now, Recently Added last. A position
-        the profile saved is kept as it is.
+        the profile saved is kept as it is, except that Continue Watching always leads: what this
+        person was in the middle of is the first thing Home offers them. It can still be hidden.
         """
         all_ids = [rid for rid, _ in HOME_ROWS] + source_ids + shelf_ids
         default = {rid: float((i + 1) * 10) for i, rid in enumerate(all_ids)}
@@ -194,7 +195,11 @@ class HomeService:
             moved = rid not in default or row["sort"] != default[rid]
             return (float(row["sort"]) if moved else place[rid], all_ids.index(rid) if rid in default else len(all_ids))
 
-        return [row["id"] for row in sorted((r for r in layout if not r["hidden"]), key=key)]
+        order = [row["id"] for row in sorted((r for r in layout if not r["hidden"]), key=key)]
+        if "continue_watching" in order:
+            order.remove("continue_watching")
+            order.insert(0, "continue_watching")
+        return order
 
     async def _hero(
         self,

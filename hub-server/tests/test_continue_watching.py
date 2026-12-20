@@ -276,3 +276,46 @@ async def test_a_series_last_watched_long_ago_is_not_asked(seeded: Api, monkeypa
     assert await listed(api) == []
     await asyncio.gather(*api.c.home._watching._refreshing)
     assert asked == []
+
+
+# ---------------------------------------------------------------- each person's own, and first
+async def test_each_person_on_a_shared_tv_sees_only_their_own(seeded: Api) -> None:
+    """The owner and Amy take turns on one TV through "Who's watching?": each one's row is theirs alone."""
+    from tests.test_shared_devices import bearer, pair, switch, user
+
+    api = seeded
+    amy = await user(api, "Amy")
+    tv = await pair(api, shared_device=True)
+
+    async def play(tokens: dict[str, Any], id: str, minutes: float, of: int, state: str = "playing") -> None:
+        body = {"id": id, "position_ms": int(minutes * MIN), "duration_ms": of * MIN, "state": state}
+        sent = await api.client.post("/api/v1/playback/progress", json=body, headers=bearer(tokens))
+        assert sent.status_code == 204, sent.text
+
+    await play(tv, "lib:catalog:tide", 20, 100)  # the owner, who paired the TV
+    turned = await switch(api, tv, amy["id"])
+    assert turned.status_code == 200, turned.text
+    amy_tv = turned.json()
+    await play(amy_tv, "lib:catalog:harbour", 30, 100)
+    await play(amy_tv, ref(1, 1), 50, 50, state="stopped")  # finished: the next episode is hers to watch
+
+    home = await api.client.get("/api/v1/home", headers=bearer(amy_tv))
+    assert home.status_code == 200, home.text
+    rows = home.json()["rows"]
+    assert [t["id"] for t in rows[0]["tiles"]] == [ref(1, 2), "lib:catalog:harbour"]
+    assert rows[0]["id"] == "continue_watching"
+    # The owner's own Home, signed in elsewhere: their film, nothing of Amy's.
+    assert await listed(api) == ["lib:catalog:tide"]
+
+
+async def test_continue_watching_leads_home_even_after_the_rows_were_reordered(seeded: Api) -> None:
+    api = seeded
+    await report(api, "lib:catalog:tide", 20, of=100)
+    layout = [{"id": "recently_added", "sort": 1}, {"id": "continue_watching", "sort": 500}]
+    assert (await api.put(f"/profiles/{api.profile_id}/home_layout", json={"rows": layout})).status_code == 200
+    rows = (await api.get("/home")).json()["rows"]
+    assert rows[0]["id"] == "continue_watching"
+    # Hidden is still hidden.
+    layout = [{"id": "continue_watching", "hidden": True}]
+    assert (await api.put(f"/profiles/{api.profile_id}/home_layout", json={"rows": layout})).status_code == 200
+    assert "continue_watching" not in [r["id"] for r in (await api.get("/home")).json()["rows"]]

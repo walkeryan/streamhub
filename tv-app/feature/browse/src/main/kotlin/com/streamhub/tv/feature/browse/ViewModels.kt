@@ -94,6 +94,21 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource) : View
     /** Progress changed (the player closed) or the profile did: the rows are read again. */
     fun refresh() { cache.clear(); select(_state.value.tab, force = true) }
 
+    /** The app's refresh count as this model last saw it. It lives with the model, not the screen. */
+    private var seenRefresh: Int? = null
+
+    /**
+     * The app's refresh count is [key]: it goes up when someone else starts watching or the player
+     * closes. The screen can be away when that happens (the "Who's watching?" page, a title page) and
+     * comes back new, but this model stays, with the rows it read for the last person. So the count is
+     * kept here, and any change since this model last saw it reads the rows again.
+     */
+    fun follow(key: Int) {
+        val last = seenRefresh
+        seenRefresh = key
+        if (last != null && last != key) refresh()
+    }
+
     /**
      * Focus moved onto [tile]. The hero follows once focus has rested for [settleMs] (a fast run of
      * presses along a row does not redraw it for every card passed), and its detail (synopsis, cast)
