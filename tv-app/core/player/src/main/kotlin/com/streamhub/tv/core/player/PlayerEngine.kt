@@ -22,7 +22,7 @@ import com.streamhub.tv.core.data.model.PlaybackMode
  * player then takes it over as it is. Main thread, like every ExoPlayer call.
  */
 @OptIn(UnstableApi::class)
-class PlayerEngine(context: Context, handleAudioFocus: Boolean = true) {
+class PlayerEngine(context: Context, handleAudioFocus: Boolean = true, decodeAllAudio: Boolean = false) {
     internal val http: DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(10_000)
@@ -40,7 +40,7 @@ class PlayerEngine(context: Context, handleAudioFocus: Boolean = true) {
         .setRenderersFactory(
             // An FFmpeg audio decoder (if bundled, see README) plays only what the TV's own decoders
             // and passthrough cannot, e.g. DTS. No-op without one.
-            SoftwareAudioRenderersFactory(context)
+            SoftwareAudioRenderersFactory(context, decodeAllAudio)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 // If the TV's preferred decoder fails to start (some boxes list codecs they can't run),
                 // try the next one instead of stopping playback.

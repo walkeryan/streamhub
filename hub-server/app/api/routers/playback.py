@@ -119,6 +119,11 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")
     if body.panes[0].id == body.panes[1].id:
         raise Conflict("Choose two different channels.", code="multiview_same_channel")
+    # A second channel added beside the one being watched: that channel's own stream on this device gives
+    # its connection back first, or the pair would be turned away as source_busy by what it replaces.
+    # Only this device's own stream is touched, so nothing here needs authorizing.
+    for pane in body.panes:
+        await c.proxy.release_replaced(p.profile_id, p.session_id, pane.id)
     descriptors = []
     grants = []
     members = {}

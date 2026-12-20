@@ -64,6 +64,7 @@ object GlassIcons {
     val Retry = icon("retry", strokes = listOf("M20 12a8 8 0 1 1-2.4-5.7", "M20 4v5h-5"))
     val Live = icon("live", strokes = listOf("M7.8 7.8a6 6 0 0 0 0 8.4", "M16.2 7.8a6 6 0 0 1 0 8.4", "M4.9 4.9a10 10 0 0 0 0 14.2", "M19.1 4.9a10 10 0 0 1 0 14.2"), fills = listOf(circle(12f, 12f, 2.2f)))
     /** The channel list: three lines with their bullets. */
+    val TwoChannels = icon("two-up", strokes = listOf(rect(2.5f, 6f, 8.5f, 12f, 2f), rect(13f, 6f, 8.5f, 12f, 2f)))
     val Channels = icon("channels", strokes = listOf("M8.5 6h12", "M8.5 12h12", "M8.5 18h12", "M4 6h.01", "M4 12h.01", "M4 18h.01"))
     /** Buffered rewind / provider archive: back in time. */
     val History = Back
