@@ -174,7 +174,11 @@ private class OkPress {
  *         (`back_minimises`, off by default: Back closes the player). [inPip] shows the picture alone
  */
 @Composable
-fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false) {
+fun PlayerScreen(
+    onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMinimise: (() -> Unit)? = null, inPip: Boolean = false,
+    /** "Two channels" in a live channel's control row: the playing channel and its list go to the two-channel screen. Null: no button. */
+    onTwoChannels: ((MultiviewStart) -> Unit)? = null,
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     val playback = vm.player.state.collectAsStateWithLifecycle()
     val ps by remember(playback) { derivedStateOf { playback.value.indicators() } }
@@ -405,7 +409,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel(), onMi
         val controlsUp = s.overlay == Overlay.Controls && s.numberEntry.isEmpty()
         AnimatedVisibility(controlsUp, enter = fadeIn(tween(150)), exit = fadeOut(tween(220)), modifier = Modifier.fillMaxSize()) {
             val links = ControlsLinks(above = when { s.skipIntroTo != null || s.skipCredits -> skipFocus; s.upNextCard != null -> cardFocus; else -> null })
-            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
+            VodControls(controlsModel(s, playback.value, vm), controlsActions(vm, s, onExit, onMinimise, onTwoChannels), s.controlsFocus, links, timelineFocus, shown = s.controlsShown, chapters = chapters)
         }
         // The skip indicator: the run of Left/Right presses, its total and direction, mid-picture.
         val origin = s.scrubOriginMs
@@ -577,11 +581,12 @@ private fun controlsModel(s: PlayerScreenState, ps: PlayerUiState, vm: PlayerVie
     )
 }
 
-private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: () -> Unit, onMinimise: (() -> Unit)?) = ControlsActions(
+private fun controlsActions(vm: PlayerViewModel, s: PlayerScreenState, onExit: () -> Unit, onMinimise: (() -> Unit)?, onTwoChannels: ((MultiviewStart) -> Unit)?) = ControlsActions(
     onClose = onExit,
     onScrub = vm::scrubBy,
     onLive = vm::goLive.takeIf { s.roomCode == null && s.live },
     onChannels = vm::openMiniList.takeIf { s.roomCode == null && s.live && s.channels.isNotEmpty() },
+    onTwoChannels = twoChannelsStart(s)?.let { start -> onTwoChannels?.let { open -> { open(start) } } },
     onTogglePlay = vm::togglePlayPause,
     onBack10 = { vm.scrubBy(-PlayerKeyMap.SEEK_STEP_MS) },
     onForward30 = { vm.scrubBy(PlayerKeyMap.MEDIA_SEEK_STEP_MS) },
@@ -681,9 +686,19 @@ private fun TrackPickerDialog(vm: PlayerViewModel, picker: TrackPicker, ps: Play
 
 private const val SUBTITLES_OFF = "off"
 
+/**
+ * What "Two channels" opens with, or null where it is not offered: a live channel from a list with
+ * another channel in it, outside a room (a room is one picture for everyone) and outside catch-up.
+ */
+internal fun twoChannelsStart(s: PlayerScreenState): MultiviewStart? {
+    if (!s.live || s.roomCode != null || s.room != null || s.descriptor?.archiveStart != null) return null
+    val playing = s.channels.getOrNull(s.index)?.takeIf { it.id.startsWith("ch:") } ?: return null
+    return MultiviewStart(playing, s.channels).takeIf { pickable(s.channels, listOf(playing, null), 1).isNotEmpty() }
+}
+
 /** Channels in the live control row: compact channel list overlay; focus starts on the playing channel. */
 @Composable
-private fun MiniList(channels: List<Channel>, currentId: String?, onPick: (Channel) -> Unit) {
+internal fun MiniList(channels: List<Channel>, currentId: String?, onPick: (Channel) -> Unit) {
     val t = LocalThemeTokens.current
     val g = glass
     val startIdx = channels.indexOfFirst { it.id == currentId }.coerceAtLeast(0)

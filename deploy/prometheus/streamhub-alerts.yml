@@ -1,0 +1,54 @@
+# Prometheus alert rules for StreamHub. Load with `rule_files:` in prometheus.yml; see deploy/README.md.
+groups:
+  - name: streamhub
+    rules:
+      - alert: StreamHubDown
+        expr: up{job="streamhub"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: StreamHub has not answered a scrape for 5 minutes.
+
+      - alert: StreamHubRestarting
+        expr: changes(streamhub_process_start_time_seconds[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: StreamHub restarted more than twice in 30 minutes.
+
+      - alert: StreamHubSyncFailing
+        expr: streamhub_sync_last_ok == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "The {{ $labels.job }} job for source {{ $labels.source }} has been failing for 30 minutes."
+
+      - alert: StreamHubCatalogStale
+        expr: time() - streamhub_sync_last_success_timestamp_seconds{job="catalog"} > 2 * 86400
+        labels: {severity: warning}
+        annotations:
+          summary: "Source {{ $labels.source }} has had no good catalog sync for 2 days."
+
+      - alert: StreamHubGuideStale
+        expr: time() - streamhub_sync_last_success_timestamp_seconds{job="epg"} > 12 * 3600
+        labels: {severity: warning}
+        annotations:
+          summary: "The guide for source {{ $labels.source }} has not refreshed for 12 hours."
+
+      - alert: StreamHubSourceError
+        expr: streamhub_source_error == 1 and streamhub_source_enabled == 1
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Source {{ $labels.source }} ({{ $labels.type }}) has been in error for an hour."
+
+      - alert: StreamHubRecordingFailed
+        expr: increase(streamhub_recordings_failed_24h[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A recording failed in the last hour.
+
+      - alert: StreamHubStreamsFailing
+        expr: sum by (source) (increase(streamhub_stream_open_failures_total{reason="upstream"}[15m])) >= 5
+        labels: {severity: warning}
+        annotations:
+          summary: "Source {{ $labels.source }} failed to open 5 or more streams in 15 minutes."

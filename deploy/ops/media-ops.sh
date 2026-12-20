@@ -20,6 +20,7 @@ BACKUP_HOUR=${BACKUP_HOUR:-9}          # UTC; the stock image has no tzdata
 BACKUP_SOURCES=${BACKUP_SOURCES:-}
 BACKUP_DEST=${BACKUP_DEST:-}
 BACKUP_KEEP=${BACKUP_KEEP:-7}
+SQLITE3=${SQLITE3:-sqlite3}         # used for consistent copies of live SQLite files
 
 mkdir -p "$STATE_DIR"
 INCIDENTS="$STATE_DIR/incidents.jsonl"
@@ -69,32 +70,60 @@ watchdog_tick() {
     fi
 }
 
+backup_db() { # src dest-dir: a consistent copy of a live SQLite database
+    if command -v "$SQLITE3" >/dev/null 2>&1; then
+        out="$2/$(basename "$1")"
+        rm -f "$out"
+        "$SQLITE3" "$1" "VACUUM INTO '$(printf '%s' "$out" | sed "s/'/''/g")'" 2>/dev/null \
+            && [ "$("$SQLITE3" "$out" 'PRAGMA integrity_check' 2>/dev/null)" = ok ]
+        return
+    fi
+    # Without sqlite3 the live files can only be copied, which can catch a write half-done.
+    unsafe="$unsafe $(basename "$1")"
+    for f in "$1" "$1-wal" "$1-shm"; do
+        [ -f "$f" ] || continue
+        cp -p "$f" "$2/" || return 1
+    done
+}
+
 backup_tick() {
     [ -n "$BACKUP_DEST" ] && [ -n "$BACKUP_SOURCES" ] || return 0
     t=$(now)
     day=$(fmt "$t" %Y-%m-%d)
     [ "$(fmt "$t" %H | sed 's/^0//')" = "$BACKUP_HOUR" ] || return 0
     [ "$(get last_backup_day none)" = "$day" ] && return 0
+    put last_backup_day "$day"
     dest="$BACKUP_DEST/$day"
     mkdir -p "$dest" || { incident backup_failed "cannot create $dest"; return 0; }
-    copied=0
+    copied=0; failed=""; unsafe=""
     for src in $BACKUP_SOURCES; do
         if [ -d "$src" ]; then
-            newest=$(ls -t "$src" 2>/dev/null | head -n 1)
-            [ -n "$newest" ] && cp -p "$src/$newest" "$dest/" && copied=$((copied + 1))
+            # The newest entry: an engine archive, or a folder StreamHub's own backups made.
+            newest=$(ls -t "$src" 2>/dev/null | grep -v -e '\.partial$' -e '^last\.json$' | head -n 1)
+            if [ -n "$newest" ] && cp -Rp "$src/$newest" "$dest/"; then
+                copied=$((copied + 1))
+            else
+                failed="$failed $src"
+            fi
         elif [ -f "$src" ]; then
-            # SQLite in WAL mode: the -wal and -shm files are part of the database.
-            for f in "$src" "$src-wal" "$src-shm"; do
-                [ -f "$f" ] && cp -p "$f" "$dest/" && copied=$((copied + 1))
-            done
+            if backup_db "$src" "$dest"; then copied=$((copied + 1)); else failed="$failed $src"; fi
+        else
+            failed="$failed $src"
         fi
     done
-    put last_backup_day "$day"
-    # Keep the newest BACKUP_KEEP dated folders.
-    ls -1d "$BACKUP_DEST"/20??-??-?? 2>/dev/null | sort | head -n "-$BACKUP_KEEP" | while read -r old; do
-        rm -rf "$old"
-    done
-    incident backup "$copied files to $dest"
+    # Keep the newest BACKUP_KEEP dated folders, but never prune after a failed night.
+    if [ -z "$failed" ]; then
+        ls -1d "$BACKUP_DEST"/20??-??-?? 2>/dev/null | sort | head -n "-$BACKUP_KEEP" | while read -r old; do
+            rm -rf "$old"
+        done
+    fi
+    if [ -n "$failed" ]; then
+        incident backup_failed "$copied copied to $dest; failed:$failed"
+    elif [ -n "$unsafe" ]; then
+        incident backup_unsafe "$copied copied to $dest; live database copied without sqlite3:$unsafe (point BACKUP_SOURCES at StreamHub's backups folder instead)"
+    else
+        incident backup "$copied copied to $dest"
+    fi
 }
 
 tick() { watchdog_tick; backup_tick; }

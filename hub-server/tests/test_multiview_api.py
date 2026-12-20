@@ -110,3 +110,23 @@ async def test_pair_http_revoked_session_stops_reserved_pair(api, monkeypatch):
     assert response.status_code == 403
     assert not api.c.proxy._pairs and api.c.proxy._source_use(source) == 0
     start.assert_not_awaited()
+
+
+async def test_pair_http_frees_this_devices_own_stream_of_each_channel_first(api, monkeypatch):
+    _, request = await fixture_pair(api)
+    order: list[str] = []
+    released = AsyncMock(side_effect=lambda *a, **k: order.append(f"release {a[2]}") or 0)
+    reserve = api.c.proxy.reserve_pair
+
+    async def reserved(*a, **k):
+        order.append("reserve")
+        return await reserve(*a, **k)
+
+    monkeypatch.setattr(api.c.proxy, "release_replaced", released)
+    monkeypatch.setattr(api.c.proxy, "reserve_pair", reserved)
+    r = await api.post("/playback/multiview", json=request)
+    assert r.status_code == 200, r.text
+    # The channel already playing on this device lets go before the two are reserved together.
+    assert order == [f"release {pane['id']}" for pane in request["panes"]] + ["reserve"]
+    assert all(call.args[0] == api.profile_id for call in released.await_args_list)
+    await api.post("/playback/multiview/release", json={"lease_id": r.json()["lease_id"]})

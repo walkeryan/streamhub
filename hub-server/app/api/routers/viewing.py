@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -77,6 +78,8 @@ async def save_scene(body: SaveScene, c: C, p: P) -> dict[str, Any]:
     name = body.name.strip()
     if not name:
         raise ServiceError("Give the scene a name.")
+    # Decoding and re-encoding the picture is CPU work; keep it off the event loop.
+    preview = await asyncio.to_thread(preview_image, body.preview)
     async with c.db.session() as s:
         cursor = await s.scalar(
             select(ViewingCursor).where(ViewingCursor.profile_id == p.profile_id, ViewingCursor.token == body.session)
@@ -93,7 +96,7 @@ async def save_scene(body: SaveScene, c: C, p: P) -> dict[str, Any]:
             variant_id=cursor.variant_id,
             edition_id=cursor.edition_id,
             position_ms=body.position_ms,
-            preview=preview_image(body.preview),
+            preview=preview,
         )
         s.add(row)
         await s.commit()

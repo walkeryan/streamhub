@@ -25,6 +25,8 @@ import com.streamhub.tv.core.data.perf.LaunchTimeline
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MiniPlayerCommand
+import com.streamhub.tv.feature.player.MultiviewHandoff
+import com.streamhub.tv.feature.player.MultiviewStart
 import com.streamhub.tv.feature.player.PlayerScreen
 import com.streamhub.tv.feature.player.PlayerViewModel
 import com.streamhub.tv.feature.player.miniPlayerInfo
@@ -91,7 +93,7 @@ class PlayerActivity : ComponentActivity() {
             val selected by themes.selectedThemeId.collectAsStateWithLifecycle(ThemeRepository.DEFAULT_THEME)
             val inPip by pip.collectAsStateWithLifecycle()
             StreamHubTheme(tokens = themes.tokens(selected)) {
-                PlayerScreen(onExit = ::close, vm = vm, onMinimise = if (pipSupported) ::minimise else null, inPip = inPip)
+                PlayerScreen(onExit = ::close, vm = vm, onMinimise = if (pipSupported) ::minimise else null, inPip = inPip, onTwoChannels = ::openTwoChannels)
             }
         }
         if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { setPictureInPictureParams(pipParams()) }
@@ -230,12 +232,28 @@ class PlayerActivity : ComponentActivity() {
         if (pip.value && !isChangingConfigurations) close()
     }
 
-    /** Stops playback and leaves; a player in a task of its own takes that task with it. */
+    /**
+     * "Two channels": the two-channel screen opens with this channel on the left, and this player closes.
+     * The channel's stream is let go first (the coordinator stops the registered player), so the hub is
+     * not asked for two while this one still holds a connection.
+     */
+    private fun openTwoChannels(start: MultiviewStart) {
+        if (isFinishing || isInPictureInPictureMode) return
+        lifecycleScope.launch {
+            vm.player.stop()
+            coordinator.clearForProfileSwitch()
+            MultiviewHandoff.start = start
+            startActivity(Intent(this@PlayerActivity, MultiviewActivity::class.java))
+            close()
+        }
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         CastReceiver.interactionAt = System.currentTimeMillis()
     }
 
+    /** Stops playback and leaves; a player in a task of its own takes that task with it. */
     private fun close() {
         if (isFinishing) return
         if (isTaskRoot) finishAndRemoveTask() else finish()
