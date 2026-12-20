@@ -37,7 +37,9 @@ class MultiviewScreenshotTest {
         channel(201, "Harbour Sports 1", "Football: Northgate v Eastfield"), channel(202, "Harbour Sports 2", "Football: Lakeside v Ridgeway"),
         channel(203, "Gridiron Live", "Pre-game show"), channel(204, "Field One", "Football: Westbrook v Marlow"), channel(205, "Field Two", "Highlights"),
     )
-    private val pair = MultiviewState(selected = listOf(channels[0], channels[1]), channels = channels, active = true)
+    private val panes = channels.map { PaneTitle(it.id, it.name, it.sourceId) }
+    private val pair = MultiviewState(selected = listOf(panes[0], panes[1]), active = true)
+    private val film = PaneTitle("tmdb:movie:7", "The Long Tide")
     private val actions = MultiviewActions({ _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
     @Composable
@@ -64,7 +66,10 @@ class MultiviewScreenshotTest {
     @Test fun optionsWithMyLayout() = shot("options-my-layout", pair.copy(menu = true, layout = MultiviewLayout.Custom, custom = mine))
     @Test fun switchedFeed() = shot("switched-feed", pair.copy(notice = "Harbour Sports 2 stopped. Now on Field One, the same game."))
     @Test fun options() = shot("options", pair.copy(menu = true))
-    @Test fun choosing() = shot("choose-second", MultiviewState(selected = listOf(channels[0], null), channels = channels, picker = 1))
+    @Test fun optionsForAFilm() = shot("options-film", pair.copy(menu = true, selected = listOf(film, panes[1])))
+    @Test fun choosingInBrowse() = rule.shoot("multiview-choose-banner") {
+        Box(Modifier.background(Color(0xFF14161B)), contentAlignment = Alignment.TopCenter) { SplitPickBanner(MultiviewPick(panes[0])) }
+    }
     @Test fun starting() = shot("starting", pair.copy(active = false, busy = true))
     @Test fun failed() = shot("failed", pair.copy(active = false, failure = multiviewFailure("multiview_capacity")))
 }

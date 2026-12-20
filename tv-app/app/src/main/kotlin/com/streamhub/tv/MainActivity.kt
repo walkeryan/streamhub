@@ -10,11 +10,19 @@ import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.streamhub.tv.feature.player.MultiviewHandoff
+import com.streamhub.tv.feature.player.MultiviewPick
+import com.streamhub.tv.feature.player.MultiviewStart
+import com.streamhub.tv.feature.player.PaneTitle
+import com.streamhub.tv.feature.player.SplitPickBanner
+import com.streamhub.tv.feature.player.cancelledPair
+import com.streamhub.tv.feature.player.pickedPair
 import com.streamhub.tv.core.ui.components.DeviceKind
 import com.streamhub.tv.shell.RootBack
 import com.streamhub.tv.shell.SafeArea
@@ -254,7 +262,52 @@ class MainActivity : ComponentActivity() {
         exitPrompt = null
     }
 
+    /**
+     * Play pressed in the web app or in native browsing. While a picture is being chosen for the split
+     * screen ([MultiviewPick]) the title does not open the player: it opens beside the one that is kept.
+     */
+    private fun play(play: ShellPlay) {
+        val pick = MultiviewHandoff.pick.value
+        if (pick == null) { vm.play(play); return }
+        runOnUiThread {
+            val request = (play as? ShellPlay.Title)?.request
+            when {
+                // A room is one picture for everyone: it is joined as always, and the choice is over.
+                request == null -> { MultiviewHandoff.pick.value = null; vm.play(play) }
+                request.catchupProgrammeId != null || request.rewindAt != null -> splitNote("A programme from earlier cannot share the screen. Choose something else.")
+                else -> {
+                    val pair = pickedPair(pick, PaneTitle(request.id, sourceId = request.sourceId, variantId = request.variantId, startMs = play.startPositionMs))
+                    if (pair == null) splitNote("That is already on. Choose something else to play beside it.") else openSplit(pair)
+                }
+            }
+        }
+    }
+
+    private fun splitNote(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun openSplit(pair: MultiviewStart) {
+        MultiviewHandoff.pick.value = null
+        resetExit()
+        vm.withWebSession {
+            if (isFinishing || isDestroyed) return@withWebSession
+            MultiviewHandoff.start = pair
+            startActivity(Intent(this, MultiviewActivity::class.java))
+        }
+    }
+
+    /** Back from the first screen while a picture is being chosen: back to what was on, the pair or the one title. */
+    private fun cancelSplitPick(pick: MultiviewPick) {
+        val pair = cancelledPair(pick)
+        if (pair != null) openSplit(pair)
+        else {
+            MultiviewHandoff.pick.value = null
+            resetExit()
+            vm.play(ShellPlay.Title(PlaybackRequest(pick.keep.id, sourceId = pick.keep.sourceId, variantId = pick.keep.variantId), pick.keep.startMs))
+        }
+    }
+
     private fun rootBack() {
+        MultiviewHandoff.pick.value?.let { cancelSplitPick(it); return }
         // A phone keeps its place in the background, like any other app; the TV asks for a second press.
         if (rootBackFor(kind) == RootBack.MoveToBack) { resetExit(); moveTaskToBack(true); return }
         if (exitConfirmation.press(SystemClock.elapsedRealtime())) {
@@ -319,7 +372,7 @@ class MainActivity : ComponentActivity() {
                 capabilities = { capabilities },
                 pageAllowed = { val s = vm.session.value?.serverUrl; val url = webView.url; s != null && url != null && mayLoad(s, url) },
                 onCast = ::receiveCast,
-                onPlay = { vm.play(it) },
+                onPlay = ::play,
                 onPrepare = { request -> vm.prepare(request); playerFactory.warm() },
                 onSignedOut = vm::signedOut,
                 onMiniPlayerCommand = PlayerLink::command,
@@ -626,7 +679,7 @@ class MainActivity : ComponentActivity() {
 
     private val castRunner by lazy {
         CastCommandRunner(
-            lifecycleScope, PlayerLink.state, PlayerLink::closeOpenPlayer, { vm.play(it, via = "cast") }, { PlayerLink.castControl },
+            lifecycleScope, PlayerLink.state, PlayerLink::closeOpenPlayer, { MultiviewHandoff.pick.value = null; vm.play(it, via = "cast") }, { PlayerLink.castControl },
             // What Play asks first is asked now, while the open player (a post-play screen included) closes:
             // a load from the phone starts as fast as a local press of Play.
             beforeLoad = { load -> (load as? ShellPlay.Title)?.let { vm.prepare(it.request) }; playerFactory.warm() },
@@ -689,6 +742,8 @@ class MainActivity : ComponentActivity() {
                 ShellScreen.Web -> NativeBrowsing()
             }
             }
+            val pick by MultiviewHandoff.pick.collectAsStateWithLifecycle()
+            pick?.takeIf { screen == ShellScreen.Web }?.let { Box(Modifier.fillMaxSize()) { SplitPickBanner(it, Modifier.align(Alignment.TopCenter)) } }
             ReceiverDialogs()
             PlaybackDialogs()
             val update by updatePrompt.state.collectAsStateWithLifecycle()
@@ -714,7 +769,7 @@ class MainActivity : ComponentActivity() {
         if (nativeBrowseFor(kind, native) != true || over != null) return
         val actions = remember {
             BrowseActions(
-                play = { id, start -> vm.play(ShellPlay.Title(PlaybackRequest(id), start)) },
+                play = { id, start -> play(ShellPlay.Title(PlaybackRequest(id), start)) },
                 openWeb = ::openWebRoute,
                 openTvSettings = vm::openSettings,
                 openPhoneControl = { phoneControlOpen.value = true },
