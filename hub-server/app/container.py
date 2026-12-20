@@ -26,8 +26,9 @@ from app.domain.ports import AdapterContext, Cache
 from app.infra.cache import SqlCache
 from app.infra.crypto import Crypto
 from app.infra.db import Database
-from app.infra.http import make_client
+from app.infra.http import Outbound
 from app.infra.image_cache import ImageCache
+from app.infra.loop_lag import LoopLagMonitor
 from app.infra.settings import AppSettings
 from app.proxy.capture import Capture
 from app.proxy.dvr import DvrManager
@@ -151,11 +152,16 @@ class Container:
     sports_facts: SportsFacts
     public_address: PublicAddress
     http_factory: Any
+    loop_lag: LoopLagMonitor
     capture: Capture | None = None
+    outbound: Outbound | None = None
 
 
 def build_container(settings: AppSettings, http_factory: Any = None, cache: Cache | None = None) -> Container:
-    http_factory = http_factory or (lambda **kw: make_client(**kw))
+    outbound = None
+    if http_factory is None:
+        outbound = Outbound()
+        http_factory = outbound.client
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.db_url)
     crypto = Crypto(settings.resolved_secret_key)
@@ -399,14 +405,28 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         sports_facts=sports_facts,
         public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
         http_factory=http_factory,
+        loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
         capture=capture,
+        outbound=outbound,
     )
+
+
+async def adopt_playback_epochs(c: Container, *, renew: bool = False) -> None:
+    """Use the stored stream-token generation and recovery epoch (new ones with ``renew``).
+
+    Kept in the database so a restart or an update doesn't end everyone's playback; only "Stop
+    all streams" renews them.
+    """
+    generation, epoch = await c.app_settings.playback_epochs(renew=renew)
+    c.tokens.use_generation(generation)
+    c.proxy.recovery_epoch = epoch
 
 
 async def startup(c: Container, *, start_background: bool = True) -> None:
     await c.db.migrate()
     await c.app_settings.load()
     c.proxy.paused = bool(c.app_settings.get("playback_recovery_paused"))
+    await adopt_playback_epochs(c)
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)
     if generated and not c.settings.google_auth_required:
@@ -421,6 +441,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         )
     await c.sync.reset_stuck()
     if start_background:
+        c.loop_lag.start()
         c.proxy.start()
         c.rooms.start()
         c.matchup_art.start()
@@ -434,6 +455,7 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
 
 async def shutdown(c: Container) -> None:
     c.scheduler.shutdown()
+    await c.loop_lag.shutdown()
     await c.analysis.shutdown()
     await c.logos.shutdown()
     await c.rooms.shutdown()
@@ -448,4 +470,6 @@ async def shutdown(c: Container) -> None:
         await c.capture.shutdown()
     await c.sync.wait_idle()
     await c.proxy.shutdown()
+    if c.outbound is not None:
+        await c.outbound.aclose()
     await c.db.dispose()

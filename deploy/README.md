@@ -27,7 +27,7 @@ docker run -d --name streamhub -p 8787:8787 \
   streamhub
 ```
 
-Health: `docker inspect -f '{{.State.Health.Status}}' streamhub` (checks `GET /api/v1/health` every 30 s).
+Health: `docker inspect -f '{{.State.Health.Status}}' streamhub` (checks `GET /api/v1/ready` every 30 s; it answers 503 when the database or the `/config` or `/transcode` folders stop working, and Unraid shows the container as unhealthy). `GET /api/v1/health` still answers 200 with a `degraded` status for people reading it.
 
 Publish (CI does this on pushes to `main` and on version tags):
 
@@ -49,6 +49,7 @@ docker push ghcr.io/walkeryan/streamhub:latest
 | `XAI_API_KEY` | none | Optional. Generated helmet art for football matchup cards (about 6 cents per image). See `docs/SPORTS_MATCHUP_CARDS.md`. |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | Matchup art requests per UTC day. |
 | `SPORTS_FACTS_ENABLED` | `true` | `false` stops the public scoreboard lookups behind the matchup cards. |
+| `LOOP_STALL_WARN_S` | `1.0` | The server logs `event loop blocked ... in <file:line>` when one piece of work holds it longer than this. `GET /api/v1/system/loop` (admin) shows recent lag and the last stall. |
 
 Volumes: `/config` (persistent state, back it up) and `/transcode` (scratch, use tmpfs).
 Optional device: `/dev/dri` for VA-API. The entrypoint adds the app user to the render node's group automatically.
