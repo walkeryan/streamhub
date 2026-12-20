@@ -46,6 +46,8 @@ class PlaybackCoordinator @Inject constructor(
     private val sessions: SessionStore,
     /** Options asked when a title got focus (see [prepare]); Play takes them from here. */
     val prewarm: PlaybackPrewarm,
+    /** Which address video is fetched from; looked up ahead of a press of Play. */
+    private val direct: DirectRoute,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cache = ConcurrentHashMap<String, PlaybackDescriptor>()
@@ -89,7 +91,7 @@ class PlaybackCoordinator @Inject constructor(
      * the Up next card's: what Play would ask first is asked now (see [PlaybackPrewarm]). Nothing that
      * starts a stream or counts a play. False when there is nothing to prepare.
      */
-    fun prepare(request: PlaybackRequest): Boolean = prewarm.prepare(request)
+    fun prepare(request: PlaybackRequest): Boolean { direct.refreshSoon(); return prewarm.prepare(request) }
 
     fun cancelPending() { inFlight?.cancel(); choiceOwner=null }
 
@@ -111,6 +113,7 @@ class PlaybackCoordinator @Inject constructor(
         stop?.invoke()
         cache.clear(); requests.clear(); lastFailed = null
         prewarm.clear()
+        direct.clear()
         if(activeOwner==owner) { activeOwner=null; stopActive=null }
     }
 
@@ -121,6 +124,7 @@ class PlaybackCoordinator @Inject constructor(
             try {
                 val owner=sessions.current().catalogScope()
                 if(expectedOwner != null && expectedOwner != owner) return@launch
+                direct.settle()
                 val result=audioPlaybackAttempt(request, preflight, prewarm::options, api::resolve, {
                     currentCoroutineContext().ensureActive()
                     if(sessions.current().catalogScope()!=owner) throw CancellationException("Profile changed")

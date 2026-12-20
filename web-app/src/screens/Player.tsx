@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { reportPlayerActivity } from '../session/useIdleSignOut'
+import { reportPlayerActivity } from '../session/useIdleTimeout'
 import { createRoom, useChannels } from '../api/hooks'
 import type { Room } from '../api/types'
 import { Button, Chip, ProgressBar } from '../components/ui'

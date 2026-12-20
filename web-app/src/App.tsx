@@ -15,7 +15,7 @@ import { ControllerHint } from './components/PadHints'
 import { FocusGroup } from './nav/Focusable'
 import { PickerSkeleton, ShellSkeleton } from './ds/Skeleton'
 import { useGlobalBack } from './nav/back'
-import { useIdleSignOut } from './session/useIdleSignOut'
+import { useIdleTimeout } from './session/useIdleTimeout'
 import { useViewingAppearance } from './api/viewingPreferences'
 import { bootTheme, useTheme } from './lib/theme'
 import { useOfflineSession } from './components/OfflineEpisodes'
@@ -154,7 +154,7 @@ export function App() {
   }, [current.data, setProfile])
   useTheme(profile?.theme_id)
   useViewingAppearance()
-  useIdleSignOut(me.data === undefined || me.isPlaceholderData ? undefined : shared)
+  useIdleTimeout(me.data === undefined || me.isPlaceholderData ? undefined : shared)
   useGlobalBack()
   // A room link opened signed out returns to the room once signed in.
   useReturnToRoom(!!profile && !googleComplete)
