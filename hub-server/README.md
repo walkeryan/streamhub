@@ -36,7 +36,7 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 | `WEB_DIST` | `/app/web-dist` | built web client |
 | `TRANSCODE_DIR` | `/transcode` if present, else `CONFIG_DIR/transcode` | ffmpeg HLS output |
 | `CORS_ORIGINS` | none | comma separated origins, other than the server's own, allowed to call the API with credentials |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | reverse proxies (addresses or CIDRs) whose `X-Forwarded-For` names the real client; the variable uvicorn reads too |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | reverse proxies (addresses, CIDRs, or the name of a container on the same Docker network) whose `X-Forwarded-For` names the real client; the variable uvicorn reads too |
 | `API_DOCS_ENABLED` | `false` | serve `/api/docs` and `/api/openapi.json`; off unless set, so a public host does not describe its API to whoever asks |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | `text` for dev |
 | `ENABLE_SCHEDULER` | `true` | catalog refresh (5 min tick) + EPG refresh (30 min tick) |
@@ -256,6 +256,9 @@ refuses anyone.
 - List the proxy's address (or its network) in `FORWARDED_ALLOW_IPS`, for example `FORWARDED_ALLOW_IPS=172.18.0.0/16`
   for a proxy on a container network or `127.0.0.1,192.168.1.2` for one on the LAN. Only then is its
   `X-Forwarded-For` read, and only for the hop it appended; a header written by anyone else is ignored.
+- A proxy in a container can be listed by its container name instead (`FORWARDED_ALLOW_IPS=127.0.0.1,cloudflared`):
+  the name is looked up again when the container comes back at another address, which a listed address does not
+  survive.
 - Make sure the proxy appends the client address to `X-Forwarded-For` (most do by default) and does not pass a
   client-supplied value through as the last hop.
 - Do not set `FORWARDED_ALLOW_IPS=*` on a server reachable without the proxy: every client could then name its own

@@ -31,6 +31,19 @@ const VIDEO_CODECS: Record<string, string> = {
 }
 const RANGES: Record<string, string> = { sdr: 'SDR', hdr10: 'HDR10', hlg: 'HLG' }
 
+/** What the title line says of the picture, as the TV player does: HDR when it is, then 4K, 1080p or 720p. */
+export function pictureChips(info: MediaInfo | null | undefined): string[] {
+  const v = info?.video
+  if (!v) return []
+  const chips: string[] = []
+  if (v.dynamic_range && v.dynamic_range !== 'sdr') chips.push('HDR')
+  const w = v.width ?? 0, h = v.height ?? 0
+  if (w >= 3200 || h >= 2000) chips.push('4K')
+  else if (w >= 1800 || h >= 1000) chips.push('1080p')
+  else if (w >= 1200 || h >= 700) chips.push('720p')
+  return chips
+}
+
 export const containerLabel = (name: string): string => CONTAINERS[name] ?? name.toUpperCase()
 export const videoCodecLabel = (name: string): string => VIDEO_CODECS[name] ?? name.toUpperCase()
 

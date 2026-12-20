@@ -1,10 +1,9 @@
 import { useEffect } from 'react'
 import { useSession } from '../store/session'
 import { useProfilePreference } from '../api/profilePreferences'
-import { queryClient } from '../api/queryClient'
 import { nativeCastAvailable, receiverPlayback } from '../player/castNative'
 import { useCastController } from '../cast/controller'
-import { inShell, shellBridge } from '../shell'
+import { shellBridge } from '../shell'
 import { useWho } from '../store/who'
 import { idleExpired, idleSessionId } from './idleClock'
 
@@ -17,13 +16,25 @@ export function reportPlayerActivity(active: boolean) {
   window.dispatchEvent(new Event('sh:playback-activity'))
 }
 
-export function useIdleSignOut(sharedDevice: boolean | undefined) {
+/**
+ * The profile's idle timeout. It only sends a shared TV back to "Who's watching", so the next person
+ * picks their own profile. It never signs a device out: a browser, a phone or a TV that is one person's
+ * own keeps its stored session until that person signs out or the server ends it.
+ */
+export function useIdleTimeout(sharedDevice: boolean | undefined) {
   const { value: minutes, ready } = useIdleMinutes()
   const sid = useSession((s) => idleSessionId(s.access))
   const picked = useWho((s) => s.picked)
   useEffect(() => {
-    if (!sid || sharedDevice === undefined || (sharedDevice && !picked)) return
+    if (!sid || sharedDevice === undefined) return
     const limitKey = 'sh.idle.limit.v1:' + sid
+    if (!sharedDevice) {
+      // Earlier builds kept an idle clock on personal devices too (and signed them out by it).
+      localStorage.removeItem(limitKey)
+      localStorage.removeItem('sh.idle.v1:' + sid)
+      return
+    }
+    if (!picked) return
     const limit = ready ? minutes : (validMinutes(Number(localStorage.getItem(limitKey))) ?? 0)
     if (ready) localStorage.setItem(limitKey, String(limit))
     const key = 'sh.idle.v1:' + sid
@@ -31,7 +42,7 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
       localStorage.removeItem(key)
       return
     }
-    if (sharedDevice) localStorage.setItem(key, String(Date.now()))
+    localStorage.setItem(key, String(Date.now()))
     let last = Number(localStorage.getItem(key)) || Date.now()
     let lastWrite = 0
     let ended = false
@@ -54,23 +65,6 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
         lastWrite = now
       }
     }
-    const signOut = (remote = false) => {
-      const current = useSession.getState()
-      if (ended || idleSessionId(current.access) !== sid) return
-      ended = true
-      if (!remote && current.access) {
-        channel?.postMessage('signed-out')
-        void fetch('/api/v1/auth/sessions/' + encodeURIComponent(sid), {
-          method: 'DELETE',
-          headers: { Authorization: 'Bearer ' + current.access },
-          keepalive: true,
-        }).catch(() => undefined)
-      }
-      localStorage.removeItem(key)
-      localStorage.removeItem(limitKey)
-      queryClient.clear()
-      current.end('Signed out after inactivity. Sign in to continue.')
-    }
     const returnToPicker = (remote = false) => {
       const current = useSession.getState()
       if (ended || idleSessionId(current.access) !== sid) return
@@ -81,10 +75,6 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
       remember(Date.now())
       useWho.getState().reset()
     }
-    // The limit is the profile's and follows it to every device. A TV that is one person's own is not a
-    // browser left open: signing it out would unpair it, so there the limit only starts again. A shared TV
-    // still returns to the picker.
-    const expire = () => sharedDevice ? returnToPicker() : inShell() ? remember(Date.now()) : signOut()
     function expired(now: number) {
       last = Math.max(last, Number(localStorage.getItem(key)) || 0)
       return idleExpired(last, limit, now)
@@ -99,7 +89,7 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
       channel?.postMessage('playing?')
       probe = setTimeout(() => {
         probe = undefined
-        if (!ended && !isPlaying() && expired(Date.now())) expire()
+        if (!ended && !isPlaying() && expired(Date.now())) returnToPicker()
       }, 650)
     }
     function activity(e: Event) {
@@ -108,13 +98,9 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
       if (expired(now)) check()
       else remember(now)
     }
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'sh.session.v1' && e.newValue === null) signOut(true)
-    }
     if (channel)
       channel.onmessage = (e) => {
-        if (e.data === 'signed-out') signOut(true)
-        if (e.data === 'profile-picker' && sharedDevice) returnToPicker(true)
+        if (e.data === 'profile-picker') returnToPicker(true)
         if (e.data === 'playing?' && isPlaying()) remember(Date.now())
       }
     const nativeInput = () => {
@@ -135,7 +121,6 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
     const events = ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart']
     for (const name of events) window.addEventListener(name, activity, { capture: true, passive: true })
     window.addEventListener('sh:playback-activity', check)
-    window.addEventListener('storage', onStorage)
     window.addEventListener('pageshow', nativeInput)
     document.addEventListener('visibilitychange', nativeInput)
     const timer = setInterval(nativeInput, 1500)
@@ -146,7 +131,6 @@ export function useIdleSignOut(sharedDevice: boolean | undefined) {
       channel?.close()
       for (const name of events) window.removeEventListener(name, activity, true)
       window.removeEventListener('sh:playback-activity', check)
-      window.removeEventListener('storage', onStorage)
       window.removeEventListener('pageshow', nativeInput)
       document.removeEventListener('visibilitychange', nativeInput)
     }

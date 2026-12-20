@@ -33,6 +33,8 @@ export function Scrubber(p: {
   marks?: ReadonlyArray<{ type: string; from: number; to: number }>
   /** A scrub preview's address for a place in the title, when the server has previews for it. */
   preview?: ((titleSeconds: number) => string) | null
+  /** Down from the bar, where nothing lies under it: the transport beside it (the TV layout). */
+  onDown?: () => void
 }) {
   const track = useRef<HTMLDivElement>(null)
   // Fractions of the bar: where the pointer rests, and where it is being dragged to.
@@ -53,7 +55,7 @@ export function Scrubber(p: {
     <Focusable focusKey="pb:scrub" role="slider" className="scrub fx-none" disabled={!usable} scroll={false}
       label={p.label ?? (usable ? `Seek. ${text}. Left and right move ten seconds, hold to move faster, OK goes there.` : 'This stream has not supplied a seekable range.')}
       aria={{ valuemin: 0, valuemax: Math.round(p.duration), valuenow: Math.round(ghost ?? p.position), valuetext: ghost !== null ? (p.format ? format(ghost) : `${format(ghost)} of ${format(p.duration)}`) : text, orientation: 'horizontal' }}
-      onArrow={(direction) => { if (direction === 'left' || direction === 'right') { p.onStep(direction === 'left' ? -1 : 1); return false } return true }}
+      onArrow={(direction) => { if (direction === 'left' || direction === 'right') { p.onStep(direction === 'left' ? -1 : 1); return false } if (direction === 'down' && p.onDown) { p.onDown(); return false } return true }}
       onEnter={p.onEnter}>
       <div ref={track} className="scrub-hit" data-testid="scrub-track" data-busy={p.busy} data-dragging={drag !== null} data-position={Math.round(p.position)} data-target={ghost === null ? undefined : Math.round(ghost)}
         // The Focusable's click means OK (play or pause); a click on the bar is a seek, made on release below.

@@ -818,6 +818,13 @@ data class Settings(
     @SerialName("proxy_mode") val proxyMode: String? = null,
 )
 
+/** GET /connections: addresses to try for video before the paired one, and the key a real one answers with. */
+@Serializable
+data class Connections(
+    val direct: List<String> = emptyList(),
+    @SerialName("probe_key") val probeKey: String = "",
+)
+
 /** GET /app/tv: the newest TV build the server can hand out. Every field is defaulted so a partial answer decodes. */
 @Serializable
 data class TvAppRelease(

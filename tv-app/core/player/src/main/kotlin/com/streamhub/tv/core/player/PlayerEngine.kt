@@ -30,7 +30,8 @@ class PlayerEngine(context: Context, handleAudioFocus: Boolean = true) {
         .setUserAgent(StreamHubPlayer.DEFAULT_UA)
 
     private val mediaSources = DefaultMediaSourceFactory(
-        http,
+        // The hub's streams are fetched from its direct address when one has proved itself (DirectRoute).
+        DirectStreamDataSource.Factory(http),
         // A 4K Blu-ray's Dolby Vision this TV has no decoder for plays as the HDR10 picture it carries (DolbyVisionBaseLayer).
         BaseLayerExtractorsFactory(streamExtractors()) { DolbyVisionBaseLayer.deviceDecodes(context, it) },
     ).setLoadErrorHandlingPolicy(RefusalAwareLoadErrorPolicy(6))
