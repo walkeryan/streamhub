@@ -163,7 +163,9 @@ export function Home() {
   const openTitle = () => { seedTitle(active); go(`/title/${encodeURIComponent(active.id)}`) }
   const shown = idx % Math.max(1, hero.length)
   const channel = active.kind === 'channel'
-  const genres = channel ? null : facts?.genres?.length ? facts.genres.slice(0, 2).map(titleCase).join(', ') : active.subtitle
+  // An episode (Continue Watching) says which one it is: "S2 · E4 · Thunder". Its series' genres would say less.
+  const episode = active.kind === 'episode' ? active.subtitle : null
+  const genres = channel || episode ? null : facts?.genres?.length ? facts.genres.slice(0, 2).map(titleCase).join(', ') : active.subtitle
   const synopsis = channel ? active.now_playing?.title : facts?.overview
   const cast = facts?.cast?.map((c) => c.name).filter(Boolean).slice(0, 3).join(', ')
   // The title's clear logo, as its page shows it (the tile's, else the page's once fetched); a channel's logo is its
@@ -187,6 +189,7 @@ export function Home() {
             {channel && active.subtitle ? <span>Channel {active.subtitle}</span> : null}
             {active.year ? <span>{active.year}</span> : null}
             {runtime(facts?.runtime_min) ? <span>{runtime(facts?.runtime_min)}</span> : null}
+            {episode ? <span data-testid="hero-episode">{episode}</span> : null}
             {genres ? <span>{genres}</span> : null}
             {facts?.content_rating ? <span className="home-hero-rating">{facts.content_rating}</span> : null}
             {active.rating ? <span className="home-hero-star"><b>★</b> {active.rating.toFixed(1)}</span> : null}

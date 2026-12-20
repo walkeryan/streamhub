@@ -39,7 +39,9 @@ async def test_runtime_free_watch_resume_and_shelf_visibility(api: Api) -> None:
     await report(position_ms=68_000)
     for hidden in (True, False):
         assert (await api.put("/history/continue-watching", params={"id": REF, "hidden": hidden})).status_code == 204
-        assert bool(await api.c.progress.in_progress(api.profile_id)) is not hidden
+        home = (await api.get("/home")).json()
+        listed = [t["id"] for r in home["rows"] if r["id"] == "continue_watching" for t in r["tiles"]]
+        assert listed == ([] if hidden else [REF])
         assert (await api.c.progress.get(api.profile_id, REF)).position_ms == 68_000
     assert await api.c.progress.get("another-viewer", REF) is None
     assert (await api.get(f"/titles/{REF}")).json()["resume_position_ms"] == 68_000

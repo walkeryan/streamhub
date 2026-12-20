@@ -40,6 +40,7 @@ from app.services.chapter_frames import ChapterFrames
 from app.services.classification import ClassificationStore
 from app.services.classifier import ClassificationJob
 from app.services.content_policy import ContentPolicy
+from app.services.continue_watching import ContinueWatching
 from app.services.disclaimer import DisclaimerService
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
@@ -241,7 +242,18 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         buffer_live_channels=settings.dvr_enabled,
     )
 
-    home = HomeService(catalog, channels, progress, layout, sources, availability, tmdb, playback, watchlist)
+    async def series_copies(show: Any) -> list[Any]:
+        return await catalog.rows_for_tmdb("tv", show.tmdb_id) if show.tmdb_id else [show]
+
+    watching = ContinueWatching(
+        db,
+        stored_children=lambda row: catalog.children_rows(row, fetch=False),
+        copies=series_copies,
+        refresh=catalog.children_rows,
+    )
+    home = HomeService(
+        catalog, channels, progress, layout, sources, availability, tmdb, playback, watchlist, watching=watching
+    )
     playback.content_policy = content_policy
     playback.auth = auth
     streams = StreamRegistry(db)
