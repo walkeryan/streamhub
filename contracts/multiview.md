@@ -37,6 +37,10 @@ and session. Release is idempotent and stops both producers. Startup failure,
 authorization failure, or Stop all streams releases both. Failed process termination
 retains the occupied slots and rejects further playback until cleanup succeeds.
 
+A pane's playlist lists the last 30 seconds (15 segments) rather than an ordinary
+live playlist's 12, and its address stays good while the lease is renewed: a pane
+that failed prepares the same address again; it never resolves alone.
+
 Local buffer recording is not offered for a pair. Ordinary playback and its existing
 DVR authorization remain separate. Production capacity remains unchanged; capacity
 two is covered only by synthetic tests, not a production playback acceptance test.

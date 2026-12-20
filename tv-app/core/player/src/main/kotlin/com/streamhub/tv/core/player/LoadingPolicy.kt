@@ -13,6 +13,12 @@ package com.streamhub.tv.core.player
  */
 internal object LoadingPolicy {
     const val BUFFER_MS = 50_000
+    /**
+     * What a pane of two channels loads ahead. Its playlist lists the last half minute and it has no
+     * timeshift behind it: a player that loaded 50 s ahead and then paused loading came back to ask for
+     * a segment the list had already rolled past. Kept well inside the list, it always asks in time.
+     */
+    const val PANE_BUFFER_MS = 12_000
     const val START_AFTER_MS = 1_500
     const val START_AFTER_STALL_MS = 3_000
 

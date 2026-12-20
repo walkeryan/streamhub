@@ -124,6 +124,12 @@ class StreamHubPlayer(
     private val handleAudioFocus:Boolean=true,
     private val allowLiveReconnect:Boolean=true,
     engine: PlayerEngine? = null,
+    /**
+     * A pane of two channels: its address was given for the pair and cannot be asked for again alone, so
+     * a live failure (fell behind the playlist, a segment gone, the stream ended) is met by preparing the
+     * same address again at the live edge, [MAX_REJOINS] times in a row before it is an error.
+     */
+    private val rejoinInPlace: Boolean = false,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
@@ -164,7 +170,7 @@ class StreamHubPlayer(
             }
             if (playbackState == Player.STATE_ENDED) {
                 if(current?.bufferAvailable == true) _state.value = _state.value.copy(error="Buffered playback ended. Choose Go Live or retry.")
-                else if (current?.live == true && allowLiveReconnect) scheduleReconnect("Stream ended") else if(current?.live==true) _state.value=_state.value.copy(error="Stream ended. Start a new pair.") else report(PlaybackState.STOPPED)
+                else if (current?.live == true && allowLiveReconnect) scheduleReconnect("Stream ended") else if(current?.live==true && rejoinInPlace) scheduleRejoin() else if(current?.live==true) _state.value=_state.value.copy(error="Stream ended. Start a new pair.") else report(PlaybackState.STOPPED)
             }
         }
 
@@ -189,6 +195,8 @@ class StreamHubPlayer(
                 _state.value = _state.value.copy(error="Buffered playback interrupted. Choose Go Live or retry.")
             } else if (d?.live == true && allowLiveReconnect) {
                 scheduleReconnect(error.errorCodeName)
+            } else if (rejoinInPlace && d?.live == true && !isCodecFailure(error.errorCode)) {
+                scheduleRejoin()
             } else if (!allowLiveReconnect) {
                 _state.value = _state.value.copy(error="A pane failed. Start a new pair to retry.")
             } else if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
@@ -358,6 +366,30 @@ class StreamHubPlayer(
             delay(backoff)
             if (current === d) reload(d)
         }
+    }
+
+    /** A pane's own recovery: the same address again, at the live edge. See [rejoinInPlace]. */
+    private fun scheduleRejoin() {
+        val d = current ?: return
+        if (reconnectJob?.isActive == true) return
+        val attempt = _state.value.reconnectAttempt + 1
+        if (attempt > MAX_REJOINS) {
+            _state.value = _state.value.copy(error = "A pane failed. Start a new pair to retry.", reconnectAttempt = 0)
+            return
+        }
+        _state.value = _state.value.copy(reconnectAttempt = attempt)
+        reconnectJob = scope.launch {
+            delay(resumeBackoffMs(attempt))
+            if (current === d) rejoinNow()
+        }
+    }
+
+    /** Joins the live stream being played again at its edge, now: for a screen that saw the picture stop. */
+    fun rejoinNow() {
+        val d = current ?: return
+        if (!d.live) return
+        exoPlayer.seekToDefaultPosition()
+        exoPlayer.prepare()
     }
 
     /**
@@ -565,6 +597,8 @@ class StreamHubPlayer(
         const val MAX_BACKOFF_MS = 30_000L
         /** About two minutes of tries (1, 2, 4, 8, 16, 30, 30, 30 s) before a film's network error stays on screen. */
         const val MAX_RESUMES = 8
+        /** A pane's tries at joining its stream again, in a row, before it gives up to its screen. */
+        const val MAX_REJOINS = 4
         const val DEFAULT_UA = "StreamHub-AndroidTV/1.0 (Media3)"
     }
 }
