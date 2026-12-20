@@ -3975,6 +3975,8 @@ paths:
         '429': { description: Too many probes from this address }
   /health:
     get: { security: [], responses: { '200': { description: ok } } }
+  /ready:
+    get: { security: [], summary: Readiness for Docker and CI (database answers and data folders take writes), responses: { '200': { description: ready }, '503': { description: not ready } } }
   /about:
     get: { security: [], summary: Version + TMDB/JustWatch/MDBList attribution strings, responses: { '200': { description: ok } } }
   /qr:

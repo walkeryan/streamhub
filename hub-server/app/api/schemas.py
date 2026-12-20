@@ -1149,6 +1149,12 @@ class Health(_M):
     db: bool
 
 
+class Ready(_M):
+    status: str  # "ready" | "not_ready"
+    version: str
+    checks: dict[str, bool]
+
+
 class SportsListing(_M):
     id: str
     sport: str
