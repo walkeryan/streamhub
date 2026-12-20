@@ -349,6 +349,9 @@ plays in another app cannot be half of a pair, nor can a programme from earlier 
 its size (Up or Right larger, Down or Left smaller), OK again to the other picture, OK again when done.
 The result is kept as "My layout", and the layout last used is the one the screen opens with.
 
+Each picture's name is drawn beside it (under it where there is room, else above or to the side), never
+over the picture; only the one that fills the screen in picture in picture has its name inside.
+
 Both players decode their own sound (nothing is passed through to a receiver while two play), so the
 one not heard is simply at volume zero and the switch is instant. Giving a pane something else stops
 both and starts the new pair. A live pane in trouble is helped the cheapest way first: it joins its own stream again at the live edge (a

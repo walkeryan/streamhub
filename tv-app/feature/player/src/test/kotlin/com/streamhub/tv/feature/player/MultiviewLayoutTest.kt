@@ -181,6 +181,25 @@ class MultiviewLayoutTest {
         assertTrue(splitPickTitle(MultiviewPick(PaneTitle("ch:tv:1"))).endsWith("the other picture"))
     }
 
+    @Test fun aPicturesNameIsBesideItNotOverIt() {
+        fun LabelSpot.over(r: PaneRect) = x < r.x + r.width && x + width > r.x && y < r.y + r.height && y + height > r.y
+        for (layout in listOf(MultiviewLayout.Equal, MultiviewLayout.Large, MultiviewLayout.Stacked, MultiviewLayout.Diagonal)) {
+            val rects = slotRects(layout, 0, 960f, 540f)
+            for (slot in 0..1) {
+                val spot = labelSpot(rects[slot], rects[1 - slot], 960f, 540f)
+                assertTrue("$layout $slot", !spot.inside && !spot.over(rects[0]) && !spot.over(rects[1]))
+                assertTrue("$layout $slot on screen", spot.x >= 0f && spot.y >= 0f && spot.x + spot.width <= 960f && spot.y + spot.height <= 540f)
+            }
+        }
+        // Side by side: straight under each picture.
+        val (left, _) = slotRects(MultiviewLayout.Equal, 0, 960f, 540f)
+        assertEquals(left.y + left.height + 5f, labelSpot(left, left.copy(x = 500f), 960f, 540f).y, 0.01f)
+        // Picture in picture: the small one's name is above it, off the small picture; the full one has nowhere else.
+        val (full, small) = slotRects(MultiviewLayout.Pip, 0, 960f, 540f)
+        assertTrue(!labelSpot(small, full, 960f, 540f).inside && !labelSpot(small, full, 960f, 540f).over(small))
+        assertTrue(labelSpot(full, small, 960f, 540f).inside)
+    }
+
     @Test fun theRemotesKeys() {
         assertEquals(MultiviewKey.Left, multiviewKey(Key.DirectionLeft))
         assertEquals(MultiviewKey.Right, multiviewKey(Key.DirectionRight))
