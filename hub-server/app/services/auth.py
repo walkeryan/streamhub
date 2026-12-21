@@ -144,6 +144,8 @@ class AuthService:
         self.throttle = LoginThrottle()
         self.content_policy: Any = None
         self.owner_pin: Any = None
+        # The first-run setup window (services/first_run.py): the first tokens anyone gets shut it.
+        self.first_run: Any = None
         self.sessions = SessionsService(db, refresh_ttl)
         self.users = UsersService(db, sessions=self.sessions)
 
@@ -260,6 +262,9 @@ class AuthService:
             attached = await self.sessions.attach(s, session_id, user, row, meta)
             generation, refresh_seq = attached.generation, attached.refresh_seq
             await s.commit()
+        if self.first_run is not None:
+            # Someone is signed in now: nobody else on the home network may claim the server.
+            await self.first_run.close()
         return self._pair(
             profile, user, session_id, generation, owner_auth_time, owner_pin_version, google_subject, refresh_seq
         )

@@ -134,6 +134,9 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "SwitchableUser": ["pin_arrows", "pin_kind"],
         "User": ["pin_arrows", "pin_kind"],
         "Profile": ["pin_arrows", "pin_kind"],
+        "SetupStatus": ["required", "allowed_here"],
+        "SetupAdmin": ["name", "password"],
+        "SetupPublicAddress": ["address", "counted_as_home"],
     }.items():
         actual = getattr(schemas, model).model_json_schema()
         for field in fields:

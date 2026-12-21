@@ -51,7 +51,8 @@ const schemas = {
 
 type Kind = 'plex' | 'jellyfin' | 'xtream' | 'm3u'
 
-export function Sources() {
+/** The Sources page; `embedded`: the setup wizard's step, without the page's header and the streaming services. */
+export function Sources({ embedded = false }: { embedded?: boolean } = {}) {
   const { data, error, isLoading, refetch } = useSources()
   const registry = useServiceRegistry()
   const create = useCreateSource()
@@ -94,8 +95,8 @@ export function Sources() {
   }
 
   return (
-    <div className="page-pad acct-page" data-testid="sources">
-      <PageHeader title="Sources" meta={libs.length ? libs.length : undefined} />
+    <div className={embedded ? 'setup-sources' : 'page-pad acct-page'} data-testid="sources">
+      {!embedded && <PageHeader title="Sources" meta={libs.length ? libs.length : undefined} />}
       <div className="acct-body acct-body-wide">
       <Section title="Connected" label="Connected sources" className="acct-group">
         {error ? <ErrorState error={error} onRetry={() => void refetch()} /> : isLoading ? <Skeleton style={{ height: '5rem' }} /> : libs.length === 0 ? (
@@ -135,7 +136,7 @@ export function Sources() {
         </FocusGroup>
       </Section>
 
-      <Section title="Streaming services" meta={svcSources.length ? `${svcSources.length} on` : undefined} className="acct-group">
+      {!embedded && <Section title="Streaming services" meta={svcSources.length ? `${svcSources.length} on` : undefined} className="acct-group">
         <p className="acct-note">Turn on the services you subscribe to. Titles you can watch there are labelled “Open in app” and open the service for you.</p>
         <FocusGroup focusKey="src:svc" className="svc-grid">
           {SERVICES.map((svc) => {
@@ -151,7 +152,7 @@ export function Sources() {
             )
           })}
         </FocusGroup>
-      </Section>
+      </Section>}
       </div>
 
       <Modal open={adding === 'plex'} onClose={() => setAdding(null)} title="Link Plex" firstFocusKey="plex:close" variant="sheet"><PlexLink onDone={() => setAdding(null)} /></Modal>

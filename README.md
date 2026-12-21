@@ -166,11 +166,26 @@ The TV app is installed with `adb`. Build it or download the debug APK from the 
 
 ## First run
 
-1. Open `http://<server>:8787`. If you did not set `ADMIN_PASSWORD`, create the admin password now.
+If you did not set `ADMIN_PASSWORD`, a new server opens on a setup wizard instead of the sign-in screen:
+
+1. Open `http://<server>:8787` **from a device on your home network**, by the server's home address
+   (for example `http://192.168.1.10:8787`). Choose the owner's name and password (at least 10 characters,
+   not a commonly used one). You are signed in with them straight away.
 2. Accept the legal notice. It is shown before the first IPTV or M3U source can be added.
-3. Add sources: Plex (PIN sign-in), Jellyfin (Quick Connect or password), Xtream, or M3U with XMLTV.
-4. Optional: add a TMDB API key under Settings for artwork and metadata.
-5. Pair the TV: open the TV app, note the pairing code it shows, and approve that code from the web UI (device-code pairing).
+3. Add a source: Plex (PIN sign-in), Jellyfin (Quick Connect or password), Xtream, or M3U with XMLTV. Each
+   added source has a button that tests its connection. You can skip this and add sources later under Sources.
+4. Public address: the wizard shows the internet address the server sees for your home. Turn on "count it as
+   home" only if your TVs reach StreamHub through a tunnel or a public reverse proxy rather than its home address.
+5. Pair the TV: open the TV app, enter the server's address, and type the code the TV shows into the wizard
+   (device-code pairing). You can also do this later from Connect a TV.
+
+Only the first person to finish step 1 becomes the owner, and only from the home network: a request from the
+internet, or through a reverse proxy the server does not trust (see `FORWARDED_ALLOW_IPS`), is turned away.
+Setup closes for good once the owner exists, or as soon as anyone signs in with the generated admin password.
+For a headless setup, that password is still printed once in the container log on first boot
+(`docker logs streamhub | grep "Generated admin password"`). A server with `ADMIN_PASSWORD` set, or with
+`GOOGLE_AUTH_REQUIRED=true`, never shows the wizard: sign in as before, then add sources and pair the TV
+from Sources and Connect a TV. Optional: add a TMDB API key under Settings for artwork and metadata.
 
 ## Legal
 

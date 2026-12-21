@@ -29,6 +29,7 @@ from app.api.routers import (
     requests,
     room_tools,
     rooms,
+    setup,
     sources,
     system,
     users,
@@ -189,6 +190,7 @@ def create_app(
 
     for r in (
         auth.router,
+        setup.router,
         owner_pin.router,
         sources.router,
         catalog.router,

@@ -170,6 +170,21 @@ class InviteAccept(_M):
     password: str = Field(default="", max_length=256, repr=False)
 
 
+class SetupStatus(_M):
+    required: bool = Field(description="a fresh server: no owner password chosen, nobody signed in")
+    allowed_here: bool = Field(description="this browser may finish it: it is on the home network")
+
+
+class SetupAdmin(_M):
+    name: str = Field(max_length=64)
+    password: str = Field(max_length=256, repr=False)
+
+
+class SetupPublicAddress(_M):
+    address: str | None = Field(description="the household's internet address as just looked up, or null")
+    counted_as_home: bool = Field(description="the home_public_address setting")
+
+
 class SetupLink(_M):
     url: str = Field(description="/invite/<token>; the token is never shown again")
     expires_at: datetime

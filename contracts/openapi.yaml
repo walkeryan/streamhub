@@ -910,6 +910,24 @@ components:
         access_token: {type: string}
         refresh_token: {type: string}
         profile: { $ref: '#/components/schemas/Profile' }
+    SetupStatus:
+      type: object
+      required: [required, allowed_here]
+      properties:
+        required: {type: boolean, description: "A fresh server: no owner password chosen and nobody signed in yet"}
+        allowed_here: {type: boolean, description: "This client may finish setup: it is on the home network"}
+    SetupAdmin:
+      type: object
+      required: [name, password]
+      properties:
+        name: {type: string, maxLength: 64, description: "The owner's display name, 1 to 40 characters once trimmed"}
+        password: {type: string, maxLength: 256, writeOnly: true}
+    SetupPublicAddress:
+      type: object
+      required: [address, counted_as_home]
+      properties:
+        address: {type: string, nullable: true, description: "The household's internet address as just looked up; null if no lookup has ever answered"}
+        counted_as_home: {type: boolean, description: "The home_public_address setting"}
     PendingOwnerLogin:
       type: object
       required: [owner_pin_required, pending_token, profile]
@@ -3116,6 +3134,57 @@ paths:
         403 invite_invalid for any link that cannot be used.
       requestBody: { content: { application/json: { schema: { type: object, required: [token, username, password], properties: { token: {type: string, maxLength: 64}, username: {type: string, maxLength: 64}, password: {type: string, maxLength: 256, writeOnly: true} } } } } }
       responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokens' } } } } }
+  /setup:
+    get:
+      security: []
+      tags: [setup]
+      summary: Whether the web app shows the first-run setup wizard instead of the sign-in screen
+      description: >-
+        required is true on a fresh install whose owner has not chosen a password yet: the server was
+        first started without ADMIN_PASSWORD (and without GOOGLE_AUTH_REQUIRED), and nobody has been
+        issued a session since. It never becomes true again once false. allowed_here says whether this
+        client may finish it, which is to say whether it is on the home network. Not cached (no-store).
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetupStatus' }
+  /setup/admin:
+    post:
+      security: []
+      tags: [setup]
+      summary: Choose the owner's name and password on a fresh install, once, and be signed in as the owner
+      description: >-
+        Only while GET /setup says required, and only from the home network (403 home_network_only, judged
+        before anything else). The first claim wins: of two sent at once exactly one succeeds, and every
+        later one, like any after someone has signed in, answers 409 setup_closed. The password follows the
+        usernames-and-passwords rules (at least 10 characters, not one of the most common: 400
+        weak_password); the name is 1 to 40 characters (400 invalid_name). A refusal spends nothing. The
+        password generated at first boot and shown in the log stops working.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetupAdmin' }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokens' } } } }
+        '400': { description: "weak_password or invalid_name" }
+        '403': { description: "home_network_only" }
+        '409': { description: "setup_closed" }
+  /setup/public-address:
+    get:
+      tags: [setup]
+      summary: The household's internet address, looked up now, for the setup wizard
+      description: >-
+        system.manage. Looks the address up as the home_public_address setting would (two independent
+        lookups, the last address found kept when both fail) and says whether that setting is on.
+        Looking it up changes nothing; PATCH /settings home_public_address switches it.
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetupPublicAddress' }
   /auth/refresh:
     post: { security: [], summary: "Exchange a refresh token for a new pair; refresh tokens rotate", description: "Every refresh answers a new refresh token and makes the presented one the previous one. The previous one is still honoured for 60 seconds (two tabs, or a retried request, refreshing at once) and answers the current pair without rotating again. A token older than that being presented means a copy is being replayed: the session is revoked (401 session_revoked) for whoever holds it, and the device signs in again. A client stores the new refresh token before it uses the new access token.", requestBody: { content: { application/json: { schema: { type: object, properties: { refresh_token: {type: string} } } } } }, responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokens' } } } } } }
   /auth/player-token:

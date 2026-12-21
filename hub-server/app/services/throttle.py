@@ -135,6 +135,7 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "device_lookup": (30, 60),
     "invite": (20, 60),
     "password": (30, 60),
+    "setup": (60, 60),
     "profiles": (60, 60),
     "qr": (60, 60),
     "direct_probe": (60, 60),

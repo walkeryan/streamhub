@@ -24,6 +24,9 @@ import { useReturnToRoom } from './room/returnToRoom'
 import { useWho } from './store/who'
 import { AwayFromHome, DisclaimerGate } from './screens/Gate'
 import { LoginGate } from './screens/GoogleLogin'
+import { FirstRunSetup, SetupSteps } from './screens/Setup'
+import { useSetupStatus } from './api/setup'
+import { useSetupProgress } from './store/setup'
 import { InviteLanding } from './screens/Invite'
 import { Home } from './screens/Home'
 import { Search } from './screens/Search'
@@ -129,6 +132,10 @@ export function App() {
   const location = useLocation()
   const navigate = useNavigate()
   const invite = matchPath('/invite/:token', location.pathname)?.params.token
+  // A fresh server asks for its owner instead of a sign-in; the wizard's later steps follow that owner's sign-in.
+  const setupStatus = useSetupStatus(!profile && !googleComplete && invite === undefined)
+  const setupProgress = useSetupProgress((s) => s.progress)
+  const settingUp = !!profile && setupProgress?.profileId === profile.id
   // The TV app's native menu asks for "Who's watching?" with `?who=1`.
   useEffect(() => {
     if (!profile || new URLSearchParams(location.search).get('who') !== '1') return
@@ -162,6 +169,8 @@ export function App() {
   let body
   // An invitation is answered before anything else, whoever is or is not signed in.
   if (invite !== undefined && !googleComplete) body = <InviteLanding token={invite} />
+  else if (!profile && !googleComplete && setupStatus.isPending) body = <main className="auth-screen"><p className="acct-note">Loading sign-in…</p></main>
+  else if (!profile && !googleComplete && setupStatus.data && setupStatus.data.required) body = <FirstRunSetup status={setupStatus.data} />
   else if (!profile || googleComplete) body = <LoginGate />
   // Away from home without remote.access the server answers nothing else: say so in one place.
   else if (away) body = <AwayFromHome name={profile.name} onSignOut={signOut} />
@@ -179,6 +188,7 @@ export function App() {
   else if (disclaimer.data && profile.disclaimer_accepted_version !== disclaimer.data.version) {
     body = <DisclaimerGate onAccepted={() => setProfile({ ...profile, disclaimer_accepted_version: disclaimer.data!.version })} />
   } else if (disclaimer.isLoading) body = <ShellSkeleton />
+  else if (settingUp) body = <SetupSteps />
   else {
     body = (
       <Suspense fallback={null}>
