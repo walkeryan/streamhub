@@ -33,6 +33,8 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 51
         versionName = "1.12.2"
+        // On-device tests (src/androidTest): ./gradlew :app:connectedDebugAndroidTest with a TV or emulator attached.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -109,6 +111,10 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.compose.bom))

@@ -375,8 +375,10 @@ The native screens (pairing, the player's overlays, TV settings) use the theme l
 
 ## What is stubbed / known gaps
 
-- Built and unit-tested only (JVM tests; the web side with Playwright against a fake bridge). The shell
-  has not been run on a TV or an emulator yet. What most needs a device: the computed layout width
+- Unit-tested on the JVM (the web side with Playwright against a fake bridge), plus a few on-device
+  tests that CI runs on an Android TV emulator (`app/src/androidTest`: the app opens, reads its decoders,
+  plays an H.264 and an HEVC file to the end). [docs/TV-DEVICE-TESTS.md](../docs/TV-DEVICE-TESTS.md) is
+  the checklist for a real TV. What most needs a device: the computed layout width
   (1920) on the TV's own WebView, D-pad and Select reaching the page, Back on the home screen leaving
   the app, the session seed on first start (new pairing and the upgrade from 1.1.x), and a film played
   for longer than an access token lives (the token request round trip while the player is in front).
