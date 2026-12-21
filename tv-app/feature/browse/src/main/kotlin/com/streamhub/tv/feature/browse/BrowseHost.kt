@@ -39,6 +39,8 @@ sealed interface Dest {
     data object Live : Dest { override val key = "live" }
     data object Sports : Dest { override val key = "sports" }
     data object Recordings : Dest { override val key = "recordings" }
+    /** Settings, opened at [section] (a [com.streamhub.tv.feature.browse.settings.SettingsSection] key; null: Profile). */
+    data class Settings(val section: String? = null) : Dest { override val key = "settings:${section.orEmpty()}" }
 }
 
 /** What native browsing hands back to the shell. */
@@ -64,6 +66,14 @@ class BrowseActions(
      * player. The shell wires it; without it only the id plays.
      */
     val playRequest: (request: com.streamhub.tv.core.data.model.PlaybackRequest, startPositionMs: Long?) -> Unit = { r, pos -> play(r.id, pos) },
+    /** Native "Who's watching?" over browsing (a shared TV); null opens the web app's picker. */
+    val openSwitchProfile: (() -> Unit)? = null,
+    /** Signs this TV out (Devices: revoking this TV; Profile: "Sign out to switch profile"). */
+    val signOut: () -> Unit = {},
+    /** Settings changed the profile natively (name, theme, languages): the hidden web app reads it again. */
+    val profileChanged: () -> Unit = {},
+    /** Settings → This TV: the shell's own TV settings (server, native browsing, updates), drawn in the pane. */
+    val thisTv: (@Composable () -> Unit)? = null,
 )
 
 /** Who is browsing and what they may use (GET /auth/me permissions), for the menu. */
@@ -187,6 +197,9 @@ fun BrowseHost(
                     onChannel = { actions.play(it, null) },
                     active = !menuOpen,
                 )
+                is Dest.Settings -> com.streamhub.tv.feature.browse.settings.SettingsScreen(
+                    com.streamhub.tv.feature.browse.settings.SettingsSection.of(current.section), access, actions, memory, active = !menuOpen,
+                )
                 Dest.Live -> {
                     val backend = preview ?: NoPreview
                     LiveScreen(
@@ -227,6 +240,7 @@ fun BrowseHost(
                     is MenuTarget.Web -> actions.openWeb(target.route)
                     MenuTarget.TvSettings -> actions.openTvSettings()
                     MenuTarget.PhoneControl -> actions.openPhoneControl()
+                    MenuTarget.SwitchProfile -> actions.openSwitchProfile?.invoke() ?: actions.openWeb("/?who=1")
                 }
             },
         )
