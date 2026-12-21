@@ -46,6 +46,14 @@ private val Context.shellPrefs: DataStore<Preferences> by preferencesDataStore("
  */
 fun nativeBrowseOn(stored: Boolean?, explicit: Boolean): Boolean = if (explicit && stored != null) stored else true
 
+/**
+ * Whether phones may control this TV for a person. On unless that person turned it off here: a phone
+ * still has to be allowed on the TV the first time it connects. Up to 1.13.0 the value was stored off
+ * the first time it was read, so a stored value alone is no choice; from 1.13.1 a change made in
+ * "Phone control" is marked as one ([explicit]) and only that is respected.
+ */
+fun phoneControlOn(stored: Boolean?, explicit: Boolean): Boolean = if (explicit && stored != null) stored else true
+
 /** The shell's own settings: native browsing, and per person whether phones may control this TV. */
 @Singleton
 class ShellPrefs @Inject constructor(@ApplicationContext private val context: Context) {
@@ -53,6 +61,8 @@ class ShellPrefs @Inject constructor(@ApplicationContext private val context: Co
     /** Set when the person changes native browsing in TV settings (1.8 on). */
     private val nativeChosenKey = booleanPreferencesKey("native_browse_chosen")
     private fun phoneKey(profile: String) = booleanPreferencesKey("phone_control.$profile")
+    /** Set when the person changes phone control on this TV (1.13.1 on). */
+    private fun phoneChosenKey(profile: String) = booleanPreferencesKey("phone_control_chosen.$profile")
 
     /** Native browsing on or off (see [nativeBrowseOn]). */
     val nativeBrowse: Flow<Boolean> = context.shellPrefs.data
@@ -62,9 +72,10 @@ class ShellPrefs @Inject constructor(@ApplicationContext private val context: Co
     /** The person's own choice, from TV settings. */
     suspend fun setNativeBrowse(on: Boolean) { context.shellPrefs.edit { it[nativeKey] = on; it[nativeChosenKey] = true } }
 
-    /** Null until set for [profile] on this TV (the web app's own choice is taken over then). */
-    fun phoneControl(profile: String): Flow<Boolean?> = context.shellPrefs.data.map { it[phoneKey(profile)] }
-    suspend fun setPhoneControl(profile: String, on: Boolean) { context.shellPrefs.edit { it[phoneKey(profile)] = on } }
+    /** Phone control for [profile] on this TV (see [phoneControlOn]). */
+    fun phoneControl(profile: String): Flow<Boolean> = context.shellPrefs.data.map { phoneControlOn(it[phoneKey(profile)], it[phoneChosenKey(profile)] == true) }
+    /** The person's own choice, from "Phone control". */
+    suspend fun setPhoneControl(profile: String, on: Boolean) { context.shellPrefs.edit { it[phoneKey(profile)] = on; it[phoneChosenKey(profile)] = true } }
 }
 
 /** Native browsing's link to the rest of the app: the setting, who is browsing, My List, phone control. */
@@ -94,7 +105,7 @@ class NativeBrowseViewModel @Inject constructor(
         BrowseAccess(name = p?.name ?: "Profile", avatar = p?.avatar, permissions = permissions, admin = p?.isAdmin == true, shared = m.sharedDevice, liveTv = liveTv, owner = (m as? MeState.Known)?.me?.role?.id == "owner")
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BrowseAccess("Profile"))
 
-    /** Phone control for the current person: null while unknown (not yet set on this TV). */
+    /** Phone control for the current person: null until it has been read (no one signed in, or just switched). */
     val phoneControl = MutableStateFlow<Boolean?>(null)
 
     init {

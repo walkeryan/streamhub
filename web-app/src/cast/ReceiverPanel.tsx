@@ -11,7 +11,7 @@ type Receipt = { session: string; seq: number; error?: string }
 export function ReceiverPanel({ profile }: { profile: string }) {
   const preference = 'sh.cast.receiver:' + profile
   const receiptKey = preference + ':ack'
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(preference) === 'on')
+  const [enabled, setEnabled] = useState(() => localStorage.getItem(preference) !== 'off') // On unless turned off here: a phone is still asked about on the TV.
   const menu = useCastPanelUi((state) => state.open)
   const closeMenu = useCastPanelUi((state) => state.close)
   const [info, setInfo] = useState<ReceiverSync | null>(null)

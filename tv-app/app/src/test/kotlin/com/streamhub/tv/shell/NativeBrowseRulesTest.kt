@@ -49,4 +49,12 @@ class NativeBrowseRulesTest {
         // While the web app asks to stay in front ("Who's watching?") Back stays there.
         assertFalse(overlayDone(overlay.copy(attention = "who"), BackOutcome.Exit, "/"))
     }
+
+    @Test fun phoneControlIsOnUnlessThePersonTurnedItOffHere() {
+        assertTrue(phoneControlOn(stored = null, explicit = false))
+        // A value stored before 1.13.1 was written without anyone choosing it.
+        assertTrue(phoneControlOn(stored = false, explicit = false))
+        assertTrue(phoneControlOn(stored = true, explicit = true))
+        org.junit.Assert.assertFalse(phoneControlOn(stored = false, explicit = true))
+    }
 }

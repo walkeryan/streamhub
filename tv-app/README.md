@@ -353,6 +353,9 @@ receiver loop (`/cast/receiver/sync`, `/cast/receiver/decision`) itself, the web
 `ReceiverPanel` stands down (bridge `castReceiverNative()`), and the pending-phone prompt and phone
 control settings are native dialogs (`shell/ReceiverDialogs.kt`). Commands go through
 `CastCommandRunner`, the same code the bridge's `castCommand` uses.
+Phone control is on for every person unless they turn it off on that TV (`phoneControlOn` in
+`shell/NativeBrowse.kt`; the web receiver does the same when native browsing is off). A phone is
+still asked about on the TV the first time it connects.
 
 Screenshots for review: `./gradlew :feature:browse:testDebugUnitTest --tests '*BrowseScreenshotTest*'
 -Pstreamhub.screenshots=<dir>`.
