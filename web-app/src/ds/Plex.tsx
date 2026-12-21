@@ -93,7 +93,7 @@ export function AmbientBackdrop({ art, seed, className, steady }: {
   const hue = hueOf(seed || 'StreamHub')
   const style = { '--px-tint': color ?? `hsl(${hue} 70% 42%)`, '--px-tint-2': `hsl(${(hue + 150) % 360} 70% 38%)` } as CSSProperties
   return <div className={cn('px-ambient', className)} style={style} aria-hidden="true">
-    {art && <SafeImg key={art} className="px-ambient-art" src={art} alt="" decoding="async" reveal fallback={null} />}
+    {art && <SafeImg key={art} className="px-ambient-art" src={art} alt="" loading="eager" decoding="async" reveal fallback={null} />}
   </div>
 }
 

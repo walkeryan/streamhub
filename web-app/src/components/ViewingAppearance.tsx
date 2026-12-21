@@ -4,6 +4,7 @@ import { readingSizes, useReadingSize, artSizes, captionBackgrounds, captionColo
 import { GlassPanel, SectionHeader } from '../ds'
 import { Focusable, FocusGroup } from '../nav/Focusable'
 import { Button } from './ui'
+import { SafeImg } from './SafeImg'
 
 /**
  * One choice among a few, as chips. Chip itself is a toggle button with no disabled state; these are radios
@@ -61,7 +62,7 @@ export function ViewingAppearance() {
       <p className="acct-note">How large posters are drawn on shelves and in grids. It follows this profile to every device.</p>
       <Choices label="Box art size" items={artSizes} value={art.value} disabled={!art.ready} change={art.update} />
       <div className="appearance-poster-preview" data-size={art.value} data-testid="poster-preview" aria-hidden="true">
-        {poster?.poster && <img src={poster.poster} alt="" />}
+        <SafeImg src={poster?.poster} art="poster" alt="" fallback={null} />
       </div>
       {art.error && <PreferenceError scope="art" error={art.error} retry={art.retry} />}
     </GlassPanel>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseLiveOption, liveChoice, searchLive, navTo } from './helpers'
+import { chooseLiveOption, liveChoice, searchLive, navTo, mouseMovesFocus } from './helpers'
 
 // The guide under Live TV's compact header: a grid that fills the window, scrolls inside itself and loads
 // channels and hours as it goes, with the focused programme described beside the header.
@@ -104,6 +104,7 @@ test.describe('on a 1600 by 830 window', () => {
     await expect(info(page)).toContainText(/\d+:\d\d [AP]M to \d+:\d\d [AP]M · /)
     await expect(info(page)).toContainText('Fixture programme.')
     // A channel alone: what it has on now, and the same actions.
+    await mouseMovesFocus(page)
     await page.getByTestId('guide').getByRole('button', { name: '3 Cinema Classics', exact: true }).hover()
     await expect(info(page)).toContainText('3 Cinema Classics')
     await expect(info(page).getByRole('heading')).toHaveText(await nowCells(page).nth(2).locator('.truncate').first().innerText())
@@ -152,6 +153,7 @@ test.describe('on a 1600 by 830 window', () => {
     await expect(page.getByRole('button', { name: chosen, exact: true })).toHaveAttribute('data-tab-current', 'true')
 
     // Up from the first row leaves the grid for the header's groups; Down comes back to the same cell.
+    await mouseMovesFocus(page)
     await page.getByRole('button', { name: chosen, exact: true }).hover()
     for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowUp')
     expect(await focusedRow(page)).toBe(0)
@@ -272,6 +274,7 @@ test.describe('on a 1600 by 830 window', () => {
     // Search is an icon that opens a field, stays while it holds text, and clears with one small ×.
     await searchLive(page, 'Metro')
     await expect(page.getByText('1 channel', { exact: true })).toBeVisible()
+    await mouseMovesFocus(page)
     await page.getByTestId('guide').getByRole('button', { name: '2 Metro Sports 1', exact: true }).hover()
     await expect(page.getByLabel('Search channels or number')).toHaveValue('Metro')
     const clear = page.getByRole('button', { name: 'Clear search', exact: true })

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signIn } from './helpers'
+import { signIn, mouseMovesFocus } from './helpers'
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -50,6 +50,7 @@ test('local window scrubs with arrows alone, Go Live retains lease, exit release
   const controls = page.getByTestId('local-buffer-controls')
   await expect(controls).toContainText('1:00 available')
   const slider = controls.getByRole('slider', { name: 'Rewind watched channel' })
+  await mouseMovesFocus(page)
   await slider.hover()
   await expect(slider).toHaveAttribute('data-focused', 'true')
   await page.keyboard.press('ArrowLeft')

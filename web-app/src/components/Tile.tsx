@@ -79,7 +79,7 @@ export const MediaTile = memo(function MediaTile(p: {
     >
       {({ focused }) => (<>
         <div data-focused={focused} data-title={noArt || p.titleAlways ? 'always' : undefined} className={cn('tile', p.captionBelow && 'tile-poster')} style={p.captionBelow ? undefined : { position: 'absolute', inset: 0, borderRadius: 'inherit' }}>
-          <SafeImg className="art" src={art} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
+          <SafeImg className="art" src={art} art={art === p.tile.poster ? 'poster' : 'backdrop'} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
           {!p.captionBelow && <div className="cap" data-meta={p.meta ? true : undefined}>
             <span className="clamp2 cap-title">{p.tile.title}{p.tile.year ? ` (${p.tile.year})` : ''}</span>
             {p.meta && <small className="cap-meta truncate" data-testid="tile-meta">{p.meta}</small>}

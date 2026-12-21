@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router'
 import './styles/base.css'
 import './styles/fonts.css'
 import { App } from './App'
+import { AppCrash, ErrorBoundary } from './components/ErrorBoundary'
 import { queryClient } from './api/queryClient'
 import { restoreQueries } from './api/persistence'
 import { prefetchHome } from './api/hooks'
@@ -32,7 +33,10 @@ async function boot() {
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          {/* The net under every screen's own (App.tsx): one error while drawing never leaves a blank page. */}
+          <ErrorBoundary fallback={(crash) => <AppCrash crash={crash} />}>
+            <App />
+          </ErrorBoundary>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>,
