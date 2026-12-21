@@ -25,7 +25,7 @@ def resolver():
         )
     )
     r._progress = SimpleNamespace(source_preference=AsyncMock(return_value=None))
-    r._catalog = SimpleNamespace(preferred_languages=AsyncMock(return_value=["eng"]))
+    r._catalog = SimpleNamespace(audio_languages=AsyncMock(return_value=["eng"]))
     return r
 
 
@@ -113,7 +113,7 @@ async def test_series_checks_episode_audio():
 
 async def test_all_languages_keeps_unknown_option():
     r = resolver()
-    r._catalog.preferred_languages.return_value = []
+    r._catalog.audio_languages.return_value = []
     unknown = row("en")
     assert await r._select_audio("p", [unknown], None, False, hub_id="tmdb:movie:140607") == (unknown, None)
     assert not (await r._audio_options("p", [unknown]))[0]["audio_verified"]

@@ -121,3 +121,30 @@ async def test_programme_options_preserve_feed_ownership_and_catchup_consent(api
         await api.post("/playback/resolve", json={"id": foreign_id, "variant_id": hub, "allow_unverified_audio": True})
     ).status_code == 404
     assert (await api.client.get("/api/v1/playback/options", params={"id": hub})).status_code == 401
+
+
+async def test_a_profile_with_no_language_hears_the_owners(api):
+    # A guest who never chose a language was handed whichever track a file marked as its default,
+    # which for one provider's film was Arabic. The owner's language is the household's.
+    _, hub, _ = await live_fixture(api)
+    created = await api.post("/profiles", json={"name": "Guest"})
+    assert created.status_code == 201, created.text
+    guest = created.json()["id"]
+    assert await api.c.catalog.preferred_languages(guest, None) == []  # browsing still shows everything
+    assert await api.c.catalog.audio_languages(guest) == ["eng"]
+    tokens = await api.c.auth.issue(await api.c.auth.get_profile(guest))
+    signed_in = {"Authorization": f"Bearer {tokens['access_token']}"}
+    played = await api.post("/playback/resolve", json={"id": hub, "client": "web"}, headers=signed_in)
+    assert played.status_code == 200, played.text
+    assert played.json()["preferred_audio_languages"] == ["eng"]
+    # Their own choice wins once they make one, and an owner with none leaves everyone on the file's default.
+    async with api.c.db.session() as session:
+        (await session.get(Profile, guest)).languages = ["fra"]
+        await session.commit()
+    assert await api.c.catalog.audio_languages(guest) == ["fra"]
+    async with api.c.db.session() as session:
+        (await session.get(Profile, guest)).languages = []
+        (await session.get(Profile, api.profile_id)).languages = []
+        await session.commit()
+    assert await api.c.catalog.audio_languages(guest) == []
+    assert await api.c.catalog.audio_languages(api.profile_id) == []
