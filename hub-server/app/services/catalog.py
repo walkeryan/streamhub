@@ -191,6 +191,32 @@ def shelf_path(section: str, name: str) -> str:
     return f"/browse/{section}?category={quote(name, safe='')}"
 
 
+BRIEF_OVERVIEW_CHARS = 300
+
+
+def brief_overview(text: str | None, limit: int = BRIEF_OVERVIEW_CHARS) -> str | None:
+    """An episode's summary short enough to tell whether it was seen: whole sentences up to ``limit``.
+
+    Longer text is cut after the last sentence that fits (its full stop becoming the ellipsis), else
+    at the last word, and ends with an ellipsis. Blank text is ``None``.
+    """
+    if not text:
+        return None
+    clean = " ".join(text.split())
+    if not clean:
+        return None
+    if len(clean) <= limit:
+        return clean
+    head = clean[: limit - 1]
+    ends = [head.rfind(mark) for mark in (". ", "! ", "? ")]
+    cut = max(ends)
+    if cut >= limit // 3:
+        sentence = head[: cut + 1]
+        return (sentence[:-1] if sentence.endswith(".") else sentence) + "…"
+    space = head.rfind(" ")
+    return (head[:space] if space > 0 else head).rstrip(",;:-–— ") + "…"
+
+
 class CatalogService:
     def __init__(
         self,
@@ -608,10 +634,14 @@ class CatalogService:
             kids = await self.children_rows(row)
             for k in kids:
                 (tile["seasons"] if k.kind == "season" else tile["episodes"]).append(self._child_tile(k, ctx))
+        series_tmdb = row.tmdb_id if row.kind in ("show", "series") else None
         if row.kind in ("season", "episode"):
             tile["parent"], show = await self._parent(row, ctx)
             if show is not None and show.tmdb_id:
+                series_tmdb = show.tmdb_id
                 tile["content_rating"] = await self._stored_rating(f"tmdb:tv:{show.tmdb_id}")
+        if series_tmdb and tile["episodes"]:
+            await self._fill_episode_overviews(tile["episodes"], series_tmdb)
         released = (row.extra or {}).get("originally_available_at")
         if isinstance(released, str) and released:
             tile["release_date"] = released
@@ -754,11 +784,53 @@ class CatalogService:
             t["title"] = ids.episode_display_title(k.title, k.episode_number)
             t["episode_number"] = k.episode_number
             t["runtime_min"] = (k.duration_ms // 60000) if k.duration_ms else None
+            t["overview"] = brief_overview(k.overview)
             # Its own picture, not the series' backdrop: a library server gives every episode the show's
             # background art too, and wide tiles prefer a backdrop, so each episode looked the same.
             if t.get("poster"):
                 t["backdrop"] = t["poster"]
         return t
+
+    async def _fill_episode_overviews(self, episodes: list[dict[str, Any]], tmdb_id: int) -> None:
+        """Give the listed episodes that have no summary of their own TMDB's, from its season answer.
+
+        A library server that knows an episode's summary keeps it; the rest are matched by season and
+        episode number. At most two seasons are asked, for three seconds; when TMDB cannot answer
+        the episodes simply go without (the page lists them all the same).
+        """
+        season_of = getattr(self.meta, "season", None)
+        if not getattr(self.meta, "enabled", False) or season_of is None:
+            return
+        wanted = sorted(
+            {
+                e["season_number"]
+                for e in episodes
+                if not e.get("overview")
+                and isinstance(e.get("season_number"), int)
+                and e.get("episode_number") is not None
+            }
+        )[:2]
+        if not wanted:
+            return
+        try:
+            async with asyncio.timeout(3):
+                answers = await asyncio.gather(*(season_of(tmdb_id, n) for n in wanted), return_exceptions=True)
+        except TimeoutError:
+            return
+        found: dict[tuple[int, int], str] = {}
+        for number, data in zip(wanted, answers, strict=True):
+            if not isinstance(data, dict):
+                continue
+            for ep in data.get("episodes") or []:
+                if isinstance(ep, dict) and isinstance(ep.get("episode_number"), int):
+                    text_ = brief_overview(ep.get("overview"))
+                    if text_:
+                        found[(number, ep["episode_number"])] = text_
+        for e in episodes:
+            if not e.get("overview"):
+                summary = found.get((e.get("season_number"), e.get("episode_number")))  # type: ignore[arg-type]
+                if summary:
+                    e["overview"] = summary
 
     async def _merged_seasons(
         self, shows: list[Title], ctx: TileContext
@@ -857,6 +929,7 @@ class CatalogService:
         shows = [m for m in matches if m.kind in ("show", "series")]
         if media_type == "tv" and shows:
             detail["seasons"], detail["episodes"] = await self._merged_seasons(shows, ctx)
+            await self._fill_episode_overviews(detail["episodes"], tmdb_id)
         if not detail.get("poster") and matches:
             detail["poster"] = ctx.title_tile(matches[0])["poster"]
         detail["media_quality"] = self._media_quality(await self._with_streams(matches, ctx), ctx)
