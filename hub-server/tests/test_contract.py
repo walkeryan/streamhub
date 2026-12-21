@@ -95,7 +95,9 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
             "home_shelves_unknown",
             "mdblist_api_key_set",
             "fanart_api_key_set",
+            "public_url",
         ],
+        "RemoteAccessReport": ["public_url", "detected_url", "mbps"],
         "MediaQuality": [
             "resolution",
             "width",

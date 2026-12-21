@@ -43,10 +43,10 @@ test('an administrator finds Previews & intros under Advanced, with the status c
   await enter(page, '/settings')
   const tab = page.getByTestId('tab-analysis')
   await expect(tab).toHaveText('Previews & intros')
-  // grouped under Advanced, before About
+  // grouped under Advanced, before Remote access and About
   const group = page.locator('.px-set-group').filter({ has: tab })
   await expect(group.locator('.px-set-group-head')).toHaveText('Advanced')
-  await expect(group.getByRole('tab')).toHaveText(['Previews & intros', 'About'])
+  await expect(group.getByRole('tab')).toHaveText(['Previews & intros', 'Remote access', 'About'])
 
   await tab.click()
   await expect(page).toHaveURL(/tab=analysis/)

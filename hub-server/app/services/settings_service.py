@@ -13,6 +13,7 @@ from app.infra.db import Database
 from app.infra.logging import secret_registry
 from app.infra.models import Setting
 from app.services.network import DEFAULT_HOME_NETWORKS, clean_networks
+from app.services.remote_check import clean_public_url
 
 DEFAULTS: dict[str, Any] = {
     "region": "US",
@@ -46,6 +47,9 @@ DEFAULTS: dict[str, Any] = {
     # Addresses a player may fetch video from without the reverse proxy or tunnel in between, in the
     # order to try them (see ``clean_direct_addresses``). Empty: video goes the way everything else does.
     "direct_addresses": [],
+    # The address the household reaches the hub at from outside, through its reverse proxy or tunnel;
+    # what the remote-access check asks itself through (see ``app/services/remote_check.py``).
+    "public_url": None,
 }
 ALLOWED = {
     "transcode_hw": {"none", "vaapi", "nvenc", "qsv"},
@@ -246,6 +250,7 @@ class SettingsService:
             **{key: self.get(key) for key in BITRATE_CAPS},
             "home_shelves": list(self.get("home_shelves") or []),
             "direct_addresses": list(self.get("direct_addresses") or []),
+            "public_url": self.get("public_url") or None,
         }
 
     async def _put(self, key: str, value: Any) -> None:
@@ -287,6 +292,8 @@ class SettingsService:
                 v = clean_shelves(v)
             if k == "direct_addresses":
                 v = clean_direct_addresses(v)
+            if k == "public_url":
+                v = clean_public_url(v)
             await self._put(k, v)
         return self.public()
 

@@ -321,3 +321,10 @@
 /* Connect a TV: the steps and the code in one card, centred in the page. */
 .pair-page { display: grid; justify-items: center; }
 .acct-row .src-add-icon { margin-bottom: 0; }
+
+/* Settings, Remote access: copy-paste proxy configuration, as it goes in the file. */
+.remote-snippet {
+  margin: 0; padding: 0.8rem 1rem; border-radius: var(--r-lg); background: var(--glass-tint); border: 1px solid var(--glass-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--fs-small); line-height: 1.5;
+  white-space: pre; overflow-x: auto; max-width: 100%; user-select: text;
+}

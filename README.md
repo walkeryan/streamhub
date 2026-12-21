@@ -78,7 +78,14 @@ docker build -f deploy/Dockerfile -t streamhub .
 
 ## Reverse proxy (HTTPS)
 
-StreamHub works behind SWAG, Nginx Proxy Manager or Traefik. Three things matter:
+Watching away from home goes through your own reverse proxy or tunnel: full quality, no relay and nothing to subscribe
+to. Once it is set up, open **Settings, Remote access**, enter the address you use from outside and press **Check**:
+the hub asks itself through that address whether it is reachable over HTTPS, whether the proxy is trusted and passes
+the real client address, whether WebSockets get through, and how fast a test download comes back, and says what to fix.
+The same page has copy-paste configuration for Caddy, nginx, Traefik and Cloudflare Tunnel. Details:
+[hub-server/README.md](hub-server/README.md#deploying-behind-a-reverse-proxy-or-tunnel).
+
+StreamHub works behind Caddy, SWAG, Nginx Proxy Manager, Traefik or a Cloudflare Tunnel. Three things matter:
 
 1. **WebSocket upgrades** should be forwarded (the config below does this), so any real-time features keep working.
 2. **`X-Forwarded-Proto`** must be set, so the server knows the client connected over HTTPS.
@@ -113,6 +120,33 @@ labels:
 ```
 
 Traefik forwards WebSockets and sets `X-Forwarded-Proto` by default. Set `FORWARDED_ALLOW_IPS` to Traefik's network.
+
+**Caddy:**
+
+```
+streamhub.example.com {
+    reverse_proxy streamhub:8787
+}
+```
+
+Caddy gets the certificate, sets `X-Forwarded-For` and `X-Forwarded-Proto` and forwards WebSockets by default. Set
+`FORWARDED_ALLOW_IPS` to Caddy's container name or network.
+
+**Cloudflare Tunnel** (`cloudflared` `config.yml`; no port to open on the router):
+
+```yaml
+tunnel: <your tunnel id>
+credentials-file: /etc/cloudflared/<your tunnel id>.json
+ingress:
+  - hostname: streamhub.example.com
+    service: http://streamhub:8787
+  - service: http_status:404
+```
+
+Set `FORWARDED_ALLOW_IPS=127.0.0.1,cloudflared` (the connector, never the tunnel's public address). Cloudflare's terms
+limit serving mostly video through its network; read them before relying on a tunnel for streaming.
+
+Devices on Tailscale need no proxy: `100.64.0.0/10` counts as home unless you remove it from home networks.
 
 ## Android TV (sideload)
 

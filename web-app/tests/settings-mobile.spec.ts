@@ -101,7 +101,7 @@ for (const [label, use, layout] of [
       expect(await page.locator('#prof-name').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16)
       await page.getByTestId('settings-back').tap()
       await expect(settings(page)).toHaveAttribute('data-view', 'list')
-      for (const tab of ['profiles', 'devices', 'appearance', 'languages', 'rows', 'playback', 'services', 'parental', 'analysis', 'about']) {
+      for (const tab of ['profiles', 'devices', 'appearance', 'languages', 'rows', 'playback', 'services', 'parental', 'analysis', 'remote', 'about']) {
         await page.goto(`/settings?tab=${tab}`)
         await expect(settings(page)).toHaveAttribute('data-section', tab)
         await page.waitForTimeout(300)
