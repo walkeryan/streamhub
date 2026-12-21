@@ -80,6 +80,8 @@ data class MediaRequest(
     val note: String? = null,
     /** What it is doing right now. Null only from a server older than request progress. */
     val progress: RequestProgress? = null,
+    /** ISO time it was made. */
+    @SerialName("created_at") val createdAt: String? = null,
 )
 
 @Serializable

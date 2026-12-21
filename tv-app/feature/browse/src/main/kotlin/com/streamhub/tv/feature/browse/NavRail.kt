@@ -78,7 +78,7 @@ data class MenuEntry(val id: String, val label: String, val icon: ImageVector, v
  * native yet open the web app at their route.
  */
 fun menuEntries(access: BrowseAccess): List<MenuEntry> = buildList {
-    add(MenuEntry("my-list", "My List", Icons.Bookmark, MenuTarget.Web("/favorites")))
+    add(MenuEntry("my-list", "My List", Icons.Bookmark, MenuTarget.Native(Dest.MyList())))
     add(MenuEntry("search", "Search", Icons.Search, MenuTarget.Native(Dest.Search)))
     add(MenuEntry("home", "Home", Icons.Home, MenuTarget.Native(Dest.Home())))
     add(MenuEntry("movies", "Movies", Icons.Film, MenuTarget.Native(Dest.Library("movies", "Movies")), "Libraries"))
@@ -87,7 +87,7 @@ fun menuEntries(access: BrowseAccess): List<MenuEntry> = buildList {
     if (access.can("watch.live")) add(MenuEntry("live", "Live TV", Icons.Live, MenuTarget.Native(Dest.Live), "On StreamHub"))
     if (access.can("watch.live")) add(MenuEntry("sports", "Sports", Icons.Trophy, MenuTarget.Native(Dest.Sports), "On StreamHub"))
     add(MenuEntry("for-you", "For You", Icons.Star, MenuTarget.Native(Dest.Home(HomeTab.ForYou)), "On StreamHub"))
-    if (access.can("requests.create")) add(MenuEntry("requests", "Requests", Icons.List, MenuTarget.Web("/requests"), "On StreamHub"))
+    if (access.can("requests.create")) add(MenuEntry("requests", "Requests", Icons.List, MenuTarget.Native(Dest.Requests()), "On StreamHub"))
 }
 
 /** The profile row's submenu: who is watching, the household's settings, and this TV's own. */
@@ -110,6 +110,8 @@ internal fun currentEntryId(d: Dest): String = when (d) {
     Dest.Sports -> "sports"
     Dest.Recordings -> "recordings"
     is Dest.Settings -> when (d.section) { "profiles" -> "profile"; "sources" -> "sources"; "users" -> "users"; "tv" -> "tv-settings"; else -> "settings" }
+    is Dest.MyList -> "my-list"
+    is Dest.Requests -> "requests"
     else -> "home"
 }
 

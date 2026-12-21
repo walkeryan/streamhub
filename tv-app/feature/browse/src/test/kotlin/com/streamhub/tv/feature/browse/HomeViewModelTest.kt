@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -49,5 +51,15 @@ class HomeViewModelTest {
         vm.follow(3)
         advanceUntilIdle()
         assertEquals(Fixtures.continueRow.map { it.id }, vm.state.value.rows.first().tiles.map { it.id })
+    }
+
+    /** Home reads its banners again only when the rows were read again (see HomeScreen). */
+    @Test fun followSaysWhetherItReadTheRowsAgain() = runTest(dispatcher) {
+        val vm = HomeViewModel(source)
+        assertFalse(vm.follow(0))
+        assertFalse(vm.follow(0))
+        assertTrue(vm.follow(1))
+        advanceUntilIdle()
+        assertFalse(vm.follow(1))
     }
 }
