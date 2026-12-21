@@ -131,6 +131,9 @@ internal data class SettingsModel(
     val backMinimises: Boolean? = null,
     /** "Mini player": shrink into picture-in-picture (the overlay no longer has its own button). */
     val miniPlayer: Boolean = false,
+    /** This TV's "Match frame rate" and "Match resolution"; null hides them (nothing with a picture plays). */
+    val matchFrameRate: Boolean? = null,
+    val matchResolution: Boolean? = null,
     val aspectLabel: String = "",
     val sleepOptions: List<Int?> = emptyList(),
     val sleepMinutes: Int? = null,
@@ -158,6 +161,8 @@ internal class SettingsActions(
     val onQuality: (QualityRow) -> Unit = {},
     val onToggleAutoplay: () -> Unit = {},
     val onToggleBackMinimises: () -> Unit = {},
+    val onToggleMatchFrameRate: () -> Unit = {},
+    val onToggleMatchResolution: () -> Unit = {},
     val onMiniPlayer: () -> Unit = {},
     val onAspect: () -> Unit = {},
     val onSleep: (Int?) -> Unit = {},
@@ -348,6 +353,8 @@ private fun Menu(
     }
     // Aspect changes in place (each OK the next fit); its value lines up with the rows that open pages.
     GlassRow("Aspect", a.onAspect, row, icon = GlassIcons.Picture, detail = m.aspectLabel, trailing = { Box(Modifier.padding(start = 8.dp).size(18.dp)) })
+    m.matchFrameRate?.let { on -> GlassRow("Match frame rate", a.onToggleMatchFrameRate, row, icon = GlassIcons.Picture, trailing = { OnOffPill(on) }) }
+    m.matchResolution?.let { on -> GlassRow("Match resolution", a.onToggleMatchResolution, row, icon = GlassIcons.Picture, trailing = { OnOffPill(on) }) }
     if (m.sleepOptions.isNotEmpty()) {
         PageRow("Sleep timer", sleepLabel(m.sleepMinutes), GlassIcons.Timer, row.focusRequester(openers.getValue(DrawerPage.Sleep))) { open(DrawerPage.Sleep) }
     }
