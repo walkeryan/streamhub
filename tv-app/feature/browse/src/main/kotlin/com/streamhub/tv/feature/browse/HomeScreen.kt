@@ -57,8 +57,8 @@ fun HomeScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(tab) { if (state.tab != tab) vm.select(tab) }
-    var lastRefresh by remember { mutableIntStateOf(refreshKey) }
-    LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.refresh() } }
+    // The model, not the screen, remembers the last count it saw: Home may come back after a profile switch.
+    LaunchedEffect(refreshKey) { vm.follow(refreshKey) }
     HomeContent(state, vm, memory, onTab = { onTab(it); vm.select(it) }, onOpen = onOpen, active = active)
 }
 
