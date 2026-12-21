@@ -56,6 +56,35 @@ def capped_height(height: Any, max_height: int | None) -> int | None:
     return max_height if height > max_height else None
 
 
+def cap_height(cap_kbps: int) -> int:
+    """The tallest quality whose rate fits under a bit rate cap; 480 when none does."""
+    return max((height for height, kbps in QUALITY_KBPS.items() if kbps <= cap_kbps), default=min(QUALITY_KBPS))
+
+
+def within_cap(max_height: int | None, kbps: int | None, cap: int | None) -> tuple[int | None, int | None]:
+    """The quality a playback request asks for (``max_height``, a TV's ``max_bitrate_kbps``) held to the
+    server's bit rate cap for where it comes from. ``None`` is no cap.
+
+    Never raised: a lower quality or rate the client asked for is kept. The height comes down to the
+    tallest quality whose rate fits under the cap (``cap_height``: 8000 kbit/s is 1080p at most), and a
+    rate the client named comes down to the cap.
+    """
+    if cap is None:
+        return max_height, kbps
+    top = cap_height(cap)
+    height = None if max_height is None and top == 2160 else min(max_height or top, top)
+    return height, None if kbps is None else min(kbps, cap)
+
+
+def held_to_cap(max_height: int | None, kbps: int | None, cap: int | None) -> int | None:
+    """The rate ceiling of a transcode under a bit rate cap: ``kbps`` as it was when the rate the transcode
+    gets anyway (``kbps``, else its quality's, else an uncapped transcode's) fits under the cap, else the cap."""
+    if cap is None:
+        return kbps
+    rate = kbps or QUALITY_KBPS.get(max_height or 0) or UNCAPPED_KBPS
+    return cap if rate > cap else kbps
+
+
 def output_size(width: int | None, height: int | None, max_height: int | None = None) -> tuple[int, int] | None:
     """The picture size a transcode delivers, keeping the shape: ``None`` when the source's is unknown."""
     if not width or not height:

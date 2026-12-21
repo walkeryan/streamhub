@@ -59,12 +59,12 @@ from app.services.audio_selection import (
 from app.services.availability import AvailabilityService
 from app.services.catalog import CatalogService
 from app.services.channels import ChannelService
-from app.services.context import absolute
+from app.services.context import absolute, playback_cap_kbps
 from app.services.editions import edition_info, safe_position
 from app.services.episode_nav import EpisodeNavigator
 from app.services.errors import BadGateway, Conflict, Forbidden, NotFound, ServiceError
 from app.services.event_slots import display_name
-from app.services.media_info import capped_height, media_info, tv_quality
+from app.services.media_info import capped_height, held_to_cap, media_info, tv_quality
 from app.services.media_probe import cached_probe
 from app.services.rewind import archive_request, archive_window
 from app.services.settings_service import SettingsService
@@ -1437,6 +1437,7 @@ class PlaybackResolver:
                 dolby_only=vod.dolby_only,
                 screen_hdr=screen_hdr,
             )
+            vod.max_kbps = held_to_cap(vod.max_height, vod.max_kbps, playback_cap_kbps.get())
             if audio_track is not None:
                 vod.audio_track = audio_track
             # Every language the file has, not only the one it starts in, and its text subtitles: the TV
@@ -1797,7 +1798,9 @@ class PlaybackResolver:
         """A probed (or unprobeable) file as a browser gets it: audio track, video plan, start offset.
 
         A quality cap below the source's height makes it a transcode whatever the browser could have
-        decoded; a source that is no taller, or whose height is unknown, is planned as without one."""
+        decoded; a source that is no taller, or whose height is unknown, is planned as without one.
+        So does a file whose bit rate is over the server's cap for where the request comes from
+        (``playback_cap_kbps``), and any transcode is then held to that cap."""
         tracks = probe_tracks({"probe": probe}) if probe else []
         if audio_track is not None and probe is not None and audio_track >= len(tracks):
             raise ServiceError("This file has no such audio track.", code="audio_track_invalid")
@@ -1819,13 +1822,17 @@ class PlaybackResolver:
             or (video.get("codec") == "hevc" and "10" in str(video.get("pix_fmt")))
         )
         hdr = video.get("transfer") in ("smpte2084", "arib-std-b67")
+        limit = playback_cap_kbps.get()
+        bit_rate = probe.get("bit_rate") if probe else None
+        over = limit is not None and isinstance(bit_rate, int) and bit_rate > limit * 1000
+        plan = "transcode" if cap or color_convert or over else web_vod_plan(probe, selected)
         return WebVod(
             hdr=hdr,
             # "yuv420p10le", "p010le" and the like: more than 8 bits a sample.
             deep=hdr or bool(re.search(r"p0?1[02](le|be)?$", str(video.get("pix_fmt") or ""))),
             dolby_only=bool(video.get("dolby_vision")) and not hdr,
             color_convert=color_convert,
-            video="transcode" if cap or color_convert else web_vod_plan(probe, selected),
+            video=plan,
             codec=video.get("codec"),
             width=video.get("width"),
             tracks=tracks,
@@ -1835,6 +1842,7 @@ class PlaybackResolver:
             height=video.get("height") if isinstance(video.get("height"), int) else None,
             max_height=cap,
             subtitles=[s for s in (probe or {}).get("subtitles") or [] if isinstance(s, dict)],
+            max_kbps=held_to_cap(cap, None, limit) if plan == "transcode" else None,
         )
 
     # ------------------------------------------------------------------ recordings

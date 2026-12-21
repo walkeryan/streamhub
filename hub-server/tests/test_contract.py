@@ -88,6 +88,9 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "RoomCreate": ["public"],
         "Settings": [
             "home_networks",
+            "home_max_bitrate_kbps",
+            "away_max_bitrate_kbps",
+            "tailscale_is_home",
             "home_shelves",
             "home_shelves_unknown",
             "mdblist_api_key_set",

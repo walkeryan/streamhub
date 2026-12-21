@@ -19,6 +19,9 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 DEFAULT_HOME_NETWORKS = (
     "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,169.254.0.0/16,100.64.0.0/10,::1/128,fc00::/7,fe80::/10"
 )
+# The range Tailscale (and other overlay networks) hand out. A phone on it may be on mobile data far from
+# home, so for the quality caps it is away unless the ``tailscale_is_home`` setting says otherwise.
+OVERLAY_NETWORK = "100.64.0.0/10"
 
 
 def parse_address(value: str | None) -> Address | None:
@@ -126,7 +129,13 @@ def vouched_for(port: int | None) -> bool:
 
 
 def from_home(
-    peer: str | None, headers: Mapping[str, str], trusted_proxies: str, home_networks: str, *, vouched: bool = False
+    peer: str | None,
+    headers: Mapping[str, str],
+    trusted_proxies: str,
+    home_networks: str,
+    *,
+    vouched: bool = False,
+    away: str = "",
 ) -> bool:
     """Does this request come from the household's own network? Any doubt is no.
 
@@ -135,28 +144,29 @@ def from_home(
     forwarding headers cannot be read, the real client is unknown, and unknown is not home.
 
     ``vouched``: ``peer`` is already the hop a trusted proxy vouched for (see ``vouched_for``).
+    ``away``: networks that are not home even where ``home_networks`` contains them (see ``is_home``).
     """
     everyone, proxies = _trusted(trusted_proxies or "")
     forwarding = {name: headers.get(name) or "" for name in FORWARDING_HEADERS if headers.get(name)}
     hops = [hop.strip() for hop in forwarding.pop("x-forwarded-for", "").split(",") if hop.strip()]
     if not forwarding and not hops:
-        return is_home(peer, home_networks)
+        return is_home(peer, home_networks, away)
     if everyone:
         # Everyone is "trusted", so nothing is: home only if no address anywhere in sight is from elsewhere.
-        return not forwarding and all(is_home(address, home_networks) for address in (peer, *hops))
+        return not forwarding and all(is_home(address, home_networks, away) for address in (peer, *hops))
     if vouched:
-        return is_home(peer, home_networks)
+        return is_home(peer, home_networks, away)
     if not hops or not is_trusted_proxy(peer, trusted_proxies):
         # A proxy is in the way that is not trusted, or that names the client in a header nobody here can walk.
         return False
-    return is_home(_vouched(hops, proxies), home_networks)
+    return is_home(_vouched(hops, proxies), home_networks, away)
 
 
-def is_home(address: str | None, home_networks: str) -> bool:
-    """Is this client on the household's own network? An unknown address is not."""
+def is_home(address: str | None, home_networks: str, away: str = "") -> bool:
+    """Is this client on the household's own network? An unknown address is not, and neither is one in ``away``."""
     parsed = parse_address(address)
     try:
         networks = parse_networks(home_networks or DEFAULT_HOME_NETWORKS)
     except ValueError:
         networks = parse_networks(DEFAULT_HOME_NETWORKS)
-    return parsed is not None and _within(parsed, networks)
+    return parsed is not None and _within(parsed, networks) and not (away and _within(parsed, parse_networks(away)))

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api import schemas as S
-from app.api.deps import Admin, C, P, require_reachable
+from app.api.deps import Admin, C, P, bitrate_cap, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
 from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
@@ -26,8 +26,9 @@ from app.proxy.hls_subtitles import SUBTITLE_NAME, subtitle_playlist, subtitle_s
 from app.proxy.stream_proxy import MASTER_PLAYLIST, HlsSourceBusy, Viewer, VodPlan, named_master, subtitle_file
 from app.services import ids
 from app.services.adult import require_adult
-from app.services.context import absolute, is_https
+from app.services.context import absolute, is_https, playback_cap_kbps
 from app.services.errors import BadGateway, Conflict, Forbidden, Gone, NotFound, ServiceError, Unauthorized
+from app.services.media_info import within_cap
 from app.services.playback import StreamGrant, play_key
 from app.services.sports import feed_alternates
 from app.services.streams import is_recording, open_failed, panes, source_busy
@@ -38,7 +39,7 @@ router = APIRouter()
 
 
 @router.post("/playback/resolve", response_model=S.PlaybackDescriptor, tags=["playback"])
-async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
+async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict[str, Any]:
     c.proxy.ensure_running()
     if body.multiview or body.companion_id:
         raise Conflict("Use atomic two-pane admission.", code="multiview_atomic_required")
@@ -68,30 +69,38 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         # asks for it. Only this device's own stream is touched, so nothing here needs authorizing.
         await c.proxy.release_replaced(p.profile_id, p.session_id, body.replaces)
     generation = c.proxy.generation
-    result = await c.playback.resolve(
-        p.profile_id,
-        body.id,
-        source_id=body.source_id,
-        variant_id=body.variant_id,
-        allow_unverified_audio=body.allow_unverified_audio,
-        client=("web_canvas" if body.prefer_canvas else "web_hls" if body.prefer_hls else "web")
-        if body.client == "web"
-        else "android_tv_compatible"
-        if tv_compatible
-        else body.client,
-        catchup_programme_id=body.catchup_programme_id,
-        rewind_at=body.rewind_at,
-        https_site=is_https.get(),
-        audio_track=body.audio_track,
-        start_position_ms=body.start_position_ms,
-        max_height=body.max_height,
-        preview_only=body.preview_only,
-        max_bitrate_kbps=body.max_bitrate_kbps,
-        video_hevc=body.video_hevc,
-        screen_hdr=None if body.device is None or body.device.hdr is None else bool(body.device.hdr),
-        device_audio=body.device.audio_codecs if body.device is not None else None,
-        burn_subtitle=body.burn_subtitle,
-    )
+    # The server's bit rate cap for where this request comes from (home or away): it lowers the
+    # quality asked for, never raises it, and holds any transcode of a file to it (``within_cap``).
+    cap = bitrate_cap(request, c)
+    max_height, max_bitrate_kbps = within_cap(body.max_height, body.max_bitrate_kbps, cap)
+    held = playback_cap_kbps.set(cap)
+    try:
+        result = await c.playback.resolve(
+            p.profile_id,
+            body.id,
+            source_id=body.source_id,
+            variant_id=body.variant_id,
+            allow_unverified_audio=body.allow_unverified_audio,
+            client=("web_canvas" if body.prefer_canvas else "web_hls" if body.prefer_hls else "web")
+            if body.client == "web"
+            else "android_tv_compatible"
+            if tv_compatible
+            else body.client,
+            catchup_programme_id=body.catchup_programme_id,
+            rewind_at=body.rewind_at,
+            https_site=is_https.get(),
+            audio_track=body.audio_track,
+            start_position_ms=body.start_position_ms,
+            max_height=max_height,
+            preview_only=body.preview_only,
+            max_bitrate_kbps=max_bitrate_kbps,
+            video_hevc=body.video_hevc,
+            screen_hdr=None if body.device is None or body.device.hdr is None else bool(body.device.hdr),
+            device_audio=body.device.audio_codecs if body.device is not None else None,
+            burn_subtitle=body.burn_subtitle,
+        )
+    finally:
+        playback_cap_kbps.reset(held)
     c.proxy.ensure_running(generation)
     if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):
         # The TV playing the file itself: what it cannot play of it, so it asks for the converted form first.

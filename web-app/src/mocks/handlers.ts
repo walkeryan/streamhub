@@ -27,7 +27,7 @@ const editionChoices = new Map<string, { variant: string; track: number | null }
 const hiddenContinue = new Set<string>()
 const accepted = new Set<string>(JSON.parse(sessionStorage.getItem('mock.accepted') ?? '[]') as string[])
 const srcs: Source[] = [...sources]
-let settings = { tmdb_api_key_set: false, mdblist_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false }
+let settings = { tmdb_api_key_set: false, mdblist_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false, home_max_bitrate_kbps: null as number | null, away_max_bitrate_kbps: null as number | null, tailscale_is_home: false }
 // The shelves Home shows after New Releases, in order; empty = Home chooses. Kept for the tab, like the other fixtures a spec changes.
 const HOME_SHELVES = 'mock.home_shelves'
 const homeShelves = (): string[] => { try { return JSON.parse(sessionStorage.getItem(HOME_SHELVES) ?? '[]') as string[] } catch { return [] } }
