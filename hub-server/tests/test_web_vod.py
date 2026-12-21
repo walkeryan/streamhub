@@ -1180,6 +1180,8 @@ async def test_tv_converted_form_sends_text_subtitles_alongside(api: Api, monkey
     for missing in ("sub_0_00001.vtt", "sub_1.m3u8", "sub_0.vtt"):
         assert (await api.client.get(playlist_url.rsplit("/", 1)[0] + f"/{missing}")).status_code == 404
     await api.c.proxy.shutdown()
+
+
 async def test_a_tv_that_says_what_it_decodes_is_told_what_of_the_file_it_cannot_play(api: Api) -> None:
     await api.accept_disclaimer()
     key = "lib:library:8"
