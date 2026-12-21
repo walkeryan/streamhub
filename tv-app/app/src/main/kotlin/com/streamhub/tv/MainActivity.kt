@@ -133,6 +133,13 @@ import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.feature.browse.BrowseActions
 import com.streamhub.tv.feature.browse.BrowseHost
 import com.streamhub.tv.feature.browse.BrowseHostState
+import com.streamhub.tv.feature.browse.BrowseNavigator
+import com.streamhub.tv.feature.browse.Dest
+import com.streamhub.tv.googletv.DeepLink
+import com.streamhub.tv.googletv.WatchNextPublisher
+import com.streamhub.tv.googletv.parseDeepLink
+import com.streamhub.tv.googletv.webTitleRoute
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.streamhub.tv.shell.CastReceiverLoop
 import com.streamhub.tv.shell.CURRENT_ROUTE_SCRIPT
 import com.streamhub.tv.shell.HubCastReceiverApi
@@ -169,6 +176,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var tokenBroker: WebTokenBroker
     @Inject lateinit var api: StreamHubApi
     @Inject lateinit var playerFactory: PlayerFactory
+    @Inject lateinit var watchNext: WatchNextPublisher
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
@@ -187,6 +195,8 @@ class MainActivity : ComponentActivity() {
     /** Token requests that came before the web app could answer; asked once it can. */
     private val pendingTokenAsks = ArrayList<Pair<String, String?>>()
     private var pendingRoute: String? = null
+    /** A `streamhub://` link (Watch Next, Assistant, another app) waiting for the web app and a person to be ready. */
+    private val pendingLink = MutableStateFlow<DeepLink?>(null)
     /** Native browsing is on and the web app is the screen (it may be in front as [overlay]). Read by the bridge thread. */
     @Volatile private var nativeMode = false
     private val receiverOn = MutableStateFlow(false)
@@ -417,9 +427,26 @@ class MainActivity : ComponentActivity() {
             addView(composeView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         })
 
+        // A link this activity was started with; a recreation (the renderer went away) does not replay it.
+        if (savedInstanceState == null) takeLink(intent)
+        // Whose Continue Watching the launcher's Watch Next row shows: cleared on a sign-out or a switch.
+        watchNext.follow(lifecycleScope)
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 launch { vm.session.collect { s -> if (s != null) controller.show(s) } }
+                // A link opens once someone is signed in and the web app is up (it gives the API its token),
+                // and not while "Who's watching?" is choosing who that is.
+                launch {
+                    combine(pendingLink, vm.screen, webAppReady, browseVm.enabled, overlay) { link, screen, ready, native, over ->
+                        link.takeIf { screen == ShellScreen.Web && ready && native != null && over?.attention == null }
+                    }.collect { link -> if (link != null && pendingLink.value == link) { pendingLink.value = null; openLink(link) } }
+                }
+                // The web app is up for a person (at start, after pairing, after a switch): the Watch Next row follows.
+                launch {
+                    combine(webAppReady, browseVm.profileId) { ready, id -> id.takeIf { ready } }.distinctUntilChanged()
+                        .collect { if (it != null) watchNext.refreshSoon() }
+                }
                 launch { vm.screen.collect { checkForUpdate() } }
                 launch {
                     combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, nativeBrowseFor(kind, native), over) }.collect { (screen, native, _) ->
@@ -460,6 +487,8 @@ class MainActivity : ComponentActivity() {
                 else if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
                 sendToPage(PLAYBACK_ENDED_SCRIPT)
                 checkForUpdate() // a check that came due while the player was up
+                // Once the player's last position has reached the hub, the Watch Next row shows it.
+                watchNext.refreshSoon(WATCH_NEXT_AFTER_PLAYER_MS)
             }
             last = now
         }
@@ -591,6 +620,43 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeLink(intent)
+    }
+
+    /** Keeps a `streamhub://` link [intent] carries until it can be opened (see the collector in onCreate). */
+    private fun takeLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        parseDeepLink(intent.dataString)?.let { pendingLink.value = it }
+    }
+
+    /**
+     * Opens a link: a title's page (native browsing's, else the web app's), Play (the same path as Play in
+     * the web app, from where the person left off), or Home. What was on screen gives way to it.
+     */
+    private fun openLink(link: DeepLink) {
+        val native = nativeBrowseFor(kind, browseVm.enabled.value) == true
+        when (link) {
+            is DeepLink.Play -> vm.play(ShellPlay.Title(PlaybackRequest(link.id), null), via = "link")
+            is DeepLink.Title -> if (native) nativeHome().push(Dest.Title(link.id)) else showWebRoute(webTitleRoute(link.id))
+            DeepLink.Home -> if (native) nativeHome() else showWebRoute("/")
+        }
+    }
+
+    /** Native browsing at Home, the web app and the menu out of the way; its navigator, to go on from there. */
+    private fun nativeHome(): BrowseNavigator {
+        if (overlay.value != null) closeOverlay()
+        browseState.menuOpen.value = false
+        return browseState.navigator.also { it.home() }
+    }
+
+    /** The web app, when it is the screen, moved to [route] without reloading. */
+    private fun showWebRoute(route: String) {
+        if (validWebRoute(route) && controller.ready) webView.evaluateJavascript(openRouteScript(route), null)
+    }
+
     override fun onStart() {
         super.onStart()
         // A player that was started but never came up (nothing to play) does not block the next one.
@@ -718,6 +784,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val WARM_AFTER_START_MS = 4_000L
+        /** The player's final progress report is on its way when it closes; Watch Next is read after it. */
+        const val WATCH_NEXT_AFTER_PLAYER_MS = 2_500L
         /** View.setPreferKeepClearRects exists from Android 13 (API 33). */
         val KEEP_CLEAR_SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }

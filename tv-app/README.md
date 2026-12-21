@@ -121,6 +121,26 @@ web app handed over. On a 401 the HTTP client asks the web app for a current one
 once (`createStreamHubHttpClient(webTokens = …)`); progress reports, which carry their token outside
 the bearer plugin, do the same. The TV never calls `/auth/refresh` itself.
 
+### Google TV: Watch Next, media session, deep links (`app/…/googletv/`)
+
+- **Deep links.** `streamhub://title/<hub id>` opens the title (native browsing's page, else the web app's
+  `/title/:id`); `streamhub://play/<hub id>` plays it through the same path as Play in the web app, from where
+  the person left off. The id is one percent-encoded path segment, checked like a bridge id. Any other
+  `streamhub://` link opens Home. A link that arrives before sign-in, or while "Who's watching?" is up, waits and
+  then opens (`MainActivity.pendingLink`). The filter is not `BROWSABLE`, so a web page cannot start playback.
+  Try one: `adb shell am start -a android.intent.action.VIEW -d 'streamhub://play/<hub id>'`.
+- **Watch Next.** The person's Continue Watching (Home's `continue_watching` row) is published to the
+  launcher's Watch Next row (`WatchNextPublisher`, `androidx.tvprovider`): at most 10 entries, a title left
+  partway as *Continue* with its position and length, the next episode of a series as *Next*; each opens its
+  `streamhub://play/` link in this build of the app. It is read again when the web app starts for a person and
+  2.5 s after the player closes; entries that left Continue Watching are removed, and one the person took off
+  the row is not put back while it stays there. A sign-out, or a switch to another person or server, clears
+  the row first. TVs on Android 8.0+ only.
+- **Media session.** The native player has a Media3 `MediaSession` while it is open (`SystemSession.kt`):
+  the system's "now playing", Google Assistant and media keys the player's screen does not take see the
+  title, artwork and position; play, pause, seek (±30 s) and stop go through `PlayerViewModel` like the
+  remote's keys, so watch rooms and live buffers behave the same. Released when the player closes.
+
 ### Launch timing
 
 Every Play (bridge, cast `load`, Up next) logs one line from the press to the first frame, step by step
@@ -273,7 +293,7 @@ up by reflection (`EXTENSION_RENDERER_MODE_ON`); check FFmpeg's licence for your
 ## Module map
 
 ```
-:app                    MainActivity (WebView shell), shell/ (bridge protocol, ShellBridge, WebView controller,
+:app                    MainActivity (WebView shell), googletv/ (deep links, Watch Next), shell/ (bridge protocol, ShellBridge, WebView controller,
                         native screens: Cannot reach your server, TV settings), PlayerActivity, manifest
 :core:ui                Tokens.kt (generated) · StreamHubTheme/ThemeRepository · buttons, dialogs, DisclaimerGate
 :core:data              DTOs + StreamHubApi · SessionStore (DataStore) · WebSessionTokens/WebTokenBroker (tokens

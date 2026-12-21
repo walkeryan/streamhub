@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.session.MediaSession
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
 import com.streamhub.tv.core.data.auth.shellEntry
@@ -31,6 +32,8 @@ import com.streamhub.tv.feature.player.PaneTitle
 import com.streamhub.tv.feature.player.PlayerScreen
 import com.streamhub.tv.feature.player.PlayerViewModel
 import com.streamhub.tv.feature.player.miniPlayerInfo
+import com.streamhub.tv.feature.player.playerSession
+import com.streamhub.tv.feature.player.systemControls
 import com.streamhub.tv.shell.NativePlayer
 import com.streamhub.tv.shell.CastReceiver
 import com.streamhub.tv.shell.CastTarget
@@ -48,6 +51,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 /**
@@ -67,6 +71,10 @@ import javax.inject.Inject
  * window, or Close in the bar, stops playback.
  *
  * The screen is kept awake by the video surface while the picture plays, and only then.
+ *
+ * While it is open the player has a media session ([playerSession]): the system's "now playing", Google
+ * Assistant and media keys the screen does not take reach it, with the title, artwork and position of
+ * what plays. Their commands go through the view model like the remote's. It is released with the player.
  */
 @AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
@@ -81,6 +89,7 @@ class PlayerActivity : ComponentActivity() {
     /** The aspect ratio the window was last given, so a new one is set only when the video's changes. */
     private var pipAspectSet: Pair<Int, Int>? = null
     private val pipSupported by lazy { PlayerLink.pipSupported(this) }
+    private var session: MediaSession? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +107,9 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { setPictureInPictureParams(pipParams()) }
+        session = runCatching { playerSession(this, vm.player.exoPlayer, vm.systemControls(::close), "player-${sessionIds.incrementAndGet()}") }
+            .onFailure { Log.w(TAG, "No media session: ${it.message}") }
+            .getOrNull()
         // Signed out meanwhile (the web app had no token to give): nothing here can play.
         lifecycleScope.launch { sessions.session.first { shellEntry(it) == ShellEntry.Pair }; close() }
         // How this player is shown, for the shell: about once a second (positions are whole seconds) and on every change.
@@ -261,6 +273,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // Before the view model releases the engine the session wraps.
+        session?.release()
+        session = null
         PlayerLink.detach(this)
         super.onDestroy()
     }
@@ -271,5 +286,7 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_EXPAND = "expand"
         private const val TAG = "StreamHubPlayer"
         private const val PIP_BOUNDS_EVERY_MS = 1_000L
+        /** Media session ids: unique per player, since the next one may open before this one is gone. */
+        private val sessionIds = AtomicInteger()
     }
 }
