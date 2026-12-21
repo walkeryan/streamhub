@@ -876,7 +876,7 @@ class PlaybackResolver:
 
     async def _audio_options(self, profile_id: str, rows: list[Title], probe: bool = False) -> list[dict[str, Any]]:
         sources = await self._sources.rows_by_id()
-        preferred = await self._catalog.preferred_languages(profile_id, None)
+        preferred = await self._catalog.audio_languages(profile_id)
         options = []
         probes = MAX_OPTION_PROBES if probe else 0
         allowed = None
@@ -934,7 +934,7 @@ class PlaybackResolver:
     async def _channel_audio_option(self, profile_id: str, hub_id: str) -> dict[str, Any]:
         ch = await self._authorized_channel(profile_id, hub_id)
         src = await self._sources.get(ch.source_id)
-        preferred = await self._catalog.preferred_languages(profile_id, None)
+        preferred = await self._catalog.audio_languages(profile_id)
         info = audio_info(ch.data or {}, label=ch.name, group=ch.group_name)
         # Even a provider language tag is only a hint unless actual audio-track
         # metadata was retained. Never promote inferred Channel.language to proof.
@@ -1029,7 +1029,7 @@ class PlaybackResolver:
             if source_id and source_id != option["source_id"]:
                 raise NotFound("channel does not belong to the selected source")
             # A channel is never held for an audio choice (see ``_check_channel_audio``).
-            preferred = await self._catalog.preferred_languages(profile_id, None)
+            preferred = await self._catalog.audio_languages(profile_id)
             return {
                 "id": hub_id,
                 "preferred_languages": preferred,
@@ -1058,7 +1058,7 @@ class PlaybackResolver:
         if source_id:
             rows = [row for row in rows if row.source_id == source_id]
         options = await self._audio_options(profile_id, rows, probe=probe)
-        preferred = await self._catalog.preferred_languages(profile_id, None)
+        preferred = await self._catalog.audio_languages(profile_id)
         remembered, chosen, track = await self._remembered(profile_id, hub_id, options, preferred)
         automatic = chosen if remembered else _best_option(options, preferred)
         return {
@@ -1094,7 +1094,7 @@ class PlaybackResolver:
         if source_id:
             rows = [row for row in rows if row.source_id == source_id]
         options = await self._audio_options(profile_id, rows, probe=probe)
-        preferred = await self._catalog.preferred_languages(profile_id, None)
+        preferred = await self._catalog.audio_languages(profile_id)
         remembered, chosen, saved_track = await self._remembered(profile_id, hub_id, options, preferred)
         if remembered and not chosen and not (variant_id and allow_unverified_audio):
             raise Conflict(
@@ -1111,7 +1111,7 @@ class PlaybackResolver:
             if selected is None:
                 raise NotFound("variant does not belong to this title or source")
         else:
-            selected = _best_option(options, await self._catalog.preferred_languages(profile_id, None))
+            selected = _best_option(options, await self._catalog.audio_languages(profile_id))
             if selected is None:
                 raise NotFound("no playable variants for this title")
         row = next(r for r in rows if ids.lib_id(r.source_id, r.ext_id) == selected["variant_id"])
@@ -1353,7 +1353,7 @@ class PlaybackResolver:
             if chosen is None:
                 raise NotFound("variant does not belong to this title or source")
         elif options:
-            chosen = _best_option(options, await self._catalog.preferred_languages(profile_id, None)) or options[0]
+            chosen = _best_option(options, await self._catalog.audio_languages(profile_id)) or options[0]
         else:
             raise NotFound("no playable variants for this title")
         show = next(r for r in rows if ids.lib_id(r.source_id, r.ext_id) == chosen["variant_id"])
@@ -1808,7 +1808,7 @@ class PlaybackResolver:
             raise ServiceError("This file has no such audio track.", code="audio_track_invalid")
         selected = audio_track if probe is not None else None
         if selected is None and tracks:
-            preferred = await self._catalog.preferred_languages(profile_id, None)
+            preferred = await self._catalog.audio_languages(profile_id)
             wanted = preferred_track(tracks, preferred)
             selected = wanted if wanted is not None else default_track(tracks)
         raw_video = probe.get("video") if probe else None
@@ -1976,7 +1976,7 @@ class PlaybackResolver:
         return found
 
     async def _runtime_audio(self, profile_id: str, extra: dict[str, Any]) -> dict[str, Any]:
-        preferred = await self._catalog.preferred_languages(profile_id, None)
+        preferred = await self._catalog.audio_languages(profile_id)
         info = audio_info(extra)
         return {
             "preferred_audio_languages": preferred,

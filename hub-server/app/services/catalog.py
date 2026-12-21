@@ -29,6 +29,7 @@ from app.infra.models import (
     Setting,
     Source,
     Title,
+    User,
     Watchlist,
 )
 from app.services import ids
@@ -1158,6 +1159,28 @@ class CatalogService:
         if any(str(v).strip().lower() == "all" for v in values):
             return []
         return [normalise_code(str(v)) or str(v).strip() for v in values if str(v).strip()]
+
+    async def audio_languages(self, profile_id: str) -> list[str]:
+        """The languages a person's sound is chosen in: their own, else the owner's.
+
+        A profile with no language set sees every language when browsing, and that stays so. For
+        sound it would otherwise get whichever track a file marks as its default, which for a
+        provider's file is often not the household's language. The household's language is the
+        owner's, so that is what an unset profile hears when a file has it."""
+        own = await self.preferred_languages(profile_id, None)
+        if own:
+            return own
+        async with self._db.session() as s:
+            owner = (
+                await s.execute(
+                    select(Profile.id)
+                    .join(User, User.id == Profile.user_id)
+                    .where(User.role_id == "owner", Profile.id != profile_id)
+                    .order_by(User.created_at, Profile.created_at)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        return await self.preferred_languages(owner, None) if owner else []
 
     @staticmethod
     def _filter_title_languages(query: Select[Any], languages: list[str]) -> Select[Any]:

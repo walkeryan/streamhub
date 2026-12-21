@@ -208,7 +208,7 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
             await c.auth.session_valid(grant.profile_id, version, session_id)
             await c.content_policy.require_grant(grant, c.auth)
             await c.playback._check_channel_audio(p.profile_id, content_ref, grant.audio_variant, grant.audio_consent)
-            if await c.catalog.preferred_languages(p.profile_id, None) != grant.audio_preferred:
+            if await c.catalog.audio_languages(p.profile_id) != grant.audio_preferred:
                 raise Conflict("Audio preferences changed; select the pair again.", code="audio_selection_required")
             grant.pair_lease_id = lease_id
             desc["url"] = absolute(f"/api/v1/stream/{c.tokens.issue(grant)}/index.m3u8")
@@ -439,7 +439,7 @@ async def _grant(c: C, token: str, request: Request | None = None) -> Any:
             maximum = c.sources.max_connections(source)
             if not maximum or maximum < 1 or c.proxy._source_use(g.source_id) > maximum:
                 raise Conflict("Provider capacity changed.", code="multiview_capacity")
-            if not source.enabled or await c.catalog.preferred_languages(g.profile_id, None) != g.audio_preferred:
+            if not source.enabled or await c.catalog.audio_languages(g.profile_id) != g.audio_preferred:
                 raise Forbidden("Multiview source or audio preferences changed.", code="multiview_expired")
             await c.playback._check_channel_audio(g.profile_id, content_ref, g.audio_variant, g.audio_consent)
             await c.proxy.validate_pair(g.pair_lease_id, f"{g.source_id}:{g.url}:none", g.profile_id, g.session_id)
