@@ -102,6 +102,10 @@ MAX_PAIR_LEASES = 16
 VOD_SEGMENT_S = 4
 VOD_READRATE = "2"
 VOD_BURST_S = "30"
+# Sound for every client but a TV that says it plays more (``_audio_args``).
+STEREO_AAC = ("-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k")
+# A TV's surround, by encoder: the rate each is held to at up to 5.1.
+SURROUND_ENCODERS = {"eac3": "640k", "ac3": "640k", "aac": "384k"}
 # How far before a converted stream's start its subtitles are read, so a line already on screen
 # when the film resumes is still shown: an input seek drops every subtitle that began before it.
 SUBTITLE_LOOKBACK_S = 10
@@ -444,6 +448,14 @@ class VodPlan:
     # With them, text subtitles as (number among the file's subtitles, language, name, forced): each is
     # written whole as WebVTT beside the stream (``subtitle_file``) and served in its segments' slices.
     subtitle_tracks: tuple[tuple[int, str, str, bool], ...] = ()
+    # A TV's converted form: how each of the file's audio tracks goes in, in the file's order
+    # (``device_fit.converted_sound``): ``copy``, ``<codec>/<channels>`` or ``""`` for stereo AAC.
+    # Empty: every track is stereo AAC, as a browser gets.
+    audio_out: tuple[str, ...] = ()
+    # A picture subtitle (PGS, VobSub) drawn into a transcoded picture: its number among the file's
+    # subtitles. ``burn_hdr``: the picture stays HDR, so the subtitle is dimmed to paper white.
+    burn_subtitle: int | None = None
+    burn_hdr: bool = False
 
 
 @dataclass
@@ -749,7 +761,70 @@ def _trimmed(video: list[str], start_s: int | float) -> list[str]:
     return out
 
 
+def _audio_args(sound: list[str], trim: int | None) -> list[str]:
+    """Encoder options for each output audio stream (``VodPlan.audio_out``), trimmed back to ``trim``
+    (seconds, in the file's own times) when the input was read from earlier."""
+    if not any(sound):
+        # Stereo AAC throughout, as every client got before the TV said what it plays.
+        return [*(["-af", f"atrim=start={trim}"] if trim is not None else []), *STEREO_AAC]
+    args: list[str] = []
+    for n, how in enumerate(sound):
+        if how == "copy":
+            args += [f"-c:a:{n}", "copy"]
+            continue
+        codec, _, channels = how.partition("/")
+        if codec in SURROUND_ENCODERS and channels.isdigit():
+            args += [f"-c:a:{n}", codec, f"-ac:a:{n}", channels, f"-ar:a:{n}", "48000"]
+            args += [f"-b:a:{n}", SURROUND_ENCODERS[codec]]
+        else:
+            args += [f"-c:a:{n}", "aac", f"-ac:a:{n}", "2", f"-ar:a:{n}", "48000", f"-b:a:{n}", "160k"]
+        if trim is not None:
+            args += [f"-filter:a:{n}", f"atrim=start={trim}"]
+    return args
+
+
+# A PQ code value near 203 nits, where HDR puts the white of paper and of subtitles (BT.2408).
+HDR_SUBTITLE_WHITE = 0.58
+
+
+def _burned(video: list[str], subtitle: int, *, hdr: bool, after: bool = False) -> list[str]:
+    """Video options that draw subtitle ``subtitle`` (pictures) into the picture, before its own filters,
+    or ``after`` them for a picture tone-mapped to SDR, so the subtitle keeps its own colours.
+
+    The subtitle's canvas is scaled to the picture's size first: a DVD's is 720x480 whatever the film.
+    ffmpeg feeds a picture subtitle to the overlay with empty frames between events, so the picture
+    never waits for the next line, and an ended subtitle stream lets it run on (``eof_action=pass``).
+    """
+    out = list(video)
+    filters = ""
+    if "-vf" in out:
+        i = out.index("-vf")
+        filters = out[i + 1]
+        del out[i : i + 2]
+    sub = f"[0:s:{subtitle}]"
+    if hdr:
+        w = HDR_SUBTITLE_WHITE
+        sub += f"format=rgba,colorchannelmixer=rr={w}:gg={w}:bb={w}[dim];[dim]"
+    if after and filters:
+        graph = f"[0:V:0]{filters}[mapped];{sub}[mapped]scale2ref[sub][pic];[pic][sub]overlay=eof_action=pass"
+        return ["-filter_complex", graph + ":format=auto[v]", *out]
+    graph = f"{sub}[0:V:0]scale2ref[sub][pic];[pic][sub]overlay=eof_action=pass:format=auto"
+    graph += f",{filters}[v]" if filters else "[v]"
+    return ["-filter_complex", graph, *out]
+
+
 def vod_ffmpeg_attempts(
+    ffmpeg: str, url: str, headers: dict[str, str], outdir: Path, plan: VodPlan, *, vaapi_device: str
+) -> list[tuple[str, list[str]]]:
+    """See ``_vod_attempts``. A burned subtitle is drawn on frames in memory, so an attempt whose frames
+    stay on the GPU (CUDA or VAAPI surfaces) is left out; the next one in the chain takes its place."""
+    attempts = _vod_attempts(ffmpeg, url, headers, outdir, plan, vaapi_device=vaapi_device)
+    if plan.burn_subtitle is None or plan.video == "copy":
+        return attempts
+    return [(name, args) for name, args in attempts if "-hwaccel_output_format" not in args]
+
+
+def _vod_attempts(
     ffmpeg: str, url: str, headers: dict[str, str], outdir: Path, plan: VodPlan, *, vaapi_device: str
 ) -> list[tuple[str, list[str]]]:
     """ffmpeg command lines for one web VOD session, in the order to try them.
@@ -761,17 +836,19 @@ def vod_ffmpeg_attempts(
     def command(decode: list[str], video: list[str]) -> list[str]:
         args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *decode, *_upstream_args(url, headers)]
         seek = plan.start_s
-        audio_filter: list[str] = []
+        trim: int | None = None
+        tracks = list(range(len(plan.audio_renditions))) if plan.audio_renditions else [plan.audio_track or 0]
+        sound = [plan.audio_out[t] if t < len(plan.audio_out) else "" for t in tracks]
         if plan.subtitle_tracks:
             # The file's own times throughout, so subtitles stay in step with picture and sound:
             # ``hls_subtitles`` stamps them with X-TIMESTAMP-MAP. A transcode also reads from a little
             # earlier and trims picture and sound back to the start, so the subtitles of those seconds
-            # are kept; a copied picture cannot be trimmed, so it seeks as usual.
+            # are kept; a copied picture or sound cannot be trimmed, so it seeks as usual.
             args += ["-copyts"]
-            if plan.start_s > 0 and "copy" not in video:
+            if plan.start_s > 0 and "copy" not in video and "copy" not in sound:
                 seek = max(0, plan.start_s - SUBTITLE_LOOKBACK_S)
                 video = _trimmed(video, plan.start_s)
-                audio_filter = ["-af", f"atrim=start={plan.start_s}"]
+                trim = plan.start_s
         if seek > 0:
             args += ["-ss", str(seek)]
         # Faster than playback so seeking a little ahead is free, yet bounded: unthrottled, a remux
@@ -779,14 +856,17 @@ def vod_ffmpeg_attempts(
         args += ["-readrate", VOD_READRATE, "-readrate_initial_burst", VOD_BURST_S]
         # "V" skips cover art. A browser gets one audio track, since it is given no way to switch; a
         # TV's converted form gets them all, as alternative audio (``rendition_map``).
-        args += ["-fflags", "+genpts", "-i", url, "-map", "0:V:0?"]
+        burn = plan.burn_subtitle is not None and "copy" not in video
+        if burn:
+            video = _burned(video, plan.burn_subtitle or 0, hdr=plan.burn_hdr, after=plan.color_convert)
+        args += ["-fflags", "+genpts", "-i", url, "-map", "[v]" if burn else "0:V:0?"]
         if plan.audio_renditions:
             for i in range(len(plan.audio_renditions)):
                 args += ["-map", f"0:a:{i}"]
         else:
             args += ["-map", f"0:a:{plan.audio_track or 0}?"]
         args += video
-        args += [*audio_filter, "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]
+        args += _audio_args(sound, trim)
         hls = ["-f", "hls", "-hls_time", str(VOD_SEGMENT_S), "-hls_list_size", "0", "-hls_playlist_type", "event"]
         hls += ["-hls_flags", "independent_segments"]
         if plan.subtitle_tracks:
@@ -832,7 +912,7 @@ def vod_ffmpeg_attempts(
             chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
         # Should the GPU refuse HEVC, the film still plays: H.264 as any other TV gets it, 1080p at most.
         h264 = replace(plan, hevc=None, max_height=min(plan.max_height or 1080, 1080))
-        return [*chain, *vod_ffmpeg_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]
+        return [*chain, *_vod_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]
     # H.264 for a browser: 8-bit 4:2:0, at most 1080p wide, a keyframe wherever a segment starts.
     # A quality cap scales to the exact size (the shape kept, never up) and lowers the rate ceiling.
     capped = output_size(plan.width, plan.height, plan.max_height) if plan.max_height else None

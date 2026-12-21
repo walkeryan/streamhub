@@ -2182,6 +2182,53 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Draws picture subtitle [number] (one of the converted stream's [PlaybackDescriptor.pictureSubtitles])
+     * into the picture, or none with null, from where the film is: the converted form is resolved
+     * again with it and started there, as a quality switch is. A drawn-in subtitle replaces the text
+     * ones; [thenText] is a text subtitle's language to show instead once the new stream starts. When
+     * the server refuses, what was playing is resolved again and the viewer is told.
+     */
+    fun burnSubtitle(number: Int?, thenText: String? = null) {
+        if (seat != null) return
+        val s = _state.value
+        val stale = s.descriptor ?: return
+        val request = currentRequest ?: return
+        if (stale.live || s.qualitySwitching || !request.preferHls) return
+        if (stale.burnedSubtitle == number && thenText == null) return
+        val target = QualityRequests.burned(request, stale, number)
+        val resumeAt = playbackPosition(stale)
+        attachJob?.cancel(); rewindJob?.cancel(); scrubJob?.cancel()
+        _state.update { it.copy(failure = null, retrying = true, qualitySwitching = true, message = null, scrubTargetMs = null) }
+        attachJob = viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            try {
+                releaseCurrentBuffer()
+                var refused: Exception? = null
+                val fresh = try { coordinator.resolveAgain(positioned(target, resumeAt)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        refused = e
+                        coordinator.resolveAgain(positioned(request.copy(replaces = stale.id), resumeAt))
+                    }
+                currentCoroutineContext().ensureActive()
+                if (sessions.current().catalogScope() != owner) return@launch
+                if (refused == null) {
+                    currentRequest = target
+                    if (number != null || thenText == null) player.disableSubtitles() else player.preferSubtitles(thenText)
+                }
+                start(fresh, resumeAt)
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                refused?.let { flash("Couldn't show those subtitles. ${ApiErrors.describe(it).title}.", QUALITY_NOTICE_MS) }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
+            }
+        }
+    }
+
     /** The title the Source page was last filled for, so a quality switch or Try again doesn't ask again. */
     private var sourcesFor: String? = null
 

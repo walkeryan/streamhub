@@ -634,6 +634,12 @@ data class PlaybackRequest(
      */
     @SerialName("video_hevc") val videoHevc: String? = null,
     /**
+     * The converted form only: a picture subtitle of the file (Blu-ray PGS, DVD VobSub), by its
+     * [PictureSubtitle.number], for the server to draw into the picture. Such subtitles cannot travel
+     * beside the converted stream as text ones do. Left out, nothing is drawn in.
+     */
+    @SerialName("burn_subtitle") val burnSubtitle: Int? = null,
+    /**
      * Set when the player moves on from a stalled channel to another feed of the same game: the
      * channel it leaves, whose stream the server then stops at once instead of holding the source's
      * connection through its linger. Also this title's own id when the player changes how the same
@@ -704,6 +710,15 @@ data class Handoff(
     @SerialName("supports_title_link") val supportsTitleLink: Boolean = false,
 )
 
+/** A subtitle of the file that is pictures (Blu-ray PGS, DVD VobSub): the converted form can draw it into the picture. */
+@Serializable
+data class PictureSubtitle(
+    val number: Int,
+    val language: String = "und",
+    val name: String = "",
+    val forced: Boolean = false,
+)
+
 @Serializable
 data class PlaybackDescriptor(
     val id: String,
@@ -752,6 +767,10 @@ data class PlaybackDescriptor(
      * A room started from this playback is opened on the same track.
      */
     @SerialName("audio_track") val audioTrack: Int? = null,
+    /** The converted form only: the file's picture subtitles, any one of which it can draw in ([PlaybackRequest.burnSubtitle]). */
+    @SerialName("picture_subtitles") val pictureSubtitles: List<PictureSubtitle> = emptyList(),
+    /** The picture subtitle drawn into this stream, by its number; null when none is. */
+    @SerialName("burned_subtitle") val burnedSubtitle: Int? = null,
     /** What is playing and how it reaches this TV, for the player's stream information; null for a hand-off. Informational only. */
     @SerialName("media_info") val mediaInfo: MediaInfo? = null,
     // ---- Player revamp (all optional; see PlaybackExtras.kt) ----

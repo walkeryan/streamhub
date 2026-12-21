@@ -122,6 +122,10 @@ internal data class SettingsModel(
     val audioTracks: List<TrackOption> = emptyList(),
     val textTracks: List<TrackOption> = emptyList(),
     val subtitlesOff: Boolean = true,
+    /** A converted stream's picture subtitles (Blu-ray, DVD), which the server draws into the picture. */
+    val pictureSubtitles: List<PictureChoice> = emptyList(),
+    /** The one drawn in now, by its number; null when none is. */
+    val burnedSubtitle: Int? = null,
     /** The Quality rows (see [QualityPolicy.rows]); empty hides the section: a channel, a room, a title with no lower quality. */
     val quality: List<QualityRow> = emptyList(),
     val qualityNote: String? = null,
@@ -158,6 +162,8 @@ internal class SettingsActions(
     val onAudio: (TrackOption, FocusRequester) -> Unit = { _, _ -> },
     val onSubtitlesOff: () -> Unit = {},
     val onSubtitle: (TrackOption) -> Unit = {},
+    /** A picture subtitle was chosen to be drawn into the picture (null: none). */
+    val onBurn: (Int?) -> Unit = {},
     val onQuality: (QualityRow) -> Unit = {},
     val onToggleAutoplay: () -> Unit = {},
     val onToggleBackMinimises: () -> Unit = {},
@@ -174,6 +180,9 @@ internal class SettingsActions(
     val onRetry: () -> Unit = {},
     val onClose: () -> Unit = {},
 )
+
+/** A picture subtitle on the Subtitles page: its number in the file, and its row's wording. */
+internal data class PictureChoice(val number: Int, val label: String)
 
 /** The drawer's pages: the menu, and the lists its rows open. */
 internal enum class DrawerPage { Menu, Source, Audio, Subtitles, Quality, Sleep }
@@ -345,7 +354,8 @@ private fun Menu(
     PageRow("Audio", audio, GlassIcons.Audio, row.focusRequester(openers.getValue(DrawerPage.Audio)).then(firstHere())) { open(DrawerPage.Audio) }
     // A blocked track is said on the menu too: it is why nothing is heard.
     if (m.audioBlocked) m.audioNotice?.let { Note(it, t.danger) }
-    val subtitles = if (m.subtitlesOff) "Off" else m.textTracks.firstOrNull { it.selected }?.label ?: "On"
+    val burned = m.pictureSubtitles.firstOrNull { it.number == m.burnedSubtitle }?.label
+    val subtitles = burned ?: if (m.subtitlesOff) "Off" else m.textTracks.firstOrNull { it.selected }?.label ?: "On"
     PageRow("Subtitles", subtitles, GlassIcons.Subtitles, row.focusRequester(openers.getValue(DrawerPage.Subtitles))) { open(DrawerPage.Subtitles) }
     if (m.quality.isNotEmpty()) {
         PageRow("Quality", m.quality.firstOrNull { it.checked }?.label ?: "Auto", GlassIcons.Settings,
@@ -491,17 +501,29 @@ private fun SubtitlesPage(m: SettingsModel, a: SettingsActions, onBack: () -> Bo
     PageHeading("Subtitles", onBack)
     val off = remember { FocusRequester() }
     val on = remember { FocusRequester() }
-    val selected = m.textTracks.firstOrNull { it.selected && it.supported }.takeIf { !m.subtitlesOff }
-    GlassRow("Off", a.onSubtitlesOff, Modifier.fillMaxWidth().focusRequester(off), checkable = true, checked = m.subtitlesOff)
+    val burned = m.burnedSubtitle.takeIf { n -> m.pictureSubtitles.any { it.number == n } }
+    val selected = m.textTracks.firstOrNull { it.selected && it.supported }.takeIf { !m.subtitlesOff && burned == null }
+    GlassRow("Off", a.onSubtitlesOff, Modifier.fillMaxWidth().focusRequester(off), checkable = true, checked = m.subtitlesOff && burned == null)
     m.textTracks.forEach { tr ->
         GlassRow(
             tr.label + if (tr.supported) "" else UNSUPPORTED_TRACK, { a.onSubtitle(tr) },
             Modifier.fillMaxWidth().then(if (tr == selected) Modifier.focusRequester(on) else Modifier),
-            checkable = true, checked = !m.subtitlesOff && tr.selected, enabled = tr.supported,
+            checkable = true, checked = burned == null && !m.subtitlesOff && tr.selected, enabled = tr.supported,
         )
     }
-    if (m.textTracks.isEmpty()) Note("This title has no subtitles.")
-    FocusOnShow(if (selected != null) on else off)
+    if (m.pictureSubtitles.isNotEmpty()) {
+        Divider()
+        Note("Drawn into the picture (takes a moment to start)")
+        m.pictureSubtitles.forEach { p ->
+            GlassRow(
+                p.label, { a.onBurn(p.number) },
+                Modifier.fillMaxWidth().then(if (p.number == burned) Modifier.focusRequester(on) else Modifier),
+                checkable = true, checked = p.number == burned,
+            )
+        }
+    }
+    if (m.textTracks.isEmpty() && m.pictureSubtitles.isEmpty()) Note("This title has no subtitles.")
+    FocusOnShow(if (selected != null || burned != null) on else off)
 }
 
 @Composable

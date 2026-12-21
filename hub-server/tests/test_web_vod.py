@@ -23,7 +23,7 @@ from app.proxy.stream_proxy import StreamProxy, VodPlan, named_master, rendition
 from app.services import media_probe
 from app.services.audio_selection import audio_info, default_track, preferred_track, probe_tracks
 from app.services.media_probe import MediaProbe, cached_probe, ffprobe_args, parse_probe
-from app.services.playback import rendition_names, subtitle_names, web_vod_plan
+from app.services.playback import picture_subtitle_names, rendition_names, subtitle_names, web_vod_plan
 from app.services.sources import LAZY_GEN, item_row, upsert_titles
 from tests.conftest import Api
 
@@ -931,6 +931,50 @@ def test_text_subtitles_are_read_from_before_the_start_and_picture_and_sound_tri
     assert "-copyts" not in args and args[args.index("-ss") + 1] == "600" and "webvtt" not in args
 
 
+def test_a_tvs_surround_is_copied_or_encoded_per_track(tmp_path: Path) -> None:
+    both = (("eng", "English"), ("fra", "French"), ("deu", "German"))
+    plan = VodPlan(
+        video="transcode", hw="none", codec="hevc", width=1920, audio_renditions=both, audio_out=("copy", "eac3/6", "")
+    )
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    assert after(args, "-c:a:0") == "copy" and "-ac:a:0" not in args and "-b:a:0" not in args
+    assert (after(args, "-c:a:1"), after(args, "-ac:a:1"), after(args, "-b:a:1")) == ("eac3", "6", "640k")
+    assert (after(args, "-c:a:2"), after(args, "-ac:a:2"), after(args, "-b:a:2")) == ("aac", "2", "160k")
+    assert "-c:a" not in args and "-ac" not in args  # no option for every stream overrides one stream's
+    # One track: the chosen track's own way.
+    one = VodPlan(video="transcode", hw="none", codec="hevc", width=1920, audio_track=1, audio_out=("", "aac/6"))
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, one, vaapi_device="")
+    assert (after(args, "-c:a:0"), after(args, "-ac:a:0"), after(args, "-b:a:0")) == ("aac", "6", "384k")
+    # Without a TV that said what it plays, nothing changes: stereo AAC for every stream.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(one, audio_out=()), vaapi_device=""
+    )
+    assert (after(args, "-c:a"), after(args, "-ac"), after(args, "-b:a")) == ("aac", "2", "160k")
+
+
+def test_copied_sound_is_never_trimmed_so_the_start_is_not_read_early(tmp_path: Path) -> None:
+    subs = ((0, "eng", "English", False),)
+    plan = VodPlan(
+        video="transcode",
+        hw="none",
+        codec="hevc",
+        width=1920,
+        start_s=600,
+        audio_renditions=(("eng", "English"), ("fra", "French")),
+        audio_out=("eac3/6", "aac/6"),
+        subtitle_tracks=subs,
+    )
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    # Encoded sound is trimmed stream by stream, like the picture.
+    assert after(args, "-ss") == "590" and after(args, "-filter:a:0") == after(args, "-filter:a:1") == "atrim=start=600"
+    assert "-af" not in args
+    # A copied track cannot be trimmed: the stream starts where it was asked to, as a copied picture does.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, audio_out=("copy", "aac/6")), vaapi_device=""
+    )
+    assert after(args, "-ss") == "600" and "atrim" not in " ".join(args) and "trim=" not in after(args, "-vf")
+
+
 def test_master_playlist_offers_the_subtitles_as_their_own_group() -> None:
     master = (
         "#EXTM3U\n"
@@ -956,6 +1000,125 @@ def test_only_text_subtitles_are_sent_alongside() -> None:
         {"language": "fra", "codec": "ass", "forced": True, "title": None},
     ]
     assert subtitle_names(subs) == [[1, "eng", "SDH", False], [2, "fra", "French", True]]
+
+
+def test_picture_subtitles_are_offered_to_be_drawn_into_the_picture() -> None:
+    subs = [
+        {"language": "eng", "codec": "hdmv_pgs_subtitle", "forced": False, "title": None},
+        {"language": "eng", "codec": "subrip", "forced": False, "title": "SDH"},
+        {"language": "fra", "codec": "dvd_subtitle", "forced": True, "title": "Signs"},
+        {"language": "und", "codec": "hdmv_pgs_subtitle", "forced": False, "title": None},
+    ]
+    assert picture_subtitle_names(subs) == [
+        [0, "eng", "English", False],
+        [2, "fra", "Signs", True],
+        [3, "und", "Subtitles 4", False],
+    ]
+
+
+def test_a_burned_subtitle_is_drawn_before_the_pictures_own_filters(tmp_path: Path) -> None:
+    plan = VodPlan(video="transcode", hw="none", codec="hevc", width=3840, start_s=600, family="tv", burn_subtitle=2)
+    [*_, (_label, args)] = vod_ffmpeg_attempts("ffmpeg", "http://x/film.mkv", {}, tmp_path, plan, vaapi_device="")
+    graph = args[args.index("-filter_complex") + 1]
+    # Scaled to the picture first (a DVD's canvas is 720x480), then the picture is resized as before.
+    assert graph.startswith("[0:s:2][0:V:0]scale2ref[sub][pic];[pic][sub]overlay=eof_action=pass")
+    assert graph.endswith(",scale=1920:-2,format=yuv420p[v]") and "colorchannelmixer" not in graph
+    assert "-vf" not in args and args[args.index("-map") + 1] == "[v]"
+    # A picture kept HDR dims the subtitle to paper white, so it does not glare.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, burn_hdr=True), vaapi_device=""
+    )
+    assert args[args.index("-filter_complex") + 1].startswith(
+        "[0:s:2]format=rgba,colorchannelmixer=rr=0.58:gg=0.58:bb=0.58[dim];[dim][0:V:0]scale2ref"
+    )
+    # A picture tone-mapped to SDR gets its subtitle afterwards, in the subtitle's own colours.
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, color_convert=True), vaapi_device=""
+    )
+    graph = args[args.index("-filter_complex") + 1]
+    assert (
+        graph.startswith("[0:V:0]scale=1920:-2:flags=fast_bilinear,libplacebo=") and "[mapped];[0:s:2][mapped]" in graph
+    )
+    assert graph.endswith("[pic][sub]overlay=eof_action=pass:format=auto[v]")
+    # With text subtitles too, the picture is trimmed back to the start after the subtitle is drawn.
+    text = ((1, "eng", "English", False),)
+    [*_, (_label, args)] = vod_ffmpeg_attempts(
+        "ffmpeg", "http://x/film.mkv", {}, tmp_path, replace(plan, subtitle_tracks=text), vaapi_device=""
+    )
+    assert args[args.index("-filter_complex") + 1].endswith(
+        "overlay=eof_action=pass:format=auto,trim=start=600,scale=1920:-2,format=yuv420p[v]"
+    )
+
+
+def test_a_burned_subtitle_skips_the_attempts_whose_frames_stay_on_the_gpu(tmp_path: Path) -> None:
+    def labels(plan: VodPlan) -> list[str]:
+        return [label for label, _ in vod_ffmpeg_attempts("f", "http://x/f.mkv", {}, tmp_path, plan, vaapi_device="d")]
+
+    hevc = VodPlan(video="transcode", hw="nvenc", codec="hevc", width=3840, height=2160, hevc="main10", family="tv")
+    assert labels(hevc)[:2] == ["hevc+cuda", "hevc"]
+    assert labels(replace(hevc, burn_subtitle=0))[0] == "hevc" and "hevc+cuda" not in labels(
+        replace(hevc, burn_subtitle=0)
+    )
+    vaapi = VodPlan(video="transcode", hw="vaapi", codec="hevc", width=1920, family="tv")
+    assert labels(vaapi) == ["vaapi", "libx264"] and labels(replace(vaapi, burn_subtitle=0)) == ["libx264"]
+    # Decoded on the GPU but handed back as ordinary frames: still drawn on, still tried first.
+    nvenc = VodPlan(video="transcode", hw="nvenc", codec="hevc", width=1920, family="tv", burn_subtitle=0)
+    assert labels(nvenc) == ["nvenc+cuda", "nvenc", "libx264"]
+    copied = VodPlan(video="copy", family="tv", burn_subtitle=0)
+    [(_label, args)] = vod_ffmpeg_attempts("f", "http://x/f.mkv", {}, tmp_path, copied, vaapi_device="d")
+    assert "-filter_complex" not in args
+
+
+async def test_tv_converted_form_draws_a_picture_subtitle_it_is_asked_for(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.accept_disclaimer()
+    key = "lib:library:8"
+    async with api.c.db.session() as session:
+        config = api.c.crypto.encrypt_json({"server_url": MANAGER, "token": "fixture"})
+        session.add(Source(id="library", type="plex", name="Library", config_enc=config))
+        session.add(
+            Title(
+                source_id="library",
+                ext_id="8",
+                kind="movie",
+                title="The Mill",
+                extra={"part_key": "/library/parts/8/file.mkv", "container": "mkv"},
+            )
+        )
+        await session.commit()
+    subtitles = [
+        {"language": "eng", "codec": "hdmv_pgs_subtitle", "forced": False, "title": None},
+        {"language": "eng", "codec": "subrip", "forced": False, "title": None},
+    ]
+    api.c.playback.probe = FakeProbe(probe(subtitles=subtitles))
+    runs: list[list[str]] = []
+
+    async def spawn(*args: Any, **kwargs: Any) -> Process:
+        runs.append(list(args))
+        write_started(list(args))
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    request = {"id": key, "client": "android_tv", "variant_id": key, "source_id": "library", "prefer_hls": True}
+    d = (await api.post("/playback/resolve", json=request)).json()
+    # The TV is told which subtitles it may have drawn in; none is, until it asks.
+    assert d["picture_subtitles"] == [{"number": 0, "language": "eng", "name": "English", "forced": False}]
+    assert d["burned_subtitle"] is None
+    d = (await api.post("/playback/resolve", json={**request, "burn_subtitle": 0})).json()
+    assert d["burned_subtitle"] == 0
+    response = await api.client.get(local(d["url"]))
+    assert response.status_code == 200, response.text
+    args = runs[-1]
+    # The subtitle is sized to the picture and laid over it after any colour conversion.
+    graph = args[args.index("-filter_complex") + 1]
+    assert "[0:s:0]" in graph and "scale2ref" in graph
+    assert graph.endswith("overlay=eof_action=pass:format=auto[v]")
+    assert "[v]" in args and "0:V:0?" not in args
+    # A text subtitle travels beside the stream; only a picture one is drawn in.
+    refused = await api.post("/playback/resolve", json={**request, "burn_subtitle": 1})
+    assert refused.status_code == 400 and refused.json()["code"] == "subtitle_unavailable"
+    await api.c.proxy.shutdown()
 
 
 async def test_tv_converted_form_sends_text_subtitles_alongside(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:

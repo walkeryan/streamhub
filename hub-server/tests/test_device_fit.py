@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.device_fit import gaps
+from app.services.device_fit import converted_sound, gaps
 
 TV = {"video_codecs": ["h264", "hevc", "vp9"], "hevc_main10": True, "audio_codecs": ["aac", "ac3", "eac3"]}
 
@@ -96,3 +96,27 @@ def test_the_probe_keeps_the_dolby_vision_profile() -> None:
     probe = parse_probe({"streams": [stream], "format": {}})
     assert probe is not None
     assert probe["video"]["dolby_vision"] is True and probe["video"]["dv_profile"] == 5
+
+
+def test_converted_sound_keeps_dolby_and_surround_the_tv_plays() -> None:
+    tracks = [
+        {"codec": "eac3", "channels": 6},  # Dolby Digital Plus, maybe with Atmos: untouched
+        {"codec": "dts", "channels": 8},  # 7.1 becomes 5.1
+        {"codec": "aac", "channels": 2},
+        {"codec": "truehd", "channels": 6},
+        {"codec": "ac3", "channels": 2},
+    ]
+    assert converted_sound(tracks, ["aac", "ac3", "eac3"]) == ["copy", "eac3/6", "", "eac3/6", "copy"]
+    # Only AC-3: E-AC-3 is encoded as AC-3; no Dolby at all: 5.1 AAC, which every Android TV decodes.
+    assert converted_sound(tracks, ["AAC", "ac3"]) == ["ac3/6", "ac3/6", "", "ac3/6", "copy"]
+    assert converted_sound(tracks, ["aac"]) == ["aac/6", "aac/6", "", "aac/6", ""]
+    # Four channels stay four.
+    assert converted_sound([{"codec": "flac", "channels": 4}], ["aac"]) == ["aac/4"]
+
+
+def test_converted_sound_is_stereo_as_before_when_nothing_would_change() -> None:
+    tracks = [{"codec": "dts", "channels": 6}]
+    assert converted_sound(tracks, None) == [] and converted_sound(tracks, []) == []  # the TV did not say
+    assert converted_sound([{"codec": "aac", "channels": 2}, {"codec": "mp3", "channels": 1}], ["eac3"]) == []
+    # An unknown or malformed channel count is treated as stereo.
+    assert converted_sound([{"codec": "dts", "channels": True}, {"codec": "dts"}], ["eac3"]) == []
