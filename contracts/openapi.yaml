@@ -1969,6 +1969,90 @@ components:
         recent_failures:
           type: array
           items: { type: object, required: [kind], properties: { kind: {type: string}, error: {type: string, nullable: true}, at: {type: string, nullable: true, format: date-time} } }
+    AdminDashboard:
+      type: object
+      required: [generated_at, sessions, sources, errors, errors_dropped, errors_capacity]
+      properties:
+        generated_at: {type: string, format: date-time}
+        sessions: { type: array, items: { $ref: '#/components/schemas/DashboardSession' } }
+        sources: { type: array, items: { $ref: '#/components/schemas/DashboardSource' }, description: "Every source but streaming services, by priority then name" }
+        errors: { type: array, items: { $ref: '#/components/schemas/DashboardError' }, description: newest first }
+        errors_dropped: {type: integer, description: "older entries pushed out of the list since the server started"}
+        errors_capacity: {type: integer, description: "how many entries the list keeps"}
+    DashboardSession:
+      type: object
+      description: One stream someone is playing, or a title opened in another app.
+      required: [id, user_id, profile_id, mode, started_at]
+      properties:
+        id: {type: string, description: "stable for one stream while it plays; names nothing"}
+        user_id: {type: string}
+        user_name: {type: string, nullable: true}
+        profile_id: {type: string}
+        profile_name: {type: string, nullable: true}
+        device_kind: {type: string, nullable: true, description: "browser, tv or api: the signed-in device"}
+        device_label: {type: string, nullable: true, description: "\"Chrome on Linux\", \"TV\""}
+        client: {type: string, nullable: true, description: "web or android_tv; null for a hand-off"}
+        content_id: {type: string, nullable: true, description: "the id that was resolved; null when the title is"}
+        title: {type: string, nullable: true, description: null for adult titles}
+        kind: {type: string, nullable: true}
+        source_id: {type: string, nullable: true}
+        source_name: {type: string, nullable: true}
+        mode:
+          type: string
+          enum: [direct, proxy, hls, handoff]
+          description: "direct: from the source itself (the server sees only progress reports); proxy: through this server as it is; hls: converted here; handoff: opened in another app"
+        video:
+          type: string
+          nullable: true
+          enum: [copy, transcode, canvas, null]
+          description: "converted streams: the video remuxed as it is, encoded here, or drawn for the canvas player"
+        video_codec: {type: string, nullable: true}
+        height: {type: integer, nullable: true, description: "the height an encode is held to, or a copied file's own"}
+        source_height: {type: integer, nullable: true}
+        max_bitrate_kbps: {type: integer, nullable: true}
+        handoff_service: {type: string, nullable: true}
+        address: {type: string, nullable: true, description: "the client address playback was asked from (else the device's last sign-in address)"}
+        at_home: {type: boolean, nullable: true, description: "that address is on the home networks; null when unknown"}
+        started_at: {type: string, format: date-time}
+        idle_s: {type: integer, nullable: true, description: "seconds since the stream last showed activity; null for a hand-off"}
+    DashboardSyncRun:
+      type: object
+      required: [consecutive_failures]
+      properties:
+        status: {type: string, nullable: true, enum: [ok, error, null], description: "the newest finished run; null when none is kept (sync_run keeps 14 days)"}
+        started_at: {type: string, nullable: true, format: date-time}
+        finished_at: {type: string, nullable: true, format: date-time}
+        message: {type: string, nullable: true, description: redacted}
+        consecutive_failures: {type: integer, description: "finished runs that failed in a row, newest first, up to 20"}
+    DashboardSource:
+      type: object
+      required: [id, name, type, enabled, status, syncing, catalog, epg, consecutive_failures, connections_in_use]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {type: string}
+        enabled: {type: boolean}
+        status: {type: string, description: "ok, syncing, error or unauthenticated, as the latest catalog sync left it"}
+        syncing: {type: boolean}
+        last_sync: {type: string, nullable: true, format: date-time, description: the last successful catalog sync}
+        next_sync: {type: string, nullable: true, format: date-time, description: "when the schedule next syncs it; a failed sync is tried again at the next 5-minute tick"}
+        last_error: {type: string, nullable: true, description: redacted}
+        catalog: { $ref: '#/components/schemas/DashboardSyncRun' }
+        epg: { $ref: '#/components/schemas/DashboardSyncRun' }
+        consecutive_failures: {type: integer, description: "the larger of the catalog's and the guide's failures in a row"}
+        connections_in_use: {type: integer, description: "upstream connections this server holds on the source now"}
+        max_connections: {type: integer, nullable: true}
+    DashboardError:
+      type: object
+      required: [at, level, logger, message, count]
+      properties:
+        at: {type: string, format: date-time, description: "the latest occurrence"}
+        level: {type: string, enum: [warning, error, critical]}
+        logger: {type: string}
+        message: {type: string, description: "redacted, at most 500 characters"}
+        exception: {type: string, nullable: true, description: "the exception's type and message, redacted"}
+        context: {type: object, additionalProperties: {type: string}, description: "the record's own fields (a source id, a status), redacted"}
+        count: {type: integer, description: "the same record logged again straight after itself"}
     Disclaimer:
       type: object
       required: [version, text]
@@ -3918,6 +4002,18 @@ paths:
         '200': { description: one entry per check, in this order, content: { application/json: { schema: { $ref: '#/components/schemas/RemoteAccessReport' } } } }
         '409': { description: check_running }
         '429': { description: Too many checks from this address }
+  /system/dashboard:
+    get:
+      summary: Live sessions, how each stream is delivered, source health and recent errors (system.manage)
+      description: >-
+        A snapshot for the admin dashboard, read from what the server already keeps in memory and in
+        sync_run; nothing is stored for it. Sessions are the streams the per-user limit counts (activity in
+        the last 30 seconds) plus hand-offs to other apps opened in the last ten minutes. Errors are the last
+        200 warnings and errors logged since the server started, redacted like the log itself (credentials,
+        tokens and credential-looking URL parts removed), each message cut at 500 characters. Sent
+        Cache-Control private, no-store.
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AdminDashboard' } } } }
   /settings/request_manager:
     get: { summary: The API key is write-only (system.manage), responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/RequestManagerSettings' } } } } } }
     put:

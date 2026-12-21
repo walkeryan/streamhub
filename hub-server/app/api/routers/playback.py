@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api import schemas as S
-from app.api.deps import Admin, C, P, bitrate_cap, require_reachable
+from app.api.deps import Admin, C, P, at_home, bitrate_cap, client_ip, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
 from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
@@ -105,10 +105,32 @@ async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict
     if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):
         # The TV playing the file itself: what it cannot play of it, so it asks for the converted form first.
         result["device_gaps"] = await c.playback.device_gaps(result["variant_id"], body.device.model_dump())
+    _note_for_dashboard(request, c, p, body.id, result)
     result["buffer_available"] = False
     if c.proxy.dvr.enabled and result.get("mode") == "hls" and result.get("live") and body.id.startswith("ch:"):
         result["buffer_available"] = not body.preview_only
     return result
+
+
+def _note_for_dashboard(request: Request, c: Any, p: Any, ref: str, result: dict[str, Any]) -> None:
+    """Tell the stream registry where this playback was asked from, for the administrator's dashboard."""
+    if not p.user_id:
+        return
+    address, home = client_ip(request, c.settings), at_home(request, c)
+    if result.get("mode") == "handoff":
+        handoff = result.get("handoff") or {}
+        c.streams.note_handoff(
+            p.user_id,
+            p.profile_id,
+            p.session_id,
+            ref,
+            title=result.get("title"),
+            service=handoff.get("service_key") if isinstance(handoff, dict) else None,
+            address=address,
+            home=home,
+        )
+    else:
+        c.streams.note_address(p.user_id, p.session_id, ref, address, home)
 
 
 @router.get("/playback/alternates", response_model=S.PlaybackAlternates, tags=["playback"])

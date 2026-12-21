@@ -6802,6 +6802,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live sessions, how each stream is delivered, source health and recent errors (system.manage)
+         * @description A snapshot for the admin dashboard, read from what the server already keeps in memory and in sync_run; nothing is stored for it. Sessions are the streams the per-user limit counts (activity in the last 30 seconds) plus hand-offs to other apps opened in the last ten minutes. Errors are the last 200 warnings and errors logged since the server started, redacted like the log itself (credentials, tokens and credential-looking URL parts removed), each message cut at 500 characters. Sent Cache-Control private, no-store.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminDashboard"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/request_manager": {
         parameters: {
             query?: never;
@@ -10106,6 +10145,128 @@ export interface components {
                 /** Format: date-time */
                 at?: string | null;
             }[];
+        };
+        AdminDashboard: {
+            /** Format: date-time */
+            generated_at: string;
+            sessions: components["schemas"]["DashboardSession"][];
+            /** @description Every source but streaming services, by priority then name */
+            sources: components["schemas"]["DashboardSource"][];
+            /** @description newest first */
+            errors: components["schemas"]["DashboardError"][];
+            /** @description older entries pushed out of the list since the server started */
+            errors_dropped: number;
+            /** @description how many entries the list keeps */
+            errors_capacity: number;
+        };
+        /** @description One stream someone is playing, or a title opened in another app. */
+        DashboardSession: {
+            /** @description stable for one stream while it plays; names nothing */
+            id: string;
+            user_id: string;
+            user_name?: string | null;
+            profile_id: string;
+            profile_name?: string | null;
+            /** @description browser, tv or api: the signed-in device */
+            device_kind?: string | null;
+            /** @description "Chrome on Linux", "TV" */
+            device_label?: string | null;
+            /** @description web or android_tv; null for a hand-off */
+            client?: string | null;
+            /** @description the id that was resolved; null when the title is */
+            content_id?: string | null;
+            /** @description null for adult titles */
+            title?: string | null;
+            kind?: string | null;
+            source_id?: string | null;
+            source_name?: string | null;
+            /**
+             * @description direct: from the source itself (the server sees only progress reports); proxy: through this server as it is; hls: converted here; handoff: opened in another app
+             * @enum {string}
+             */
+            mode: "direct" | "proxy" | "hls" | "handoff";
+            /**
+             * @description converted streams: the video remuxed as it is, encoded here, or drawn for the canvas player
+             * @enum {string|null}
+             */
+            video?: "copy" | "transcode" | "canvas" | null;
+            video_codec?: string | null;
+            /** @description the height an encode is held to, or a copied file's own */
+            height?: number | null;
+            source_height?: number | null;
+            max_bitrate_kbps?: number | null;
+            handoff_service?: string | null;
+            /** @description the client address playback was asked from (else the device's last sign-in address) */
+            address?: string | null;
+            /** @description that address is on the home networks; null when unknown */
+            at_home?: boolean | null;
+            /** Format: date-time */
+            started_at: string;
+            /** @description seconds since the stream last showed activity; null for a hand-off */
+            idle_s?: number | null;
+        };
+        DashboardSyncRun: {
+            /**
+             * @description the newest finished run; null when none is kept (sync_run keeps 14 days)
+             * @enum {string|null}
+             */
+            status?: "ok" | "error" | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description redacted */
+            message?: string | null;
+            /** @description finished runs that failed in a row, newest first, up to 20 */
+            consecutive_failures: number;
+        };
+        DashboardSource: {
+            id: string;
+            name: string;
+            type: string;
+            enabled: boolean;
+            /** @description ok, syncing, error or unauthenticated, as the latest catalog sync left it */
+            status: string;
+            syncing: boolean;
+            /**
+             * Format: date-time
+             * @description the last successful catalog sync
+             */
+            last_sync?: string | null;
+            /**
+             * Format: date-time
+             * @description when the schedule next syncs it; a failed sync is tried again at the next 5-minute tick
+             */
+            next_sync?: string | null;
+            /** @description redacted */
+            last_error?: string | null;
+            catalog: components["schemas"]["DashboardSyncRun"];
+            epg: components["schemas"]["DashboardSyncRun"];
+            /** @description the larger of the catalog's and the guide's failures in a row */
+            consecutive_failures: number;
+            /** @description upstream connections this server holds on the source now */
+            connections_in_use: number;
+            max_connections?: number | null;
+        };
+        DashboardError: {
+            /**
+             * Format: date-time
+             * @description the latest occurrence
+             */
+            at: string;
+            /** @enum {string} */
+            level: "warning" | "error" | "critical";
+            logger: string;
+            /** @description redacted, at most 500 characters */
+            message: string;
+            /** @description the exception's type and message, redacted */
+            exception?: string | null;
+            /** @description the record's own fields (a source id, a status), redacted */
+            context?: {
+                [key: string]: string;
+            };
+            /** @description the same record logged again straight after itself */
+            count: number;
         };
         Disclaimer: {
             version: string;

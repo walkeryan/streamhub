@@ -1214,6 +1214,85 @@ class MediaAnalysisStatus(_M):
     recent_failures: list[MediaAnalysisFailure] = Field(default_factory=list)
 
 
+DashboardModeL = Literal["direct", "proxy", "hls", "handoff"]
+
+
+class DashboardSession(_M):
+    id: str = Field(description="stable for one stream while it plays; names nothing")
+    user_id: str
+    user_name: str | None = None
+    profile_id: str
+    profile_name: str | None = None
+    device_kind: str | None = Field(default=None, description="browser, tv or api: the signed-in device")
+    device_label: str | None = Field(default=None, description='"Chrome on Linux", "TV"')
+    client: str | None = Field(default=None, description="web or android_tv; null for a hand-off")
+    content_id: str | None = Field(default=None, description="the id that was resolved; null when the title is")
+    title: str | None = Field(default=None, description="null for adult titles")
+    kind: str | None = None
+    source_id: str | None = None
+    source_name: str | None = None
+    mode: DashboardModeL = Field(
+        description="direct: from the source itself; proxy: through this server as it is; hls: converted here; "
+        "handoff: opened in another app"
+    )
+    video: Literal["copy", "transcode", "canvas"] | None = Field(
+        default=None, description="converted streams: the video remuxed as it is, encoded here, or drawn for canvas"
+    )
+    video_codec: str | None = None
+    height: int | None = Field(default=None, description="the height an encode is held to, or a copied file's own")
+    source_height: int | None = None
+    max_bitrate_kbps: int | None = None
+    handoff_service: str | None = None
+    address: str | None = Field(default=None, description="the client address playback was asked from")
+    at_home: bool | None = Field(default=None, description="that address is on the home networks; null when unknown")
+    started_at: datetime
+    idle_s: int | None = Field(default=None, description="seconds since the stream last showed activity")
+
+
+class DashboardSyncRun(_M):
+    status: Literal["ok", "error"] | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    message: str | None = None
+    consecutive_failures: int = 0
+
+
+class DashboardSource(_M):
+    id: str
+    name: str
+    type: str
+    enabled: bool
+    status: str
+    syncing: bool
+    last_sync: datetime | None = None
+    next_sync: datetime | None = None
+    last_error: str | None = None
+    catalog: DashboardSyncRun
+    epg: DashboardSyncRun
+    consecutive_failures: int = Field(description="the larger of the catalog's and the guide's failures in a row")
+    connections_in_use: int
+    max_connections: int | None = None
+
+
+class DashboardError(_M):
+    at: datetime
+    level: Literal["warning", "error", "critical"]
+    logger: str
+    message: str = Field(description="redacted, at most 500 characters")
+    exception: str | None = None
+    context: dict[str, str] = Field(default_factory=dict)
+    count: int = Field(description="the same record repeated straight after itself")
+
+
+class AdminDashboard(_M):
+    generated_at: datetime
+    sessions: list[DashboardSession]
+    sources: list[DashboardSource]
+    errors: list[DashboardError] = Field(description="newest first")
+    errors_dropped: int = Field(description="older entries pushed out of the list since the server started")
+    errors_capacity: int
+
+
 class TvAppRelease(_M):
     version_code: int
     version_name: str
