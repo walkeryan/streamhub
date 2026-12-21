@@ -31,8 +31,10 @@ android {
         applicationId = "com.streamhub.tv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 50
-        versionName = "1.12.1"
+        versionCode = 52
+        versionName = "1.13.0"
+        // On-device tests (src/androidTest): ./gradlew :app:connectedDebugAndroidTest with a TV or emulator attached.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -87,6 +89,8 @@ dependencies {
     implementation(project(":feature:player"))
     implementation(project(":feature:browse"))
     implementation(libs.androidx.datastore.preferences)
+    // Continue Watching in the launcher's Watch Next row (googletv/WatchNextPublisher.kt).
+    implementation(libs.androidx.tvprovider)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -109,6 +113,10 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.compose.bom))

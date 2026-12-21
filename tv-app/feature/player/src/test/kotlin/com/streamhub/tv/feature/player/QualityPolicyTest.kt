@@ -376,6 +376,20 @@ class QualityPolicyTest {
         assertEquals(played.copy(variantId = "lib:s1:42", replaces = "tmdb:movie:7"), QualityRequests.file(capped, kept = null, d = file))
     }
 
+    @Test fun aPictureSubtitleIsAskedForOnTheConvertedFormAndKeptThroughQualities() {
+        val capped = QualityRequests.converted(played, file, row720)
+        val burned = QualityRequests.burned(capped, file.copy(mode = PlaybackMode.HLS), 3)
+        assertEquals(capped.copy(burnSubtitle = 3), burned)
+        assertTrue(StreamHubJson.encodeToString(PlaybackRequest.serializer(), burned).contains("\"burn_subtitle\":3"))
+        // Another quality keeps it drawn in; none asked for leaves the field out.
+        assertEquals(3, QualityRequests.converted(burned, file, cap(480, 1_400)).burnSubtitle)
+        assertNull(QualityRequests.burned(burned, file, null).burnSubtitle)
+        assertFalse(StreamHubJson.encodeToString(PlaybackRequest.serializer(), capped).contains("burn_subtitle"))
+        // The file itself carries its picture subtitles as tracks: nothing to ask for, and the field goes when it is played again.
+        assertEquals(played, QualityRequests.burned(played, file, 3))
+        assertNull(QualityRequests.file(burned, kept = null, d = file).burnSubtitle)
+    }
+
     @Test fun onlyAConvertedStreamIsStartedAtAPositionByTheServer() {
         assertEquals(played, QualityRequests.positioned(played, 600_000))
         assertEquals(600_000L, QualityRequests.positioned(QualityRequests.converted(played, file, row720), 600_000).startPositionMs)

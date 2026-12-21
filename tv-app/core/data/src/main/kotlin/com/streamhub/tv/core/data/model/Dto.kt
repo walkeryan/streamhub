@@ -43,6 +43,27 @@ data class PlayerTokenResponse(
     @SerialName("expires_in") val expiresIn: Long,
 )
 
+/** POST /auth/native-token: the TV's own credential for the session its web app holds. */
+@Serializable
+data class NativeTokenResponse(@SerialName("native_token") val nativeToken: String) {
+    override fun toString(): String = "NativeTokenResponse([REDACTED])"
+}
+
+@Serializable
+data class NativeRefreshRequest(@SerialName("native_token") val nativeToken: String) {
+    override fun toString(): String = "NativeRefreshRequest([REDACTED])"
+}
+
+/** POST /auth/native-refresh: an access token and the next native token (they rotate). */
+@Serializable
+data class NativeTokens(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("native_token") val nativeToken: String,
+    val profile: Profile,
+) {
+    override fun toString(): String = "NativeTokens([REDACTED], profile=${profile.id})"
+}
+
 @Serializable
 data class DeviceCode(
     @SerialName("device_code") val deviceCode: String,
@@ -79,6 +100,10 @@ data class Profile(
     @SerialName("disclaimer_accepted_version") val disclaimerAcceptedVersion: String? = null,
     @SerialName("has_password") val hasPassword: Boolean = false,
     @SerialName("content_restricted") val contentRestricted: Boolean = false,
+    /** "pin", "arrows" or "password": how this profile's own secret is asked for; null without one or from an older server. */
+    @SerialName("pin_kind") val pinKind: String? = null,
+    /** The length of an arrow-pattern secret. */
+    @SerialName("pin_arrows") val pinArrows: Int? = null,
 )
 
 /**
@@ -225,6 +250,8 @@ data class Tile(
     @SerialName("season_number") val seasonNumber: Int? = null,
     @SerialName("episode_number") val episodeNumber: Int? = null,
     @SerialName("runtime_min") val runtimeMin: Int? = null,
+    /** An episode's short summary (a few sentences at most), to tell whether it was seen. */
+    val overview: String? = null,
 ) {
     val playableInApp: Boolean get() = sources.any { it.playableInApp }
 }
@@ -265,6 +292,8 @@ data class Row(
     val title: String,
     val layout: RowLayout = RowLayout.POSTER,
     val tiles: List<Tile> = emptyList(),
+    /** The web route of the row's "See all" (a shelf: /browse/{section}?category=…); null when the row has no fuller listing. */
+    @SerialName("browse_path") val browsePath: String? = null,
 )
 
 @Serializable
@@ -349,6 +378,12 @@ data class ForYouFeed(
     val movies: List<Tile> = emptyList(),
     val series: List<Tile> = emptyList(),
     val reason: String = "",
+    /** Episodes of followed series that air soon (newest servers). */
+    @SerialName("coming_up") val comingUp: List<UpcomingEpisode> = emptyList(),
+    /** This profile's thumbs by title id: "up" or "down". A title voted down is left out of the rows. */
+    val feedback: Map<String, String> = emptyMap(),
+    /** The picks follow this profile's viewing history. */
+    @SerialName("history_used") val historyUsed: Boolean = false,
 )
 
 /** TitleDetail = Tile + detail fields (allOf in the contract, flattened here). */
@@ -634,6 +669,12 @@ data class PlaybackRequest(
      */
     @SerialName("video_hevc") val videoHevc: String? = null,
     /**
+     * The converted form only: a picture subtitle of the file (Blu-ray PGS, DVD VobSub), by its
+     * [PictureSubtitle.number], for the server to draw into the picture. Such subtitles cannot travel
+     * beside the converted stream as text ones do. Left out, nothing is drawn in.
+     */
+    @SerialName("burn_subtitle") val burnSubtitle: Int? = null,
+    /**
      * Set when the player moves on from a stalled channel to another feed of the same game: the
      * channel it leaves, whose stream the server then stops at once instead of holding the source's
      * connection through its linger. Also this title's own id when the player changes how the same
@@ -642,7 +683,40 @@ data class PlaybackRequest(
      */
     val replaces: String? = null,
     @kotlinx.serialization.Transient val bufferAt: String? = null,
+    /**
+     * What this TV decodes, sent with requests for a file: for the file itself the server answers with
+     * [PlaybackDescriptor.deviceGaps]; for the converted form ([preferHls]) it reads [PlaybackDevice.hdr].
+     * Left out when unknown.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val device: PlaybackDevice? = null,
 )
+
+/**
+ * What a TV decodes, by the hub's names: video `h264`, `hevc`, `vp9`, `av1`, `mpeg2`, `vc1`, `mpeg4`,
+ * `dolby_vision`; sound `aac`, `ac3`, `eac3`, `dts`, `truehd`, `flac`, `opus`, `mp3`, `vorbis`, `mp2`,
+ * `pcm` (decoded on the TV or passed through to a receiver). [hdr]: what the screen shows (`hdr10`, `hlg`,
+ * `hdr10_plus`, `dolby_vision`): empty for an SDR screen, null when the TV could not tell.
+ * [dolbyVisionProfiles] and [atmos] let the hub tell a Dolby Vision profile the decoder does not play,
+ * and keep Atmos sound where it reaches a receiver that plays it.
+ */
+@Serializable
+data class PlaybackDevice(
+    @SerialName("video_codecs") val videoCodecs: List<String> = emptyList(),
+    @SerialName("hevc_main10") val hevcMain10: Boolean? = null,
+    @SerialName("audio_codecs") val audioCodecs: List<String> = emptyList(),
+    val hdr: List<String>? = null,
+    /** The Dolby Vision profiles the decoder plays (5, 7, 8…); null when there is no such decoder or it did not say. */
+    @SerialName("dolby_vision_profiles") val dolbyVisionProfiles: List<Int>? = null,
+    /** Whether the sound out to a receiver or soundbar carries Dolby Atmos (E-AC-3 JOC); null when the TV could not tell. */
+    val atmos: Boolean? = null,
+)
+
+/** This TV's [PlaybackDevice], read from the platform once at start; null until then (and in tests). */
+object PlaybackDeviceProfile {
+    @Volatile var current: PlaybackDevice? = null
+}
 
 @Serializable
 enum class PlaybackMode {
@@ -671,6 +745,15 @@ data class Handoff(
     @SerialName("supports_title_link") val supportsTitleLink: Boolean = false,
 )
 
+/** A subtitle of the file that is pictures (Blu-ray PGS, DVD VobSub): the converted form can draw it into the picture. */
+@Serializable
+data class PictureSubtitle(
+    val number: Int,
+    val language: String = "und",
+    val name: String = "",
+    val forced: Boolean = false,
+)
+
 @Serializable
 data class PlaybackDescriptor(
     val id: String,
@@ -693,6 +776,12 @@ data class PlaybackDescriptor(
     @SerialName("tv_compatible_available") val tvCompatibleAvailable: Boolean = false,
     /** The server can encode HEVC: with a TV that decodes it at that size, the 4K qualities can be had. */
     @SerialName("tv_hevc_available") val tvHevcAvailable: Boolean = false,
+    /**
+     * Of the file itself, what this TV cannot play by what it said it decodes ([PlaybackRequest.device]):
+     * `video_codec`, `hevc_10bit`, `dolby_vision`, `audio`. With [tvCompatibleAvailable] the player
+     * asks for the converted form before it tries the file.
+     */
+    @SerialName("device_gaps") val deviceGaps: List<String> = emptyList(),
     @SerialName("buffer_available") val bufferAvailable: Boolean = false,
     @SerialName("preferred_audio_languages") val preferredAudioLanguages: List<String> = emptyList(),
     @SerialName("audio_language_required") val audioLanguageRequired: Boolean = false,
@@ -713,6 +802,10 @@ data class PlaybackDescriptor(
      * A room started from this playback is opened on the same track.
      */
     @SerialName("audio_track") val audioTrack: Int? = null,
+    /** The converted form only: the file's picture subtitles, any one of which it can draw in ([PlaybackRequest.burnSubtitle]). */
+    @SerialName("picture_subtitles") val pictureSubtitles: List<PictureSubtitle> = emptyList(),
+    /** The picture subtitle drawn into this stream, by its number; null when none is. */
+    @SerialName("burned_subtitle") val burnedSubtitle: Int? = null,
     /** What is playing and how it reaches this TV, for the player's stream information; null for a hand-off. Informational only. */
     @SerialName("media_info") val mediaInfo: MediaInfo? = null,
     // ---- Player revamp (all optional; see PlaybackExtras.kt) ----
@@ -814,11 +907,16 @@ data class Settings(
     @SerialName("proxy_mode") val proxyMode: String? = null,
 )
 
-/** GET /connections: addresses to try for video before the paired one, and the key a real one answers with. */
+/**
+ * GET /connections: addresses to try for video before the paired one, and the key a real one answers with.
+ * [httpsPort] and [certSha256] describe the hub's pinned HTTPS home route while it is up (null otherwise).
+ */
 @Serializable
 data class Connections(
     val direct: List<String> = emptyList(),
     @SerialName("probe_key") val probeKey: String = "",
+    @SerialName("https_port") val httpsPort: Int? = null,
+    @SerialName("cert_sha256") val certSha256: String? = null,
 )
 
 /** GET /app/tv: the newest TV build the server can hand out. Every field is defaulted so a partial answer decodes. */

@@ -140,6 +140,11 @@ data class PlayerScreenState(
     /** The failure came from a channel change that left the previous stream running: dismissing keeps watching. */
     val failureKeepsPlaying: Boolean = false,
     val retrying: Boolean = false,
+    /**
+     * A live channel whose player stopped still has a recovery of its own to try (another feed of the
+     * game, or the same channel asked for again): the stop is not put to the viewer yet.
+     */
+    val liveRecovery: Boolean = false,
     /** Where the scrubber is heading while Left/Right is still being pressed; null once the seek has landed. */
     val scrubTargetMs: Long? = null,
     /** Where the current run of skips started, and how many presses it has had (the skip indicator's total and spin). */
@@ -172,6 +177,10 @@ data class PlayerScreenState(
     val captions: CaptionAppearance? = null,
     /** The profile's `back_minimises` (missing = off): Back shrinks a playing title into the mini player. */
     val backMinimises: Boolean = false,
+    /** This TV's "Match frame rate" (on unless turned off): the screen takes a refresh rate the picture's frame rate fits. */
+    val matchFrameRate: Boolean = true,
+    /** This TV's "Match resolution" (off unless turned on): the screen takes the picture's size. */
+    val matchResolution: Boolean = false,
     /** Skip intro is up and seeks here. */
     val skipIntroTo: Long? = null,
     val skipCredits: Boolean = false,
@@ -427,8 +436,9 @@ class PlayerViewModel @Inject constructor(
         player.exoPlayer.addListener(qualityListener)
         // The same read without the wait: a choice that arrives after the first start is applied then.
         viewModelScope.launch { loadQualityChoice(); applyRememberedCap() }
+        viewModelScope.launch { loadDisplayMatching() }
         showOsd()
-        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null) streamRefused(refusal) } }
+        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null && !leavingFeed) streamRefused(refusal) } }
         if (seat == null) viewModelScope.launch {
             player.state.map { it.incompatibleVariant }.distinctUntilChanged().collect { variant ->
                 val descriptor = _state.value.descriptor
@@ -437,17 +447,9 @@ class PlayerViewModel @Inject constructor(
                     request != null && !request.preferHls && !currentStopped && seat == null) {
                     // Retry the file the server actually selected (including the exact episode), at the
                     // remembered cap when it offers that one. From here on its uncapped stream is the converted one.
-                    val key = titleKey(descriptor)
-                    convertedOnly = key
-                    capAppliedFor = key
                     // HEVC stays named unless it may be what the decoder refused: a Dolby Vision picture or the
                     // sound refused leaves a TV that plays 4K HDR its 4K rows and its HDR.
-                    if (player.state.value.incompatibleHevc) hevcRefused = key
-                    val source = sourceOf(descriptor)
-                    val rowsOnly = rowsOnly(key)
-                    val caps = QualityPolicy.caps(source, convertedOnly = !rowsOnly, fourK = fourK(descriptor, source))
-                    val cap = QualityPolicy.wanted(_state.value.quality, caps) ?: QualityPolicy.unrowed(caps, rowsOnly)
-                    currentRequest = QualityRequests.converted(request, descriptor, cap, hevc = tvHevc(key))
+                    currentRequest = convertedInstead(request, descriptor, hevcRefusedToo = player.state.value.incompatibleHevc)
                     retry()
                 }
             }
@@ -607,6 +609,17 @@ class PlayerViewModel @Inject constructor(
         // A room runs on the room clock: no private timeshift buffer, and it starts where the room is.
         val inRoom = seat != null
         val d = if (inRoom) descriptor.copy(bufferAvailable = false) else descriptor
+        val asked = currentRequest
+        if (!inRoom && asked != null && DeviceGaps.convertFirst(d, asked)) {
+            // The server says this TV cannot play the file (no decoder for the picture or any of its sound,
+            // or a Dolby Vision picture it would show in the wrong colours): the converted form, without
+            // trying the file first.
+            val converted = convertedInstead(asked, d, hevcRefusedToo = DeviceGaps.hevcRefused(d))
+            currentRequest = converted
+            val fresh = coordinator.resolveAgain(positioned(converted, startPositionMs ?: d.resumePositionMs.takeIf { it > 0 }))
+            currentCoroutineContext().ensureActive()
+            return start(fresh, startPositionMs)
+        }
         releaseCurrentBuffer()
         if (d.mode == PlaybackMode.HANDOFF) {
             d.handoff?.let { launcher.launch(it) }; _exit.tryEmit(Unit); return
@@ -957,6 +970,39 @@ class PlayerViewModel @Inject constructor(
             try { prefs.write(profile, BACK_MINIMISES_PREF, JsonPrimitive(on)) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _state.update { it.copy(backMinimises = before) }; flash("Couldn't save that setting. Try again.") }
+        }
+    }
+
+    /** This TV's "Match frame rate" and "Match resolution"; a read that fails leaves the defaults. */
+    private suspend fun loadDisplayMatching() {
+        try {
+            val rate = local.matchFrameRate.first()
+            val size = local.matchResolution.first()
+            _state.update { it.copy(matchFrameRate = rate, matchResolution = size) }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
+
+    /** "Match frame rate" in the settings: applies at once and is kept on this TV. */
+    fun setMatchFrameRate(on: Boolean) {
+        val before = _state.value.matchFrameRate
+        if (before == on) return
+        _state.update { it.copy(matchFrameRate = on) }
+        viewModelScope.launch {
+            try { local.setMatchFrameRate(on) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _state.update { it.copy(matchFrameRate = before) }; flash("Couldn't save that setting. Try again.") }
+        }
+    }
+
+    /** "Match resolution" in the settings: applies at once and is kept on this TV. */
+    fun setMatchResolution(on: Boolean) {
+        val before = _state.value.matchResolution
+        if (before == on) return
+        _state.update { it.copy(matchResolution = on) }
+        viewModelScope.launch {
+            try { local.setMatchResolution(on) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _state.update { it.copy(matchResolution = before) }; flash("Couldn't save that setting. Try again.") }
         }
     }
 
@@ -1744,17 +1790,32 @@ class PlayerViewModel @Inject constructor(
 
     /** The channel being watched for stalls, and the failover run it is part of; null when nothing is. */
     private var feedWatch: FeedFailover.Watch? = null
+    /**
+     * A switch away from a feed is being fetched while that feed's last seconds still play. The server
+     * has already let the feed go, so what its stream answers now is expected and says nothing.
+     */
+    private var leavingFeed = false
+    /** Switches made by [watchFeeds], so a switch's end only clears [leavingFeed] while it is the latest. */
+    private var feedSwitches = 0
     /** Said once the feed a switch moved to is on screen (start() clears any message before that). */
     private var feedNotice: Pair<String, String>? = null
 
     /**
-     * Looks at the picture once a second. Live at its edge only: not catch-up, a rewind, the local
-     * buffer's past, nor a room. A stall of a channel that has played (or a feed switched to that does
-     * not start) asks the server for the other feeds of its game and tunes to the next untried one.
+     * Looks at the picture once a second. A live channel only: not catch-up, a rewind, nor a room. A
+     * stall of a channel that has played (or a feed switched to that does not start) asks the server for
+     * the other feeds of its game and tunes to the next untried one. At the live edge it does not wait
+     * for the stall: video that stops arriving is enough, while the seconds in hand still play.
+     *
+     * A player that stopped with an error is handled here too, before the viewer is asked: another
+     * feed at once, and when there is none (left), the same channel again, [FeedFailover.MAX_LIVE_RETRIES] times
+     * until it has played steadily. Only then is "Playback stopped" shown.
      */
     private suspend fun watchFeeds() {
         var last: Long? = null
         var lastBuffered: Long? = null
+        var retries = 0
+        var retriedChannel: String? = null
+        fun recovery(left: Boolean) { if (_state.value.liveRecovery != left) _state.update { it.copy(liveRecovery = left) } }
         while (true) {
             delay(FEED_SAMPLE_MS)
             // A channel change is on its way: judge what it brings, not the stream it is replacing.
@@ -1765,8 +1826,9 @@ class PlayerViewModel @Inject constructor(
             val watching = feedWatch
             // A switch this run made whose resolve failed: the dialog is up for a channel that never started.
             val failedSwitch = watching != null && watching.tried.isNotEmpty() && failedRequest?.id == watching.channel && d?.id != watching.channel
-            val eligible = seat == null && (failedSwitch || (d != null && d.live && s.live && d.id.startsWith("ch:") && !s.bufferTimeshift && !currentStopped))
-            if (!eligible || d == null) { feedWatch = null; last = null; lastBuffered = null; continue }
+            val eligible = seat == null && (failedSwitch || (d != null && d.live && s.live && d.id.startsWith("ch:") && !currentStopped))
+            if (!eligible || d == null) { feedWatch = null; last = null; lastBuffered = null; recovery(false); continue }
+            if (retriedChannel != d.id) { retriedChannel = d.id; retries = 0 }
             var w = if (failedSwitch) checkNotNull(watching) else watching?.takeIf { it.channel == d.id } ?: FeedFailover.watchChannel(d.id, now).also { last = null; lastBuffered = null }
             if (!failedSwitch && w.tried.isNotEmpty() && w.channel == d.id) feedNotice?.let { (from, to) -> feedNotice = null; flash(FeedFailover.notice(from, to)) }
             val exo = player.exoPlayer
@@ -1781,9 +1843,24 @@ class PlayerViewModel @Inject constructor(
             val arriving = !failedSwitch && grew && player.state.value.error == null
             // Paused by the viewer, held for an audio choice, or a refusal no other feed would get past.
             val paused = !failedSwitch && (!player.wantsToPlay || player.state.value.audioBlocked || s.failure != null || s.audioChoice != null)
-            w = FeedFailover.observe(w, now, progressing, paused, arriving)
+            w = FeedFailover.observe(w, now, progressing, paused, arriving, atLiveEdge = !s.bufferTimeshift)
             feedWatch = w
-            if (!FeedFailover.shouldSwitch(w, now)) continue
+            // Played steadily since the last stop: a later one starts from the beginning again.
+            if (FeedFailover.playedSteadily(w, now)) retries = 0
+            // Nothing is tried for a viewer's own pause or a stop that is already being put to the viewer.
+            recovery(retries < FeedFailover.MAX_LIVE_RETRIES && !paused)
+            // The player stopped with an error and is not reconnecting by itself (a refusal has its own answer).
+            val ps = player.state.value
+            val gaveUp = !failedSwitch && !paused && ps.error != null && ps.refusal == null && ps.reconnectAttempt == 0
+            if (!FeedFailover.shouldSwitch(w, now, gaveUp)) {
+                // No other feed (left) to move to: the same channel again, a few times, before the viewer is asked.
+                if (FeedFailover.retrySame(w, gaveUp, s.retrying, retries)) {
+                    retries++
+                    last = null; lastBuffered = null
+                    retry()
+                }
+                continue
+            }
             val alternates = try { api.playbackAlternates(w.channel).alternates } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
             if (feedWatch != w) continue  // the viewer moved on while the server was asked
             val nextId = FeedFailover.nextFeed(w, alternates.map { it.channelId })
@@ -1796,7 +1873,12 @@ class PlayerViewModel @Inject constructor(
             lastBuffered = null
             failedRequest = null
             _state.update { it.copy(failure = null, failureKeepsPlaying = false) }
+            // Until this switch is done or given up. A later switch's own wait is not ended by this one's
+            // (a cancelled job completes after the next has begun); a channel change by the viewer ends it.
+            val switch = ++feedSwitches
+            leavingFeed = true
             submitChannel(PlaybackRequest(next.channelId, replaces = w.channel))
+            rewindJob?.invokeOnCompletion { if (feedSwitches == switch) leavingFeed = false }
         }
     }
 
@@ -1881,6 +1963,23 @@ class PlayerViewModel @Inject constructor(
     // ---- Quality (QualityPolicy) ---------------------------------------------------------------
 
     private fun titleKey(d: PlaybackDescriptor): String = d.variantId ?: d.id
+
+    /**
+     * The request for the converted form of the file [descriptor] selected, in place of the file: from
+     * here on that title's uncapped stream is the converted one. [hevcRefusedToo]: the converted form
+     * is not to be HEVC either (this TV's HEVC decoder is what cannot take the picture).
+     */
+    private fun convertedInstead(request: PlaybackRequest, descriptor: PlaybackDescriptor, hevcRefusedToo: Boolean): PlaybackRequest {
+        val key = titleKey(descriptor)
+        convertedOnly = key
+        capAppliedFor = key
+        if (hevcRefusedToo) hevcRefused = key
+        val source = sourceOf(descriptor)
+        val rowsOnly = rowsOnly(key)
+        val caps = QualityPolicy.caps(source, convertedOnly = !rowsOnly, fourK = fourK(descriptor, source))
+        val cap = QualityPolicy.wanted(_state.value.quality, caps) ?: QualityPolicy.unrowed(caps, rowsOnly)
+        return QualityRequests.converted(request, descriptor, cap, hevc = tvHevc(key))
+    }
 
     /** [d]'s key; what Quality remembers per title (Auto's stalls, the file's height, the file's request) starts afresh when it is another title. */
     private fun qualityTitleOf(d: PlaybackDescriptor): String {
@@ -2074,6 +2173,53 @@ class PlayerViewModel @Inject constructor(
                     cap != null && _state.value.qualityCap != cap -> flash("This title can't be played at ${QualityPolicy.label(cap)}.", QUALITY_NOTICE_MS)
                     notice != null -> flash(notice, QUALITY_NOTICE_MS)
                 }
+            } catch (e: CancellationException) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(retrying = false, qualitySwitching = false, failure = ApiErrors.describe(e), failureKeepsPlaying = false) }
+            }
+        }
+    }
+
+    /**
+     * Draws picture subtitle [number] (one of the converted stream's [PlaybackDescriptor.pictureSubtitles])
+     * into the picture, or none with null, from where the film is: the converted form is resolved
+     * again with it and started there, as a quality switch is. A drawn-in subtitle replaces the text
+     * ones; [thenText] is a text subtitle's language to show instead once the new stream starts. When
+     * the server refuses, what was playing is resolved again and the viewer is told.
+     */
+    fun burnSubtitle(number: Int?, thenText: String? = null) {
+        if (seat != null) return
+        val s = _state.value
+        val stale = s.descriptor ?: return
+        val request = currentRequest ?: return
+        if (stale.live || s.qualitySwitching || !request.preferHls) return
+        if (stale.burnedSubtitle == number && thenText == null) return
+        val target = QualityRequests.burned(request, stale, number)
+        val resumeAt = playbackPosition(stale)
+        attachJob?.cancel(); rewindJob?.cancel(); scrubJob?.cancel()
+        _state.update { it.copy(failure = null, retrying = true, qualitySwitching = true, message = null, scrubTargetMs = null) }
+        attachJob = viewModelScope.launch {
+            val owner = sessions.current().catalogScope()
+            try {
+                releaseCurrentBuffer()
+                var refused: Exception? = null
+                val fresh = try { coordinator.resolveAgain(positioned(target, resumeAt)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        refused = e
+                        coordinator.resolveAgain(positioned(request.copy(replaces = stale.id), resumeAt))
+                    }
+                currentCoroutineContext().ensureActive()
+                if (sessions.current().catalogScope() != owner) return@launch
+                if (refused == null) {
+                    currentRequest = target
+                    if (number != null || thenText == null) player.disableSubtitles() else player.preferSubtitles(thenText)
+                }
+                start(fresh, resumeAt)
+                _state.update { it.copy(retrying = false, qualitySwitching = false) }
+                refused?.let { flash("Couldn't show those subtitles. ${ApiErrors.describe(it).title}.", QUALITY_NOTICE_MS) }
             } catch (e: CancellationException) {
                 _state.update { it.copy(retrying = false, qualitySwitching = false) }
                 throw e

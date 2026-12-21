@@ -37,6 +37,12 @@ sealed interface Dest {
     data class Library(val section: String, val label: String) : Dest { override val key = "library:$section" }
     data object Search : Dest { override val key = "search" }
     data object Live : Dest { override val key = "live" }
+    data object Sports : Dest { override val key = "sports" }
+    data object Recordings : Dest { override val key = "recordings" }
+    /** Settings, opened at [section] (a [com.streamhub.tv.feature.browse.settings.SettingsSection] key; null: Profile). */
+    data class Settings(val section: String? = null) : Dest { override val key = "settings:${section.orEmpty()}" }
+    data class MyList(val tab: MyListTab = MyListTab.Favorites) : Dest { override val key = "my-list" }
+    data class Requests(val all: Boolean = false) : Dest { override val key = "requests" }
 }
 
 /** What native browsing hands back to the shell. */
@@ -57,6 +63,19 @@ class BrowseActions(
      * the app is in front. The screen adds its own checks (Live TV allowed, in front, not covered).
      */
     val previewAllowed: () -> Boolean = { true },
+    /**
+     * Play a request with more than an id (catch-up, a live buffer point, a recording) in the native
+     * player. The shell wires it; without it only the id plays.
+     */
+    val playRequest: (request: com.streamhub.tv.core.data.model.PlaybackRequest, startPositionMs: Long?) -> Unit = { r, pos -> play(r.id, pos) },
+    /** Native "Who's watching?" over browsing (a shared TV); null opens the web app's picker. */
+    val openSwitchProfile: (() -> Unit)? = null,
+    /** Signs this TV out (Devices: revoking this TV; Profile: "Sign out to switch profile"). */
+    val signOut: () -> Unit = {},
+    /** Settings changed the profile natively (name, theme, languages): the hidden web app reads it again. */
+    val profileChanged: () -> Unit = {},
+    /** Settings → This TV: the shell's own TV settings (server, native browsing, updates), drawn in the pane. */
+    val thisTv: (@Composable () -> Unit)? = null,
 )
 
 /** Who is browsing and what they may use (GET /auth/me permissions), for the menu. */
@@ -127,6 +146,8 @@ fun BrowseHost(
     source: BrowseSource? = null,
     /** Tests: the guide preview's player and resolve, with [source]. */
     preview: LivePreviewBackend? = null,
+    /** Tests: Live TV's options, Sports and Recordings over this, with [source]. */
+    liveTv: LiveTvSource? = null,
 ) {
     val navigator = state.navigator
     fun memoryOf(d: Dest) = state.memoryOf(d)
@@ -142,6 +163,8 @@ fun BrowseHost(
     val openTile: (Tile) -> Unit = { t ->
         if (t.kind == MediaKind.CHANNEL) actions.play(t.id, null) else navigator.push(Dest.Title(t.id, t))
     }
+    // A web route the hub hands out ("See all", Add a source): its native screen when there is one.
+    val openRoute: (String) -> Unit = { path -> routeDest(path)?.let { navigator.push(it) } ?: actions.openWeb(path) }
     val closeMenu: () -> Unit = {
         menuOpen = false
         memoryOf(navigator.current).restore()
@@ -157,7 +180,24 @@ fun BrowseHost(
         Box(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }) { saveable.SaveableStateProvider(current.key) {
             val memory = memoryOf(current)
             when (current) {
-                is Dest.Home -> HomeScreen(vm("home", source) { HomeViewModel(it) }, memory, current.tab, onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, refreshKey = refreshKey, active = !menuOpen)
+                is Dest.Home -> HomeScreen(
+                    vm("home", source) { HomeViewModel(it) }, vm("home-extras", source) { HomeExtrasViewModel(it, listsOf(it)) }, browseSource, access, memory, current.tab,
+                    HomeCallbacks(
+                        onTab = { navigator.stack[0] = Dest.Home(it) }, onOpen = openTile, onPlay = { actions.play(it.id, null) }, onRoute = openRoute,
+                        onJoinRoom = { actions.openWeb("/room/$it?start=1") }, canRequest = access.can("requests.create"),
+                    ),
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
+                is Dest.MyList -> MyListScreen(
+                    vm(current.key, source) { MyListViewModel(it, listsOf(it)) }, current.tab, browseSource, access, memory, onOpen = openTile,
+                    onTab = { navigator.stack[navigator.stack.lastIndex] = Dest.MyList(it) }, onBrowse = { navigator.push(Dest.Library("movies", "Movies")) },
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
+                is Dest.Requests -> RequestsScreen(
+                    vm(current.key, source) { RequestsViewModel(listsOf(it)) }, current.all, memory, onTitle = { navigator.push(Dest.Title(it)) },
+                    onScope = { navigator.stack[navigator.stack.lastIndex] = Dest.Requests(it) }, onSearch = { navigator.push(Dest.Search) },
+                    mayRequest = access.can("requests.create"), active = !menuOpen,
+                )
                 is Dest.Title -> TitleScreen(
                     vm(current.key, source) { TitleViewModel(it) }, current.id, current.seed, memory, actions,
                     onOpen = openTile,
@@ -178,15 +218,29 @@ fun BrowseHost(
                     onChannel = { actions.play(it, null) },
                     active = !menuOpen,
                 )
+                is Dest.Settings -> com.streamhub.tv.feature.browse.settings.SettingsScreen(
+                    com.streamhub.tv.feature.browse.settings.SettingsSection.of(current.section), access, actions, memory, active = !menuOpen,
+                )
                 Dest.Live -> {
                     val backend = preview ?: NoPreview
                     LiveScreen(
-                        vm(current.key, source) { LiveViewModel(it, backend) }, memory, actions,
+                        vm(current.key, source) { LiveViewModel(it, backend, liveTv ?: NoLiveTv) }, memory, actions,
                         previewAllowed = { access.liveTv && access.can("watch.live") && actions.previewAllowed() },
                         refreshKey = refreshKey,
                         active = !menuOpen,
                     )
                 }
+                Dest.Sports -> SportsScreen(
+                    vm(current.key, source) { SportsViewModel(liveTv ?: NoLiveTv) }, memory, actions,
+                    onTitle = { navigator.push(Dest.Title(it)) },
+                    onGuide = { navigator.home(); navigator.push(Dest.Live) },
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
+                Dest.Recordings -> RecordingsScreen(
+                    vm(current.key, source) { RecordingsViewModel(liveTv ?: NoLiveTv) }, memory, actions,
+                    onGuide = { navigator.home(); navigator.push(Dest.Live) },
+                    refreshKey = refreshKey, active = !menuOpen,
+                )
             }
         } }
         // The page washes out behind the open menu.
@@ -207,6 +261,7 @@ fun BrowseHost(
                     is MenuTarget.Web -> actions.openWeb(target.route)
                     MenuTarget.TvSettings -> actions.openTvSettings()
                     MenuTarget.PhoneControl -> actions.openPhoneControl()
+                    MenuTarget.SwitchProfile -> actions.openSwitchProfile?.invoke() ?: actions.openWeb("/?who=1")
                 }
             },
         )

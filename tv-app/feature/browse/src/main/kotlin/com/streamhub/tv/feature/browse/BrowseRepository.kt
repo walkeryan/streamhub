@@ -7,7 +7,6 @@ import com.streamhub.tv.core.data.model.HomeResponse
 import com.streamhub.tv.core.data.model.NativeDiscoveryFilters
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
-import com.streamhub.tv.core.data.model.TitleRecap
 import com.streamhub.tv.core.data.model.BrowsePage
 import com.streamhub.tv.core.data.model.ChannelGroup
 import com.streamhub.tv.core.data.model.ChannelList
@@ -55,8 +54,6 @@ interface BrowseSource {
     suspend fun popular(): List<Pair<String, List<Tile>>>
     suspend fun title(id: String): TitleDetail
     suspend fun similar(id: String): List<Tile>
-    /** The full plot of a film or an episode (GET /titles/{id}/recap); null when there is none or the server is older. */
-    suspend fun recap(id: String): TitleRecap? = null
     /** A person of a cast: by the id the cast carries, else found by name. Null when nobody is found. */
     suspend fun person(id: String?, name: String): PersonPage?
     suspend fun library(section: String, page: Int): BrowsePage
@@ -121,8 +118,21 @@ interface BrowseSource {
     suspend fun record(p: Programme): String? = null
 }
 
-/** Which channels a Live TV view lists: all, the person's favourites, or one group (its path). */
-data class LiveFilter(val group: String? = null, val favorites: Boolean = false) {
+/**
+ * Which channels a Live TV view lists: all, the person's favourites, or one group (its path or id).
+ * The rest is Live TV's Options and search, as `liveFilters.v1` keeps them: [languages] (null: the
+ * profile's own, empty: every language), [country] (null: the saved one), one [sourceId], a search
+ * [q], and [scheduledOnly] (only channels with a guide). Null and blank leave a choice to the server.
+ */
+data class LiveFilter(
+    val group: String? = null,
+    val favorites: Boolean = false,
+    val languages: List<String>? = null,
+    val country: String? = null,
+    val sourceId: String? = null,
+    val q: String? = null,
+    val scheduledOnly: Boolean = false,
+) {
     val key: String get() = if (favorites) "fav" else group ?: "all"
 }
 
@@ -189,7 +199,6 @@ class BrowseRepository @Inject constructor(
         return api.title(id).also { synchronized(titles) { titles[id] = it } }
     }
     override suspend fun similar(id: String): List<Tile> { scoped(); return api.similar(id).tiles }
-    override suspend fun recap(id: String): TitleRecap? { scoped(); return api.recap(id).takeIf { it.available && it.paragraphs.isNotEmpty() } }
     override suspend fun person(id: String?, name: String): PersonPage? {
         scoped()
         val personId = id ?: api.findActor(name) ?: return null
@@ -261,11 +270,15 @@ class BrowseRepository @Inject constructor(
     }
     override suspend fun channels(filter: LiveFilter, offset: Int, limit: Int, hasEpg: Boolean?): ChannelList {
         val l = live()
-        val list = api.channels(group = filter.group, languages = l.languages, favorites = filter.favorites.takeIf { it }, hasEpg = hasEpg, limit = limit, offset = offset, country = l.country)
+        val languages = filter.languages ?: l.languages
+        val country = filter.country ?: l.country
+        val epg = hasEpg ?: filter.scheduledOnly.takeIf { it }
+        val q = filter.q?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+        val list = api.channels(sourceId = filter.sourceId, group = filter.group, languages = languages, favorites = filter.favorites.takeIf { it }, q = q, hasEpg = epg, limit = limit, offset = offset, country = country)
         // A region that lists nothing (a household outside the United States) is not a choice: everything is.
-        if (offset == 0 && list.channels.isEmpty() && l.country == "US") {
+        if (offset == 0 && list.channels.isEmpty() && country == "US" && filter.country == null && q == null && !filter.favorites) {
             liveScope = l.copy(country = "all")
-            return api.channels(group = filter.group, languages = l.languages, favorites = filter.favorites.takeIf { it }, hasEpg = hasEpg, limit = limit, offset = offset, country = "all")
+            return api.channels(sourceId = filter.sourceId, group = filter.group, languages = languages, favorites = filter.favorites.takeIf { it }, q = q, hasEpg = epg, limit = limit, offset = offset, country = "all")
         }
         return list
     }

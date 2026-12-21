@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { focusBarEntry, focusedLabel, searchBox } from './helpers'
+import { focusBarEntry, focusedLabel, searchBox, mouseMovesFocus } from './helpers'
 
 // One search: a small box in the top bar (the Search tab's page on a phone), and one page of results
 // with up to three sections: On TV, Channels, Movies & Shows. Fixture queries: "harbor" finds all three,
@@ -259,6 +259,7 @@ test('what the hub holds is on screen before the metadata provider answers, and 
   expect(names).toEqual(['The Quiet Meridian', 'The Understudy', 'The Understudies'])
   const place = async () => Promise.all([...(await tiles.all()).slice(0, 3), page.getByTestId('search-broadcast').first(), page.getByTestId('search-channel'), sections(page).last().locator('h2')].map(async (item) => { const r = await rect(item); return [r.x, r.y, r.width, r.height].map(Math.round) }))
   // Focus on a result while waiting: it stays where it is, too.
+  await mouseMovesFocus(page)
   await tiles.nth(1).hover()
   await expect(tiles.nth(1)).toHaveAttribute('data-focused', 'true')
   await page.waitForTimeout(400) // the focus ring's own transition

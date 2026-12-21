@@ -6,6 +6,11 @@ last ``RECENT_S``: a playlist, segment or bytes served through the proxy, or a p
 the player (the only sign of life of a stream the client plays straight from its source). The
 user's ``max_streams`` limit counts active records, ``SessionsService.now_playing`` lists them.
 
+Each record also says how the stream reaches its player (``Delivery``: direct from the source,
+through the proxy, converted to HLS, with the video copied or encoded) and from which address it
+was asked for, for the administrator's dashboard. A hand-off to another app is no stream: it is
+only remembered for a few minutes (``handoffs``) and never counts against a limit.
+
 A device plays one thing at a time, and players ask for the next title before they report the
 previous one stopped. So a resolve is only refused for streams on the user's *other* devices; on
 the same device the new stream takes the place of the oldest one when the limit would be exceeded,
@@ -21,6 +26,7 @@ are they under a rating ceiling) is remembered with the answer, so no request as
 from __future__ import annotations
 
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -43,6 +49,9 @@ FORGET_S = 600.0
 VALID_TTL_S = 3.0
 GUARD_INTERVAL_S = 1.0
 MAX_VALID = 4096
+# Hand-offs to another app are listed this long after they were opened, and at most this many.
+HANDOFF_SHOWN_S = 600.0
+MAX_HANDOFFS = 50
 
 # How a source turns away one connection too many: forbidden, throttled, unavailable, or it just
 # hangs up (None). ffmpeg names 429 and 5xx only by their class on some versions.
@@ -123,6 +132,104 @@ async def open_failed(
     return BadGateway(message)
 
 
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    """How one stream reaches its player: the descriptor's ``mode`` and, for HLS, what is done to the video.
+
+    ``video`` is ``copy`` (remuxed as it is), ``transcode`` (encoded by this server) or ``canvas``
+    (drawn for the canvas player); None for a stream served as it is. ``height`` and ``max_kbps``
+    say what an encode is held to, where known; ``source_height`` is the file's own height.
+    ``live_transcode``: a live channel the source asks this server to encode (``transcode_hw``).
+    """
+
+    mode: str
+    video: str | None = None
+    codec: str | None = None
+    source_height: int | None = None
+    height: int | None = None
+    max_kbps: int | None = None
+    live_transcode: bool = False
+    source_id: str | None = None
+
+    @classmethod
+    def plan(
+        cls,
+        mode: str,
+        *,
+        video: str | None = None,
+        codec: str | None = None,
+        source_height: int | None = None,
+        max_height: int | None = None,
+        max_kbps: int | None = None,
+        hevc: str | None = None,
+        live_transcode: bool = False,
+        source_id: str | None = None,
+    ) -> Delivery:
+        """From what the resolver planned (a ``WebVod`` or a grant's fields).
+
+        HLS with no plan for the video is a live channel remuxed as it is (``copy``), unless the
+        source has this server encode it (``live_transcode``).
+        """
+        if live_transcode:
+            video = video or "transcode"
+        elif mode == "hls" and not video:
+            video = "copy"
+        if video == "transcode":
+            codec = "hevc" if hevc else "h264"
+        elif video == "canvas":
+            codec = None
+        encoded = video in ("transcode", "canvas")
+        height: int | None = None
+        if video == "copy":
+            height = source_height
+        elif encoded:
+            height = min(max_height, source_height) if max_height and source_height else max_height or source_height
+        return cls(
+            mode=mode,
+            video=video or None,
+            codec=codec if video else None,
+            source_height=source_height,
+            height=height,
+            max_kbps=max_kbps if encoded else None,
+            live_transcode=live_transcode,
+            source_id=source_id or None,
+        )
+
+    @classmethod
+    def of_grant(cls, grant: Any) -> Delivery:
+        """From a ``StreamGrant``: what a stream served through this server was issued as."""
+        mode = str(getattr(grant, "mode", "") or "proxy")
+        canvas = bool(getattr(grant, "canvas", False))
+        video = getattr(grant, "vod_video", None) or ("canvas" if canvas else None)
+        return cls.plan(
+            mode,
+            video=video,
+            codec=getattr(grant, "vod_codec", None),
+            source_height=getattr(grant, "vod_height", None),
+            max_height=getattr(grant, "max_height", None),
+            max_kbps=getattr(grant, "max_kbps", None),
+            hevc=getattr(grant, "hevc", None),
+            live_transcode=bool(getattr(grant, "transcode", False)) and mode == "hls" and video is None,
+            source_id=str(getattr(grant, "source_id", "") or "") or None,
+        )
+
+
+@dataclass(slots=True)
+class Handoff:
+    """A title opened in another app: the hub sees the start and nothing after it."""
+
+    user_id: str
+    profile_id: str
+    session_id: str
+    ref: str
+    title: str | None
+    service: str | None
+    address: str | None
+    home: bool
+    since: datetime
+    at: float
+
+
 @dataclass(slots=True)
 class StreamRecord:
     user_id: str
@@ -140,6 +247,12 @@ class StreamRecord:
     replaced: bool = False
     # From an IPTV source (Xtream, M3U): counted again under the user's ``max_iptv_streams``.
     iptv: bool = False
+    # How it is delivered (see ``Delivery``); None until the resolver or a grant says.
+    delivery: Delivery | None = None
+    # The client address playback was asked from and whether that is the home network
+    # (``note_address``), when the router recorded them.
+    address: str | None = None
+    home: bool | None = None
 
     @property
     def key(self) -> Key:
@@ -158,6 +271,7 @@ class StreamRegistry:
         # Sources seen to be IPTV, so a grant that comes back after its record was forgotten is
         # counted as IPTV again (``touch``).
         self._iptv_sources: set[str] = set()
+        self._handoffs: deque[Handoff] = deque(maxlen=MAX_HANDOFFS)
 
     def _live(self, record: StreamRecord, now: float) -> bool:
         return not record.replaced and (now - record.started < RECENT_S or now - record.seen < RECENT_S)
@@ -272,6 +386,7 @@ class StreamRegistry:
         iptv: bool = False,
         source_id: str | None = None,
         iptv_limit: int | None = None,
+        delivery: Delivery | None = None,
     ) -> StreamRecord:
         """Record a resolved stream. Resolving the same title on the same device again is the same stream."""
         now = self.clock()
@@ -295,6 +410,8 @@ class StreamRegistry:
             self._records[key] = record
         record.title, record.kind, record.client, record.seen = title, kind, client, now
         record.iptv = iptv
+        if delivery is not None:
+            record.delivery = delivery
         alias = requested_ref.get()
         if alias and alias != ref:
             record.aliases.add(alias)
@@ -332,6 +449,8 @@ class StreamRegistry:
         record = self._records.get(key)
         if record is not None and self._live(record, now):
             record.seen = now
+            if record.delivery is None:
+                record.delivery = Delivery.of_grant(grant)
             return None
         iptv = record.iptv if record is not None else self.is_iptv(grant)
         others = [r for r in self.active(user_id) if r.key != key]
@@ -347,6 +466,8 @@ class StreamRegistry:
             )
             record.iptv = iptv
             self._records[key] = record
+        if record.delivery is None:
+            record.delivery = Delivery.of_grant(grant)
         record.replaced, record.seen = False, now
         return None
 
@@ -371,6 +492,46 @@ class StreamRegistry:
         """The player stopped: the stream no longer counts."""
         for record in self._named(user_id, session_id, ref):
             self._records.pop(record.key, None)
+
+    def note_address(self, user_id: str, session_id: str, ref: str, address: str | None, home: bool) -> None:
+        """Where a stream was just resolved from (the playback router knows it, the resolver not)."""
+        for record in self._named(user_id, session_id, ref):
+            record.address, record.home = address, home
+
+    def note_handoff(
+        self,
+        user_id: str,
+        profile_id: str,
+        session_id: str,
+        ref: str,
+        *,
+        title: str | None,
+        service: str | None,
+        address: str | None,
+        home: bool,
+    ) -> None:
+        """A title was opened in another app. Listed for ``HANDOFF_SHOWN_S``; never a stream, never limited."""
+        now = self.clock()
+        same = (user_id, session_id, ref)
+        kept = [h for h in self._handoffs if (h.user_id, h.session_id, h.ref) != same]
+        self._handoffs.clear()
+        self._handoffs.extend(kept)
+        handoff = Handoff(user_id, profile_id, session_id, ref, title, service, address, home, utcnow(), now)
+        self._handoffs.append(handoff)
+
+    def handoffs(self) -> list[Handoff]:
+        """Hand-offs opened in the last ``HANDOFF_SHOWN_S``, oldest first."""
+        now = self.clock()
+        return [h for h in self._handoffs if now - h.at < HANDOFF_SHOWN_S]
+
+    def everyone(self) -> list[StreamRecord]:
+        """Every user's playback streams with recent activity, longest-running first (recordings left out)."""
+        now = self.clock()
+        return sorted((r for r in self._records.values() if self._live(r, now)), key=lambda r: r.since)
+
+    def last_seen(self, record: StreamRecord) -> float:
+        """Seconds since the stream last showed activity."""
+        return max(0.0, self.clock() - record.seen)
 
     def now_playing(self, user_id: str) -> list[dict[str, Any]]:
         return [

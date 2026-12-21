@@ -7,7 +7,6 @@ import com.streamhub.tv.core.data.model.MediaKind
 import com.streamhub.tv.core.data.model.RowLayout
 import com.streamhub.tv.core.data.model.Tile
 import com.streamhub.tv.core.data.model.TitleDetail
-import com.streamhub.tv.core.data.model.TitleRecap
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -34,14 +33,21 @@ abstract class BrowseModule {
 /** Home's sections, as the pills at its top. */
 enum class HomeTab(val label: String) { Home("Home"), ForYou("For You"), Popular("Popular") }
 
-data class RowModel(val id: String, val title: String, val layout: CardLayout, val tiles: List<Tile>)
+data class RowModel(val id: String, val title: String, val layout: CardLayout, val tiles: List<Tile>, val browsePath: String? = null)
 
 data class HomeState(
     val tab: HomeTab = HomeTab.Home,
     val rows: List<RowModel> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
+    /** Home's featured titles (the hub's hero), for the carousel while the hero's buttons have focus. */
+    val featured: List<Tile> = emptyList(),
+    /** For You: the line over the rows (why these picks). */
+    val note: String? = null,
 )
+
+/** What a tab shows once loaded. */
+data class TabContent(val rows: List<RowModel>, val featured: List<Tile> = emptyList(), val note: String? = null)
 
 /** The hero: the focused title once focus has rested on it, and its detail once that has loaded. */
 data class HeroState(val tile: Tile? = null, val detail: TitleDetail? = null)
@@ -50,16 +56,16 @@ data class HeroState(val tile: Tile? = null, val detail: TitleDetail? = null)
 fun homeRows(home: com.streamhub.tv.core.data.model.HomeResponse): List<RowModel> =
     home.rows.filter { it.tiles.isNotEmpty() }.map { r ->
         val layout = if (r.layout == RowLayout.LANDSCAPE || r.layout == RowLayout.CHANNEL || r.tiles.all { it.kind == MediaKind.CHANNEL }) CardLayout.Landscape else CardLayout.Poster
-        RowModel(r.id, r.title, layout, r.tiles)
+        RowModel(r.id, r.title, layout, r.tiles, r.browsePath)
     }
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
-    private val _state = MutableStateFlow(HomeState(rows = (source as? BrowseRepository)?.cachedHome()?.let(::homeRows).orEmpty()))
+    private val _state = MutableStateFlow((source as? BrowseRepository)?.cachedHome().let { h -> HomeState(rows = h?.let(::homeRows).orEmpty(), featured = h?.hero.orEmpty()) })
     val state: StateFlow<HomeState> = _state.asStateFlow()
     private val _hero = MutableStateFlow(HeroState())
     val hero: StateFlow<HeroState> = _hero.asStateFlow()
-    private val cache = HashMap<HomeTab, List<RowModel>>()
+    private val cache = HashMap<HomeTab, TabContent>()
     private var loadJob: Job? = null
     private var heroJob: Job? = null
 
@@ -67,24 +73,23 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource) : View
 
     fun select(tab: HomeTab, force: Boolean = false) {
         val cached = cache[tab]
-        _state.update { it.copy(tab = tab, rows = cached ?: if (tab == it.tab) it.rows else emptyList(), loading = cached == null, error = null) }
+        _state.update { it.copy(tab = tab, rows = cached?.rows ?: if (tab == it.tab) it.rows else emptyList(), featured = cached?.featured ?: if (tab == it.tab) it.featured else emptyList(), note = cached?.note ?: if (tab == it.tab) it.note else null, loading = cached == null, error = null) }
         if (cached != null && !force) return
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
-                val rows = when (tab) {
-                    HomeTab.Home -> homeRows(source.home())
-                    HomeTab.ForYou -> source.forYou().let { f ->
-                        listOfNotNull(
-                            f.newEpisodes.takeIf { it.isNotEmpty() }?.let { RowModel("fy-episodes", "New episodes", CardLayout.Poster, it) },
-                            f.movies.takeIf { it.isNotEmpty() }?.let { RowModel("fy-movies", "Movies for you", CardLayout.Poster, it) },
-                            f.series.takeIf { it.isNotEmpty() }?.let { RowModel("fy-series", "Series for you", CardLayout.Poster, it) },
-                        )
-                    }
+                val content = when (tab) {
+                    // Rows as the person arranged them on the web (homeRows.v1); the hub does not apply that choice itself.
+                    HomeTab.Home -> source.home().let { h -> TabContent(applyRowPrefs(homeRows(h), runCatching { rowPrefsOf(source.preference(HOME_ROWS_PREF)) }.getOrDefault(RowPrefs())), h.hero) }
+                    HomeTab.ForYou -> source.forYou().let { f -> TabContent(forYouRows(f), note = forYouNote(f)) }
+                    else -> TabContent(when (tab) {
                     HomeTab.Popular -> source.popular().mapIndexed { i, (title, tiles) -> RowModel("popular-$i", title, CardLayout.Poster, tiles) }
+                    else -> emptyList()
+                    })
                 }
-                cache[tab] = rows
-                if (_state.value.tab == tab) _state.update { it.copy(rows = rows, loading = false, error = null) }
+                val rows = content.rows
+                cache[tab] = content
+                if (_state.value.tab == tab) _state.update { it.copy(rows = rows, featured = content.featured, note = content.note, loading = false, error = null) }
                 if (_hero.value.tile == null) rows.firstOrNull()?.tiles?.firstOrNull()?.let { focus(it, settleMs = 0) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (_state.value.tab == tab) _state.update { it.copy(loading = false, error = ApiErrors.describe(e).body) } }
@@ -93,6 +98,24 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource) : View
 
     /** Progress changed (the player closed) or the profile did: the rows are read again. */
     fun refresh() { cache.clear(); select(_state.value.tab, force = true) }
+
+    /** The app's refresh count as this model last saw it. It lives with the model, not the screen. */
+    private var seenRefresh: Int? = null
+
+    /**
+     * The app's refresh count is [key]: it goes up when someone else starts watching or the player
+     * closes. The screen can be away when that happens (the "Who's watching?" page, a title page) and
+     * comes back new, but this model stays, with the rows it read for the last person. So the count is
+     * kept here, and any change since this model last saw it reads the rows again. True when it did, so
+     * the screen reads what it keeps beside the rows (banners, a hidden card's Undo) again too.
+     */
+    fun follow(key: Int): Boolean {
+        val last = seenRefresh
+        seenRefresh = key
+        if (last == null || last == key) return false
+        refresh()
+        return true
+    }
 
     /**
      * Focus moved onto [tile]. The hero follows once focus has rested for [settleMs] (a fast run of
@@ -127,8 +150,6 @@ data class TitleState(
     val episodes: List<Tile> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
-    /** The full plot behind "Show full plot", for a film or an episode; null until (and unless) the server has one. */
-    val recap: TitleRecap? = null,
 )
 
 @HiltViewModel
@@ -153,21 +174,12 @@ class TitleViewModel @Inject constructor(private val source: BrowseSource) : Vie
                 val d = source.title(id)
                 _state.update { it.copy(detail = d, episodes = d.episodes.ifEmpty { it.episodes }, loading = false, error = null) }
                 if (d.episodes.isEmpty() && d.seasons.isNotEmpty()) chooseSeason(seasonToOpen(d))
-                if (hasRecap(d.kind) && _state.value.recap?.id != id) loadRecap(id)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { _state.update { it.copy(loading = false, error = ApiErrors.describe(e).body) } }
         }
         viewModelScope.launch {
             val similar = runCatching { source.similar(id) }.getOrDefault(emptyList())
             _state.update { it.copy(similar = similar.filter { t -> t.id != id }) }
-        }
-    }
-
-    /** Asked for after the title (the page never waits for it); a failure just leaves the page without it. */
-    private fun loadRecap(id: String) {
-        viewModelScope.launch {
-            val recap = runCatching { source.recap(id) }.getOrNull()
-            if (this@TitleViewModel.id == id && recap != null) _state.update { it.copy(recap = recap) }
         }
     }
 

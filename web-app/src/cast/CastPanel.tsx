@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Modal } from '../components/ui'
+import { SafeImg } from '../components/SafeImg'
 import { FocusGroup } from '../nav/Focusable'
 import { useGo } from '../nav/back'
 import { setFocus } from '../nav/spatial'
@@ -111,7 +112,7 @@ function SenderPanel() {
     <Modal open={open} title={session ? session.target_name : 'Choose where to watch'} onClose={close} firstFocusKey="cast:close" variant="sheet" className="cast-sheet" testId="cast-panel">
       {session?.status === 'pending' && <p role="status" className="muted">Waiting for someone to accept on {session.target_name}.</p>}
       {connected && pb && <>
-        <div className="cast-now">{pb.poster && <img src={pb.poster} alt="" />}<div>
+        <div className="cast-now"><SafeImg src={pb.poster} alt="" fallback={null} /><div>
           <strong>{pb.title || 'Ready to play'}</strong>
           {pb.id ? <p className="acct-small">{pb.live ? 'Live TV' : clock(pb.position_ms) + (pb.duration_ms ? ' / ' + clock(pb.duration_ms) : '')} · {pb.playing ? 'Playing' : 'Paused'}</p> : <p className="acct-small">Choose something to play on this TV.</p>}
         </div></div>

@@ -16,7 +16,18 @@ from app.infra.models import Source, Title
 from app.services.media_info import QUALITY_KBPS, capped_height, output_size, tv_quality
 from app.services.playback import RoomScope
 from tests.conftest import FIXTURES, Api, add_m3u
-from tests.test_web_vod import MANAGER, FakeProbe, Process, add_film, after, attempts, grant_of, local, probe
+from tests.test_web_vod import (
+    MANAGER,
+    FakeProbe,
+    Process,
+    add_film,
+    after,
+    attempts,
+    grant_of,
+    local,
+    probe,
+    write_started,
+)
 
 UHD = {"codec": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le"}
 MP4 = "mov,mp4,m4a,3gp,3g2,mj2"
@@ -35,7 +46,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], Process]]:
     async def spawn(*args: Any, **kwargs: Any) -> Process:
         proc = Process()
         runs.append((list(args), proc))
-        Path(args[-1]).write_text("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\nseg_00000.ts\n")
+        write_started(list(args))
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
@@ -366,13 +377,22 @@ def test_a_tv_quality_is_hevc_only_where_h264_cannot_do_the_job() -> None:
     assert quality(2160, 40000, "main10", **HDR) == (2160, 40000, "main10")
     assert quality(1080, 12000, "main10", **HDR) == (1080, 12000, "main10")
     assert quality(480, None, "main10", **HDR) == (480, 1400, "main10")
-    # A TV with an 8-bit decoder, or none it named, gets the HDR film as H.264 at 1080p at most.
-    assert quality(2160, 25000, "main", **HDR) == (1080, 25000, None)
+    # A TV with an 8-bit decoder gets 4K of the HDR film tone-mapped to HEVC Main; below 4K, as one that
+    # names no decoder, H.264 at 1080p at most (tone-mapped too).
+    assert quality(2160, 25000, "main", **HDR) == (2160, 25000, "main")
+    assert quality(1080, 8000, "main", **HDR) == (1080, 8000, None)
     assert quality(2160, 25000, None, **SDR) == (1080, 25000, None)
+    # A screen that shows no HDR: tone-mapped the same way, even with a 10-bit decoder. One that did not say keeps HDR.
+    assert quality(2160, 25000, "main10", screen_hdr=False, **HDR) == (2160, 25000, "main")
+    assert quality(1080, 8000, "main10", screen_hdr=False, **HDR) == (1080, 8000, None)
+    assert quality(2160, 25000, "main10", screen_hdr=True, **HDR) == (2160, 25000, "main10")
+    assert quality(2160, 25000, "main", screen_hdr=False, **SDR) == (2160, 25000, "main")
     # Without NVENC here there is no HEVC, and Dolby Vision alone means nothing to an ordinary decoder.
     assert quality(2160, 15000, "main10", hw="none", **HDR) == (1080, 15000, None)
     assert quality(2160, 15000, "main10", hw="vaapi", **SDR) == (1080, 15000, None)
-    assert quality(2160, 15000, "main10", **{**HDR, "hdr": False, "dolby_only": True}) == (1080, 15000, None)
+    assert quality(1080, 15000, "main10", **{**HDR, "hdr": False, "dolby_only": True}) == (1080, 15000, None)
+    # ...though in 4K it is tone-mapped here, as at 1080p, and sent as HEVC Main.
+    assert quality(2160, 15000, "main10", **{**HDR, "hdr": False, "dolby_only": True}) == (2160, 15000, "main")
     # A rate alone on a file no taller than its class: the size stays, the ceiling holds.
     assert quality(1080, 5000, "main10", height=1080, hdr=False, deep=False, dolby_only=False) == (1080, 5000, None)
     assert quality(1080, None, "main10", height=1080, hdr=False, deep=False, dolby_only=False) == (None, None, None)
@@ -486,3 +506,28 @@ async def test_the_tv_picks_4k_hdr_and_a_rate(api: Api, spawned: list) -> None:
         None,
         None,
     )
+    # A screen that shows no HDR gets the 4K film tone-mapped here, as 8-bit HEVC; one that did not say keeps HDR.
+    sdr_screen = {**ask, "device": {"video_codecs": ["h264", "hevc"], "hevc_main10": True, "hdr": []}}
+    mapped = (await api.post("/playback/resolve", json=sdr_screen)).json()
+    assert (grant_of(api, mapped).max_height, grant_of(api, mapped).hevc) == (2160, "main")
+    assert (await api.client.get(local(mapped["url"]))).status_code == 200
+    args = spawned[-1][0]
+    assert after(args, "-c:v") == "hevc_nvenc" and "libplacebo" in after(args, "-vf")
+    unknown = {**ask, "device": {"video_codecs": ["h264", "hevc"], "hevc_main10": True}}
+    assert grant_of(api, (await api.post("/playback/resolve", json=unknown)).json()).hevc == "main10"
+    shows = {**ask, "device": {"video_codecs": ["hevc"], "hevc_main10": True, "hdr": ["hdr10"]}}
+    assert grant_of(api, (await api.post("/playback/resolve", json=shows)).json()).hevc == "main10"
+
+
+def test_4k_for_a_screen_without_hdr_is_tone_mapped_hevc(tmp_path: Path) -> None:
+    source = {"video": "transcode", "codec": "hevc", "width": 3840, "height": 2160, "color_convert": True}
+    chain = attempts(tmp_path, hw="nvenc", hevc="main", max_height=2160, max_kbps=25000, **source)
+    assert [label for label, _ in chain] == ["hevc-sdr", "nvenc-sdr", "libx264-sdr"]
+    args = chain[0][1]
+    assert after(args, "-c:v") == "hevc_nvenc" and after(args, "-maxrate") == "25000k"
+    assert after(args, "-vf").startswith("libplacebo=format=yuv420p:") and "apply_dolbyvision=1" in after(args, "-vf")
+    assert (after(args, "-color_trc"), after(args, "-init_hw_device")) == ("bt709", "vulkan=colors")
+    assert "-hwaccel" not in args  # decoded in software, so Dolby Vision's metadata reaches the filter
+    # A wider-than-4K source is scaled first, at source precision.
+    wide = attempts(tmp_path, hw="nvenc", hevc="main", max_height=2160, **{**source, "width": 4096})
+    assert after(wide[0][1], "-vf").startswith("scale=3840:2024:flags=fast_bilinear,libplacebo")

@@ -25,9 +25,11 @@ from app.api.routers import (
     owner_pin,
     playback,
     recordings,
+    remote_access,
     requests,
     room_tools,
     rooms,
+    setup,
     sources,
     system,
     users,
@@ -38,6 +40,7 @@ from app.infra.logging import configure_logging
 from app.infra.settings import APP_VERSION, AppSettings
 from app.services.context import is_https, public_base
 from app.services.errors import PermissionDenied, ServiceError
+from app.services.home_https import PINNED_SCOPE_KEY
 from app.services.named_proxies import NamedProxies, NamedProxyMiddleware
 from app.services.network import is_trusted_proxy, vouched_for
 
@@ -61,7 +64,8 @@ HSTS = "max-age=31536000"
 WEB_APP_CSP = "; ".join(
     (
         "default-src 'self'",
-        "script-src 'self'",
+        # Google's Cast sender library, which Chromium browsers load to play on a Chromecast.
+        "script-src 'self' https://www.gstatic.com",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https: http:",
         "media-src 'self' data: blob: https: http:",
@@ -74,6 +78,30 @@ WEB_APP_CSP = "; ".join(
         "frame-ancestors 'none'",
     )
 )
+
+
+# A stream address is its own credential (the token in its path), and a Chromecast's player fetches
+# playlists and segments from Google's page, not this site's: any origin may read them, without cookies.
+STREAM_PREFIX = f"{API_PREFIX}/stream/"
+STREAM_CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
+}
+STREAM_PREFLIGHT = {
+    **STREAM_CORS,
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+    "Access-Control-Allow-Headers": "Range",
+    "Access-Control-Max-Age": "600",
+}
+
+
+async def _stream_cors(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    if request.method == "OPTIONS" and "access-control-request-method" in request.headers:
+        return Response(status_code=204, headers=STREAM_PREFLIGHT)
+    response = await call_next(request)
+    for name, value in STREAM_CORS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 def secure(response: Response, https: bool) -> Response:
@@ -109,10 +137,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await startup(c, start_background=start_background)
+        if start_background:
+            # The pinned HTTPS home route: this same app on a second port (services/home_https.py).
+            await c.home_https.start(app)
         log.info("StreamHub started", extra={"version": APP_VERSION})
         try:
             yield
         finally:
+            await c.home_https.stop()
             await shutdown(c)
 
     app = FastAPI(
@@ -148,9 +180,16 @@ def create_app(
         prefix = said.get("x-forwarded-prefix", "").rstrip("/")
         t1 = public_base.set(f"{proto}://{host.split(',')[0].strip()}{prefix}")
         t2 = is_https.set(proto == "https")
+        # No HSTS from the pinned home route: browsers remember it per host name, not per port, and the
+        # same name's plain HTTP port would then be unreachable to them.
+        hsts = proto == "https" and not request.scope.get(PINNED_SCOPE_KEY)
+        # Whether the request itself came over https (the remote access check reports it); HSTS is narrower.
         request.state.https = proto == "https"
+        request.state.hsts = hsts
         try:
-            return secure(await call_next(request), proto == "https")
+            if request.url.path.startswith(STREAM_PREFIX):
+                return secure(await _stream_cors(request, call_next), hsts)
+            return secure(await call_next(request), hsts)
         finally:
             public_base.reset(t1)
             is_https.reset(t2)
@@ -183,17 +222,19 @@ def create_app(
     async def unhandled(request: Request, exc: Exception) -> Response:
         log.exception("unhandled error")
         # Answered outside the middleware above, so the headers are put on here.
-        https = bool(getattr(request.state, "https", False))
-        return secure(_err(500, "internal_error", "internal server error"), https)
+        hsts = bool(getattr(request.state, "hsts", False))
+        return secure(_err(500, "internal_error", "internal server error"), hsts)
 
     for r in (
         auth.router,
+        setup.router,
         owner_pin.router,
         sources.router,
         catalog.router,
         discovery.router,
         cast.router,
         system.router,
+        remote_access.router,
         diagnostics.router,
         requests.router,
         users.router,

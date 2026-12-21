@@ -192,7 +192,33 @@ export function episodeName(e: Pick<EpisodeTile, 'title' | 'episode_number'>): s
   return e.episode_number != null ? e.title.replace(new RegExp(`^E${e.episode_number} · `), '') : e.title
 }
 
-export function EpisodeCard({ e, current, onOpen }: { e: EpisodeTile; current: boolean; onOpen: () => void }) {
+/**
+ * Under a season strip driven by a remote, a keyboard or a mouse: the number, name and short summary of the
+ * episode in focus (else the current or next one), enough to tell whether it was seen. Its height is fixed
+ * (a line for the name, three for the summary), so moving along the strip never moves the page.
+ */
+export function EpisodeSpotlight({ e }: { e: EpisodeTile | undefined }) {
+  const se = e ? seLabel(e.season_number, e.episode_number) : ''
+  const name = e ? episodeName(e) : ''
+  return (
+    <div className="tp-ep-spot" data-testid="episode-spotlight" aria-live="polite">
+      {e && (
+        <>
+          <p className="tp-ep-spot-head">{se && <span className="tp-ep-spot-se">{se}</span>}{se && ' · '}{name}</p>
+          {e.overview && <p className="tp-ep-spot-sum" data-testid="episode-spotlight-summary">{e.overview}</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function EpisodeCard({ e, current, onOpen, onFocus, summary = false }: {
+  e: EpisodeTile; current: boolean; onOpen: () => void
+  /** The card took the focus (the arrows, or a mouse over it). */
+  onFocus?: () => void
+  /** Its short summary under the name, for a touch screen (which has no focus to spotlight it). */
+  summary?: boolean
+}) {
   const pct = e.progress_pct ?? 0
   const name = episodeName(e)
   const number = e.episode_number != null && !/^\d+\./.test(name) ? `${e.episode_number} · ` : ''
@@ -202,7 +228,8 @@ export function EpisodeCard({ e, current, onOpen }: { e: EpisodeTile; current: b
       <StillCard focusKey={cardKey} href={openPath(e)} className="tp-ep" current={current} testId="episode" onEnter={onOpen}
         label={`${number}${name}${e.runtime_min ? `, ${e.runtime_min} min` : ''}${pct >= 100 ? ', watched' : ''}`}
         image={e.backdrop ?? e.poster} fallbackName={name} progressPct={pct} watched={pct >= 100} available={e.sources.some(s => s.playable_in_app)}
-        title={`${number}${name}`} meta={e.runtime_min ? `${e.runtime_min} min` : undefined} />
+        title={`${number}${name}`} meta={e.runtime_min ? `${e.runtime_min} min` : undefined}
+        onFocus={onFocus} summary={summary ? e.overview : undefined} />
     </MediaCardActions>
   )
 }

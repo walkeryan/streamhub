@@ -14,8 +14,15 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import com.streamhub.tv.core.data.api.createBareHttpClient
 import io.ktor.client.HttpClient
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+/** A client without the bearer plugin, for the calls that carry their own credential (the TV's native token). */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class BareHttp
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -35,6 +42,11 @@ object DataModule {
         onTokensRefreshed = events::emitRefreshed,
         webTokens = webTokens,
     )
+
+    @Provides
+    @Singleton
+    @BareHttp
+    fun bareHttpClient(): HttpClient = createBareHttpClient()
 }
 
 @Module

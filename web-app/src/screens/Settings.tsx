@@ -16,8 +16,10 @@ import { inShell, inTouchShell, inTvShell, openNativeScreen, tvAppScreens } from
 import { StreamRecovery } from '../components/StreamRecovery'
 import { RequestManagerSettings } from '../components/RequestManagerSettings'
 import { HomeShelvesSettings } from '../components/HomeShelvesSettings'
+import { BitrateCapSettings } from '../components/BitrateCapSettings'
 import { HomeNetworkSettings } from '../components/HomeNetworkSettings'
 import { MediaAnalysisSettings } from '../components/MediaAnalysisSettings'
+import { RemoteAccessSettings } from '../components/RemoteAccessSettings'
 import { useEffect, useState } from 'react'
 import { IdleSetting } from '../session/IdleSetting'
 import { ViewingAppearance } from '../components/ViewingAppearance'
@@ -50,7 +52,7 @@ import { ReceiveSettings } from '../cast/ReceiveSettings'
 
 const TABS = [
   ['profiles', 'Profile'], ['appearance', 'Appearance'], ['languages', 'Languages'], ['rows', 'Home rows'],
-  ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['analysis', 'Previews & intros'], ['about', 'About'], ['devices', 'Devices'],
+  ['parental', 'Parental'], ['playback', 'Playback'], ['services', 'Streaming services'], ['analysis', 'Previews & intros'], ['remote', 'Remote access'], ['about', 'About'], ['devices', 'Devices'],
 ] as const
 type Tab = (typeof TABS)[number][0]
 /** The sections, grouped: in a list beside the open one (a TV, a desktop, a landscape tablet), or as a page of their own. */
@@ -58,11 +60,11 @@ const GROUPS: Array<[string, Tab[]]> = [
   ['Account', ['profiles', 'devices']],
   ['Experience', ['appearance', 'languages', 'rows', 'playback', 'services']],
   ['Family', ['parental']],
-  ['Advanced', ['analysis', 'about']],
+  ['Advanced', ['analysis', 'remote', 'about']],
 ]
 const ICONS: Record<Tab, IconName> = {
   profiles: 'user', devices: 'laptop', appearance: 'eye', languages: 'globe', rows: 'list', playback: 'play',
-  services: 'tv', parental: 'lock', analysis: 'trailer', about: 'info',
+  services: 'tv', parental: 'lock', analysis: 'trailer', remote: 'globe', about: 'info',
 }
 
 /** Right from the open section's name goes to the top of that section (its first control in reading order),
@@ -87,7 +89,7 @@ export function Settings() {
   const services = useCan('sources')
   // The server's background work (scrub previews, intro detection) is the administrator's, like its other settings.
   const analysis = useCan('settings.admin')
-  const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services) && (id !== 'analysis' || analysis))
+  const tabs = TABS.filter(([id]) => (id !== 'devices' || sessions) && (id !== 'services' || services) && ((id !== 'analysis' && id !== 'remote') || analysis))
   const chosen = tabs.find((t) => t[0] === sp.get('tab'))?.[0]
   const tab = (chosen ?? 'profiles') as Tab
   const listing = stacked && !chosen
@@ -105,6 +107,7 @@ export function Settings() {
     {tab === 'playback' && <PlaybackTab />}
     {tab === 'services' && services && <StreamingServicesPicker />}
     {tab === 'analysis' && analysis && <MediaAnalysisSettings />}
+    {tab === 'remote' && analysis && <div className="acct-body"><RemoteAccessSettings /></div>}
     {tab === 'about' && <AboutTab />}
     {tab === 'devices' && sessions && <DevicesTab />}
   </TabPanels>
@@ -154,6 +157,7 @@ function SettingsList({ tabs, nameOf, openShortcuts }: { tabs: Tab[]; nameOf: (i
   const me = useSession((s) => s.profile)
   const users = useCan('users') && !me?.content_restricted
   const sources = useCan('sources')
+  const dashboard = useCan('settings.admin')
   // A value at the end of a row says what is chosen now, where that fits in a word or two.
   const hint: Partial<Record<Tab, string>> = {
     profiles: me?.name,
@@ -173,6 +177,7 @@ function SettingsList({ tabs, nameOf, openShortcuts }: { tabs: Tab[]; nameOf: (i
   groups.push(['More', [
     users && row('set:users', 'Users', 'users', () => go('/users'), 'settings-users'),
     sources && row('set:sources', 'Sources', 'source', () => go('/sources'), 'settings-sources'),
+    dashboard && row('set:dashboard', 'Dashboard', 'eye', () => go('/dashboard'), 'settings-dashboard'),
     row('set:shortcuts', 'Controls and shortcuts', 'gamepad', openShortcuts, 'settings-shortcuts'),
   ].filter(Boolean)])
   return (
@@ -571,6 +576,7 @@ function ServerPlaybackSettings() {
       {opt('Stream proxy', 'proxy_mode', ['auto', 'always', 'never'], data.proxy_mode)}
       {opt('Guide refresh', 'epg_refresh_hours', [6, 12, 24, 48], data.epg_refresh_hours, (v) => `Every ${v} h`)}
       {opt('Hardware transcoding', 'transcode_hw', ['none', 'vaapi', 'nvenc', 'qsv'], data.transcode_hw)}
+      {admin && <BitrateCapSettings />}
       <section className="acct-field">
         <h3 className="acct-kicker">TMDB API key {data.tmdb_api_key_set ? '(saved)' : '(not set)'}</h3>
         <div className="acct-actions">

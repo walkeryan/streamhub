@@ -13,6 +13,7 @@ const P = {
   search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-4.5-4.5',
   tv: 'M3 6h18v12H3zM8 21h8M12 18v3',
   tv2: 'M3 7h18v10H3z',
+  cast: 'M3 9V6h18v12h-7M3 12.5a5.5 5.5 0 015.5 5.5M3 15.6A2.4 2.4 0 015.4 18M3 18h.01',
   // devices (Play on…)
   phone: 'M7 2.5h10v19H7zM11 18.5h2',
   laptop: 'M5 5h14v10H5zM2.5 19h19l-2-4h-15z',

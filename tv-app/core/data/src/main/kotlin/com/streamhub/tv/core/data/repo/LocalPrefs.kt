@@ -88,7 +88,27 @@ class LocalPrefs @Inject constructor(@ApplicationContext private val context: Co
         context.localPrefs.edit { it[PLAYER_QUALITY] = value }
     }
 
+    /**
+     * "Match frame rate": the player switches the screen to a refresh rate the picture's frame rate
+     * divides into, so a 24 frames-a-second film does not judder on a 60 Hz screen. On unless turned
+     * off. One choice for the TV, not per profile: it is about this screen.
+     */
+    val matchFrameRate: Flow<Boolean> = context.localPrefs.data.map { it[MATCH_FRAME_RATE] ?: true }
+
+    suspend fun setMatchFrameRate(on: Boolean) {
+        context.localPrefs.edit { it[MATCH_FRAME_RATE] = on }
+    }
+
+    /** "Match resolution": the screen is switched to the picture's size so the TV's own scaler fills it. Off unless turned on. */
+    val matchResolution: Flow<Boolean> = context.localPrefs.data.map { it[MATCH_RESOLUTION] ?: false }
+
+    suspend fun setMatchResolution(on: Boolean) {
+        context.localPrefs.edit { it[MATCH_RESOLUTION] = on }
+    }
+
     private companion object {
+        val MATCH_FRAME_RATE = booleanPreferencesKey("match_frame_rate")
+        val MATCH_RESOLUTION = booleanPreferencesKey("match_resolution")
         val PLAYER_QUALITY = stringPreferencesKey("player_quality")
         val SHARED_DEVICE = booleanPreferencesKey("shared_device")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")

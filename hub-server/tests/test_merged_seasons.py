@@ -91,6 +91,7 @@ async def test_one_copy_is_unchanged_and_no_seasons_keeps_its_episodes() -> None
                 "season_number": 1,
                 "episode_number": 1,
                 "runtime_min": None,
+                "overview": None,
             }
         ],
     )

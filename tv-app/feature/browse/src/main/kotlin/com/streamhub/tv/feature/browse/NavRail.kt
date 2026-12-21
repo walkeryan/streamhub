@@ -65,6 +65,8 @@ sealed interface MenuTarget {
     data class Web(val route: String) : MenuTarget
     data object TvSettings : MenuTarget
     data object PhoneControl : MenuTarget
+    /** "Who's watching?": the native picker when the shell offers one, else the web app's. */
+    data object SwitchProfile : MenuTarget
 }
 
 @Immutable
@@ -76,27 +78,27 @@ data class MenuEntry(val id: String, val label: String, val icon: ImageVector, v
  * native yet open the web app at their route.
  */
 fun menuEntries(access: BrowseAccess): List<MenuEntry> = buildList {
-    add(MenuEntry("my-list", "My List", Icons.Bookmark, MenuTarget.Web("/favorites")))
+    add(MenuEntry("my-list", "My List", Icons.Bookmark, MenuTarget.Native(Dest.MyList())))
     add(MenuEntry("search", "Search", Icons.Search, MenuTarget.Native(Dest.Search)))
     add(MenuEntry("home", "Home", Icons.Home, MenuTarget.Native(Dest.Home())))
     add(MenuEntry("movies", "Movies", Icons.Film, MenuTarget.Native(Dest.Library("movies", "Movies")), "Libraries"))
     add(MenuEntry("shows", "TV Shows", Icons.Tv, MenuTarget.Native(Dest.Library("shows", "TV Shows")), "Libraries"))
-    if (access.can("recordings.view")) add(MenuEntry("recordings", "Recordings", Icons.Record, MenuTarget.Web("/recordings"), "Libraries"))
+    if (access.can("recordings.view")) add(MenuEntry("recordings", "Recordings", Icons.Record, MenuTarget.Native(Dest.Recordings), "Libraries"))
     if (access.can("watch.live")) add(MenuEntry("live", "Live TV", Icons.Live, MenuTarget.Native(Dest.Live), "On StreamHub"))
-    if (access.can("watch.live")) add(MenuEntry("sports", "Sports", Icons.Trophy, MenuTarget.Web("/sports"), "On StreamHub"))
+    if (access.can("watch.live")) add(MenuEntry("sports", "Sports", Icons.Trophy, MenuTarget.Native(Dest.Sports), "On StreamHub"))
     add(MenuEntry("for-you", "For You", Icons.Star, MenuTarget.Native(Dest.Home(HomeTab.ForYou)), "On StreamHub"))
-    if (access.can("requests.create")) add(MenuEntry("requests", "Requests", Icons.List, MenuTarget.Web("/requests"), "On StreamHub"))
+    if (access.can("requests.create")) add(MenuEntry("requests", "Requests", Icons.List, MenuTarget.Native(Dest.Requests()), "On StreamHub"))
 }
 
 /** The profile row's submenu: who is watching, the household's settings, and this TV's own. */
 fun profileEntries(access: BrowseAccess): List<MenuEntry> = buildList {
-    if (access.shared) add(MenuEntry("switch", "Switch Profile", Icons.Users, MenuTarget.Web("/?who=1")))
-    add(MenuEntry("profile", "Profile", Icons.People, MenuTarget.Web("/settings?tab=profiles")))
-    if (access.can("sources.manage")) add(MenuEntry("sources", "Sources", Icons.Source, MenuTarget.Web("/sources")))
-    if (access.can("users.manage")) add(MenuEntry("users", "Users", Icons.Users, MenuTarget.Web("/users")))
-    add(MenuEntry("settings", "Settings", Icons.Settings, MenuTarget.Web("/settings")))
+    if (access.shared) add(MenuEntry("switch", "Switch Profile", Icons.Users, MenuTarget.SwitchProfile))
+    add(MenuEntry("profile", "Profile", Icons.People, MenuTarget.Native(Dest.Settings("profiles"))))
+    if (access.can("sources.manage")) add(MenuEntry("sources", "Sources", Icons.Source, MenuTarget.Native(Dest.Settings("sources"))))
+    if (access.can("users.manage")) add(MenuEntry("users", "Users", Icons.Users, MenuTarget.Native(Dest.Settings("users"))))
+    add(MenuEntry("settings", "Settings", Icons.Settings, MenuTarget.Native(Dest.Settings())))
     add(MenuEntry("phone", "Phone control", Icons.Phone, MenuTarget.PhoneControl))
-    add(MenuEntry("tv-settings", "TV settings", Icons.Tv, MenuTarget.TvSettings))
+    add(MenuEntry("tv-settings", "TV settings", Icons.Tv, MenuTarget.Native(Dest.Settings("tv"))))
 }
 
 /** The entry for where the person is: the menu opens with focus on it. */
@@ -105,6 +107,11 @@ internal fun currentEntryId(d: Dest): String = when (d) {
     is Dest.Library -> d.section
     Dest.Search -> "search"
     Dest.Live -> "live"
+    Dest.Sports -> "sports"
+    Dest.Recordings -> "recordings"
+    is Dest.Settings -> when (d.section) { "profiles" -> "profile"; "sources" -> "sources"; "users" -> "users"; "tv" -> "tv-settings"; else -> "settings" }
+    is Dest.MyList -> "my-list"
+    is Dest.Requests -> "requests"
     else -> "home"
 }
 

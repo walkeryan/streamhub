@@ -13,6 +13,7 @@ from app.infra.db import Database
 from app.infra.logging import secret_registry
 from app.infra.models import Setting
 from app.services.network import DEFAULT_HOME_NETWORKS, clean_networks
+from app.services.remote_check import clean_public_url
 
 DEFAULTS: dict[str, Any] = {
     "region": "US",
@@ -32,6 +33,11 @@ DEFAULTS: dict[str, Any] = {
     "home_networks": DEFAULT_HOME_NETWORKS,
     # Count the household's own internet address as home too (see app/services/public_address.py).
     "home_public_address": False,
+    # The video bit rate (kbit/s) playback is held to at home and away from it (``deps.bitrate_cap``);
+    # None is no cap. Tailscale's range is away for these unless ``tailscale_is_home`` is on.
+    "home_max_bitrate_kbps": None,
+    "away_max_bitrate_kbps": None,
+    "tailscale_is_home": False,
     # The shelves Home shows, in order ("Name", "movies:Name", "shows:Name"); empty: Home chooses.
     "home_shelves": [],
     # Background media analysis (``services/media_analysis``) for files the hub can open itself:
@@ -41,6 +47,9 @@ DEFAULTS: dict[str, Any] = {
     # Addresses a player may fetch video from without the reverse proxy or tunnel in between, in the
     # order to try them (see ``clean_direct_addresses``). Empty: video goes the way everything else does.
     "direct_addresses": [],
+    # The address the household reaches the hub at from outside, through its reverse proxy or tunnel;
+    # what the remote-access check asks itself through (see ``app/services/remote_check.py``).
+    "public_url": None,
 }
 ALLOWED = {
     "transcode_hw": {"none", "vaapi", "nvenc", "qsv"},
@@ -52,9 +61,14 @@ SWITCHES = (
     "password_sign_in",
     "plex_friends_auto_approve",
     "home_public_address",
+    "tailscale_is_home",
     "scrub_previews",
     "intro_detection",
 )
+# The bit rate caps a server may set, in kbit/s: from the lowest quality it converts to (480p) up.
+BITRATE_CAPS = ("home_max_bitrate_kbps", "away_max_bitrate_kbps")
+MIN_BITRATE_CAP_KBPS = 1400
+MAX_BITRATE_CAP_KBPS = 80000
 MAX_HOME_SHELVES = 24
 TMDB_KEY = "tmdb_api_key_enc"
 MDBLIST_KEY = "mdblist_api_key_enc"
@@ -64,6 +78,17 @@ REQUEST_MANAGER_KEY = "request_manager_api_key_enc"
 # Never shown in settings: see playback_epochs.
 STREAM_TOKEN_GENERATION = "stream_token_generation"
 PLAYBACK_EPOCH = "playback_epoch"
+
+
+def clean_bitrate_cap(value: object) -> int | None:
+    """A bit rate cap in kbit/s, or None for no cap. Raises ``ValueError`` outside the range a server can hold to."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError("invalid bit rate cap")
+    if not MIN_BITRATE_CAP_KBPS <= value <= MAX_BITRATE_CAP_KBPS:
+        raise ValueError("invalid bit rate cap")
+    return value
 
 
 def clean_request_manager_url(url: str | None) -> str | None:
@@ -222,8 +247,10 @@ class SettingsService:
             # The address may embed a secret path; only whether one is set is public.
             "notify_webhook_set": bool(self.get("notify_webhook")),
             "home_networks": self.get("home_networks") or DEFAULT_HOME_NETWORKS,
+            **{key: self.get(key) for key in BITRATE_CAPS},
             "home_shelves": list(self.get("home_shelves") or []),
             "direct_addresses": list(self.get("direct_addresses") or []),
+            "public_url": self.get("public_url") or None,
         }
 
     async def _put(self, key: str, value: Any) -> None:
@@ -259,10 +286,14 @@ class SettingsService:
             if k == "home_networks":
                 # Null goes back to the defaults; anything else must be a list of networks.
                 v = DEFAULT_HOME_NETWORKS if v is None else clean_networks(v)
+            if k in BITRATE_CAPS:
+                v = clean_bitrate_cap(v)
             if k == "home_shelves":
                 v = clean_shelves(v)
             if k == "direct_addresses":
                 v = clean_direct_addresses(v)
+            if k == "public_url":
+                v = clean_public_url(v)
             await self._put(k, v)
         return self.public()
 

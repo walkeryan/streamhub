@@ -315,6 +315,17 @@ class StreamHubApi @Inject constructor(
     suspend fun patchChannelGroup(groupId: String, patch: ChannelGroupPatch) =
         client.patch(url("/channels/groups/${id(groupId)}")) { setBody(patch) }.unit()
     suspend fun channelLanguages(): List<LanguageCount> = get("/channels/languages")
+    /** Channels this profile hid from its guide. */
+    suspend fun hiddenChannels(): List<Channel> = get("/channels/lineup/hidden")
+    /** Moves (`top`, `up`, `down`), hides or shows one channel in this profile's guide. */
+    suspend fun changeLineup(change: LineupChange) = client.post(url("/channels/lineup")) { setBody(change) }.unit()
+    /** This profile's default channel order and visibility again. */
+    suspend fun resetLineup() = client.delete(url("/channels/lineup")).unit()
+    /** Where the programme on [channelId] that started at [start] can be watched from besides live. */
+    suspend fun channelEntry(channelId: String, start: String): LiveProgrammeEntry = get("/channels/entry") {
+        parameter("channel_id", channelId)
+        parameter("start", start)
+    }
     suspend fun patchChannel(channel: Channel) = client.patch(url("/channels/${id(channel.id)}")) { setBody(channel) }.unit()
 
     suspend fun epg(channelIds: List<String>, from: String, to: String, country: String? = null): Map<String, List<Programme>> = get("/epg") {
@@ -349,7 +360,7 @@ class StreamHubApi @Inject constructor(
     }
 
     suspend fun resolve(req: PlaybackRequest): PlaybackDescriptor =
-        client.post(url("/playback/resolve")) { setBody(req) }.ok()
+        client.post(url("/playback/resolve")) { setBody(withDevice(req)) }.ok()
 
     suspend fun playbackGeneration():PlaybackGeneration=get("/playback/generation")
     suspend fun reserveMultiview(request:MultiviewRequest,owner:Session):MultiviewDescriptor {
@@ -466,6 +477,15 @@ class StreamHubApi @Inject constructor(
         }.unit()
 
     suspend fun deleteRecording(recordingId: String) = client.delete(url("/recordings/${id(recordingId)}")).unit()
+    /** Tuner conflicts, other airings and space for [req], before it is scheduled. */
+    suspend fun previewRecording(req: RecordRequest): RecordingPlan = client.post(url("/recordings/preview")) { setBody(req) }.ok()
+    /** The plan of a scheduled or finished recording: its conflicts, other airings and retention. */
+    suspend fun recordingPlan(recordingId: String): RecordingPlan = get("/recordings/${id(recordingId)}/plan")
+    suspend fun changeRecording(recordingId: String, change: RecordingChange): Recording =
+        client.patch(url("/recordings/${id(recordingId)}")) { setBody(change) }.ok()
+    /** PATCH /recording-rules/{id} with exactly the fields in [patch] (a null in it is sent: `keep: null` keeps all). */
+    suspend fun patchRecordingRule(ruleId: String, patch: JsonObject): RecordingRule =
+        client.patch(url("/recording-rules/${id(ruleId)}")) { setBody(patch) }.ok()
     suspend fun recordingRules(): RecordingRulesResponse = get("/recording-rules")
     suspend fun createRecordingRule(req: RecordingRuleCreate): RecordingRule = client.post(url("/recording-rules")) { setBody(req) }.ok()
     suspend fun patchRecordingRule(ruleId: String, patch: RecordingRulePatch): RecordingRule =
@@ -505,6 +525,20 @@ class StreamHubApi @Inject constructor(
     suspend fun removeFromWatchlist(itemId: String) =
         client.delete(url("/watchlist")) { parameter("id", itemId) }.unit()
     suspend fun history(): List<Tile> = get("/history")
+    /** Hides a title from Continue Watching ([hidden] true) or brings it back; history and position are kept. */
+    suspend fun setContinueWatchingHidden(itemId: String, hidden: Boolean) =
+        client.put(url("/history/continue-watching")) { parameter("id", itemId); parameter("hidden", hidden) }.unit()
+
+    // ---- For You extras -----------------------------------------------------------
+
+    /** A new group with an invitation code; this profile is its first member. */
+    suspend fun createTogether(): TogetherPicks = client.post(url("/for-you/together")) { setBody(TogetherFilters()) }.ok()
+    /** 403/404 when the code is unknown or has expired. */
+    suspend fun joinTogether(code: String): TogetherPicks = client.post(url("/for-you/together/${id(code)}/join")) { setBody(buildJsonObject { }) }.ok()
+    suspend fun together(code: String): TogetherPicks = get("/for-you/together/${id(code)}")
+    suspend fun leaveTogether(code: String) = client.delete(url("/for-you/together/${id(code)}")).unit()
+    /** Public rooms this profile could join now; empty without rooms.join. */
+    suspend fun publicRooms(): RoomList = get("/rooms")
 
     // ---- Themes / settings ---------------------------------------------------------------------
 
@@ -520,3 +554,11 @@ class StreamHubApi @Inject constructor(
     suspend fun setTmdbKey(key: String) =
         client.put(url("/settings/tmdb_key")) { setBody(JsonObject(mapOf("api_key" to kotlinx.serialization.json.JsonPrimitive(key)))) }.unit()
 }
+
+/**
+ * [req] with this TV's decoders when it asks for a file: for the file itself the server then names what
+ * it cannot play; for the converted form ([PlaybackRequest.preferHls]) it reads whether the screen shows
+ * HDR, and tone-maps a 4K HDR film for one that does not.
+ */
+internal fun withDevice(req: PlaybackRequest, device: PlaybackDevice? = PlaybackDeviceProfile.current): PlaybackRequest =
+    if (device == null || req.device != null || req.client != "android_tv" || req.previewOnly) req else req.copy(device = device)

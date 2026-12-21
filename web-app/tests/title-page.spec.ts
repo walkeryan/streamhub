@@ -235,46 +235,52 @@ test('on a phone the badges and scores wrap inside the page', async ({ page }) =
   expect(box && box.x + box.width).toBeLessThanOrEqual(390)
 })
 
-test('the full plot stays hidden until asked for, then reads with the remote and credits Wikipedia', async ({ page }) => {
-  await enter(page, FILM)
-  const recap = page.getByTestId('title-recap')
-  const toggle = page.getByTestId('title-recap-toggle')
-  await expect(toggle).toHaveText('Show full plot (spoilers)')
-  await expect(recap).toContainText('Contains spoilers')
-  // Nothing of the story is in the page before the reveal, not even for a screen reader.
-  await expect(page.getByText('presumed drowned')).toHaveCount(0)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  // Play keeps the first focus; the remote reaches the reveal below the actions.
-  await expect(page.getByTestId('title-play')).toBeFocused()
-  for (let i = 0; i < 4 && !(await toggle.evaluate((el) => el.getAttribute('data-focused') === 'true')); i++) await page.keyboard.press('ArrowDown')
-  await expect(toggle).toHaveAttribute('data-focused', 'true')
-  await page.keyboard.press('Enter')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(toggle).toHaveText('Hide full plot')
-  const body = page.getByTestId('title-recap-body')
-  await expect(body.locator('.tp-recap-p')).toHaveCount(3)
-  await expect(body).toContainText('presumed drowned')
-  const credit = page.getByTestId('title-recap-credit')
-  await expect(credit).toContainText('From Wikipedia')
-  await expect(credit.getByRole('link', { name: 'Mock Film (film)' })).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Mock_Film_(film)#Plot')
-  await expect(credit.getByRole('link', { name: 'CC BY-SA 4.0' })).toBeVisible()
-  // Down reads on, paragraph by paragraph.
-  await page.keyboard.press('ArrowDown')
-  await expect(body.locator('.tp-recap-p').first()).toHaveAttribute('data-focused', 'true')
-  await page.keyboard.press('ArrowDown')
-  await expect(body.locator('.tp-recap-p').nth(1)).toHaveAttribute('data-focused', 'true')
-  // A tap hides it again.
-  await toggle.click()
-  await expect(page.getByText('presumed drowned')).toHaveCount(0)
+test('an episode in focus shows its number, name and brief summary under the strip, at a fixed height', async ({ page }) => {
+  await enter(page, EPISODE)
+  const spot = page.getByTestId('episode-spotlight')
+  // By default: this page's own episode.
+  await expect(spot).toContainText('S1 · E2 · Slack Water')
+  await expect(spot).toContainText('pulls up a net that is not theirs')
+  const height = (await spot.boundingBox())!.height
+  const cards = page.getByTestId('episodes').getByTestId('episode')
+  // A mouse over a card spotlights it; the long summary is clamped to three lines and the area keeps its height.
+  await cards.nth(2).hover()
+  await expect(spot).toContainText('S1 · E3 · What the Net Held')
+  const summary = page.getByTestId('episode-spotlight-summary')
+  await expect(summary).toContainText('A body in the catch')
+  const lines = await summary.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
+  expect(lines).toBeLessThanOrEqual(3)
+  expect((await spot.boundingBox())!.height).toBe(height)
+  // The arrows move it along; an episode with no summary shows its name alone, the area still the same height.
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await expect(spot).toContainText('S1 · E6 · Spring Tide')
+  await expect(summary).toHaveCount(0)
+  expect((await spot.boundingBox())!.height).toBe(height)
+  // A desktop card carries no summary of its own; there is no Full plot any more.
+  await expect(page.getByTestId('still-summary')).toHaveCount(0)
+  await expect(page.getByText(/full plot/i)).toHaveCount(0)
 })
 
-test('an episode has its own full plot; a title with nothing more than its overview shows no reveal', async ({ page }) => {
-  await enter(page, EPISODE)
-  await page.getByTestId('title-recap-toggle').click()
-  await expect(page.getByTestId('title-recap-body')).toContainText('the net was cut on purpose')
-  await expect(page.getByTestId('title-recap-credit')).toContainText('Low Tide season 1')
-  await page.goto('/title/tmdb%3Amovie%3A104')
+test('a series page spotlights the next episode to watch', async ({ page }) => {
+  await enter(page, SHOW)
+  const spot = page.getByTestId('episode-spotlight')
+  // The first episode is watched (it carries the tick), so the second is the next one.
+  await expect(spot).toContainText('S1 · E2 · Slack Water')
+})
+
+test('on a touch screen each episode card carries two lines of its summary instead', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await enter(page, SHOW)
+  await expect(page.getByTestId('episode-spotlight')).toHaveCount(0)
+  const third = page.getByTestId('episodes').getByTestId('episode').nth(2)
+  const summary = third.getByTestId('still-summary')
+  await expect(summary).toContainText('A body in the catch')
+  const lines = await summary.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)))
+  expect(lines).toBeLessThanOrEqual(2)
+  await expect(page.getByTestId('episodes').getByTestId('episode').nth(5).getByTestId('still-summary')).toHaveCount(0)
+  await page.goto(FILM)
   await expect(page.getByTestId('title-detail')).toBeVisible()
-  await expect(page.getByTestId('title-play')).toBeVisible()
-  await expect(page.getByTestId('title-recap')).toHaveCount(0)
+  await expect(page.getByText(/full plot/i)).toHaveCount(0)
 })

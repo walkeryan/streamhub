@@ -25,6 +25,8 @@ media3 = "1.11.1"
 # built against and must equal `media3` above.
 media3FfmpegDecoder = "1.11.1-0.18.0"
 desugar = "2.1.5"
+# Google TV / Android TV home screen: the Watch Next row (androidx.tvprovider, Google's own library).
+tvprovider = "1.0.0"
 
 # Networking / images / misc
 ktor = "3.6.1"
@@ -36,6 +38,10 @@ zxing = "3.5.4"
 palette = "1.0.0"
 junit = "4.13.2"
 robolectric = "4.14.1"
+# On-device tests (app/src/androidTest), run on an Android TV emulator in CI.
+androidxTestRunner = "1.6.2"
+androidxTestCore = "1.6.1"
+androidxTestExtJunit = "1.2.1"
 # JankStats: frame-time reporting of the native browsing screens.
 metricsPerformance = "1.0.0-beta01"
 
@@ -74,6 +80,7 @@ media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", versio
 media3-exoplayer-dash = { module = "androidx.media3:media3-exoplayer-dash", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
+androidx-tvprovider = { module = "androidx.tvprovider:tvprovider", version.ref = "tvprovider" }
 media3-ffmpeg-decoder = { module = "io.github.anilbeesetti:nextlib-media3ext", version.ref = "media3FfmpegDecoder" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
@@ -97,6 +104,9 @@ desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref 
 metrics-performance = { module = "androidx.metrics:metrics-performance", version.ref = "metricsPerformance" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 media3-test-utils = { module = "androidx.media3:media3-test-utils", version.ref = "media3" }
 
 [plugins]

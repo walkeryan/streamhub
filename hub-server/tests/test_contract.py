@@ -88,11 +88,16 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "RoomCreate": ["public"],
         "Settings": [
             "home_networks",
+            "home_max_bitrate_kbps",
+            "away_max_bitrate_kbps",
+            "tailscale_is_home",
             "home_shelves",
             "home_shelves_unknown",
             "mdblist_api_key_set",
             "fanart_api_key_set",
+            "public_url",
         ],
+        "RemoteAccessReport": ["public_url", "detected_url", "mbps"],
         "MediaQuality": [
             "resolution",
             "width",
@@ -129,6 +134,13 @@ def test_integration_fields_are_published_as_the_backend_sends_them() -> None:
         "SwitchableUser": ["pin_arrows", "pin_kind"],
         "User": ["pin_arrows", "pin_kind"],
         "Profile": ["pin_arrows", "pin_kind"],
+        "SetupStatus": ["required", "allowed_here"],
+        "SetupAdmin": ["name", "password"],
+        "SetupPublicAddress": ["address", "counted_as_home"],
+        "AdminDashboard": ["generated_at", "sessions", "sources", "errors", "errors_dropped", "errors_capacity"],
+        "DashboardSession": ["mode", "video", "height", "max_bitrate_kbps", "address", "at_home", "idle_s"],
+        "DashboardSource": ["catalog", "consecutive_failures", "next_sync", "connections_in_use", "max_connections"],
+        "DashboardError": ["at", "level", "message", "exception", "context", "count"],
     }.items():
         actual = getattr(schemas, model).model_json_schema()
         for field in fields:

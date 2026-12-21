@@ -667,3 +667,45 @@ async def test_gaps_in_numbering_and_missing_parents() -> None:
     assert (near.previous.episode_number, near.next.episode_number) == (1, 9)
     orphan = Title(source_id="a", ext_id="o", kind="episode", title="E", parent_ext_id="gone", episode_number=2)
     assert await nav(rows).neighbours(orphan) == type(near)()
+
+
+async def test_following_walks_on_to_the_end_of_the_series_in_up_next_order() -> None:
+    a, b = show("a", "x"), show("b", "y")
+    rows = [
+        a,
+        b,
+        season("a", "x", 0),
+        ep("a", "x", 0, 1),
+        season("a", "x", 1),
+        *(ep("a", "x", 1, n) for n in (1, 2, 3)),
+        season("a", "x", 2),  # held, but empty in this copy
+        season("b", "y", 2),
+        *(ep("b", "y", 2, n) for n in (1, 2)),
+        season("a", "x", 3),
+        ep("a", "x", 3, 1),
+    ]
+    by_ext = {r.ext_id: r for r in rows}
+    navigator = nav(rows, {"x": [a, b], "y": [b, a]})
+
+    async def after(ext: str) -> list[str]:
+        return [e.ext_id async for e in navigator.following(by_ext[ext])]
+
+    # The rest of the season, then each later season that has episodes; an empty one is passed over.
+    assert await after("x-s1e1") == ["x-s1e2", "x-s1e3", "x-s3e1"]
+    assert (await navigator.neighbours(by_ext["x-s1e3"])).next is by_ext["x-s3e1"]
+    assert await after("x-s3e1") == []
+    # Specials lead nowhere, as for Up next.
+    assert await after("x-s0e1") == []
+    # From the other copy: its own season, then the later season only the first copy holds.
+    assert await after("y-s2e1") == ["y-s2e2", "x-s3e1"]
+
+
+async def test_following_reads_a_series_without_season_rows_as_one_list() -> None:
+    a = show("a", "x")
+    flat = [
+        Title(source_id="a", ext_id=f"x-{s}-{n}", kind="episode", title=f"Episode {n}", parent_ext_id="x",
+              season_number=s, episode_number=n)
+        for s, n in ((2, 1), (1, 2), (1, 1), (2, 2))
+    ]  # fmt: skip
+    navigator = nav([a, *flat])
+    assert [e.ext_id async for e in navigator.following(flat[2])] == ["x-1-2", "x-2-1", "x-2-2"]

@@ -154,6 +154,15 @@ export const adultShelf = (section: 'movies' | 'shows'): Shelf[] =>
   section === 'movies' ? [{ name: 'After Dark', count: adultSeeds.length, items: adultSeeds.map(tileOf), browse_path: '/browse/movies?category=After%20Dark' }] : []
 
 export const EPISODE_NAMES = ['Landfall', 'Slack Water', 'What the Net Held', 'Glass Floats', 'The Long Ebb', 'Spring Tide']
+/** A brief summary per episode (the hub cuts TMDB's to about 300 characters); the last one has none. */
+export const EPISODE_SUMMARIES: (string | null)[] = [
+  'The crew returns to the island after a winter away and finds the harbour master missing.',
+  'Mara takes the boat out alone at slack water and pulls up a net that is not theirs.',
+  'A body in the catch sends the crew to the mainland police, who know more than they say. Mara and her father argue about whether to keep fishing the north bank, and Theo finds a ledger hidden under the deck boards that names every boat in the fleet. By morning someone has burned the ledger…',
+  'Glass floats wash up along the beach, each one marked with a date.',
+  'The tide goes out further than anyone remembers, uncovering the old wreck.',
+  null,
+]
 export function episodesOf(show: number, season: number): EpisodeTile[] {
   const s = seeds.find((x) => x.n === show)
   if (!s) return []
@@ -164,6 +173,7 @@ export function episodesOf(show: number, season: number): EpisodeTile[] {
       id, kind: 'episode' as const, title: `E${i + 1} · ${EPISODE_NAMES[i]}`,
       subtitle: `S${season} · E${i + 1}`, year: s.year, poster: null, backdrop: backdrop(`${s.title}${season}${i}`), progress_pct: pr ? Math.min(100, (pr.pos / pr.dur) * 100) : null,
       is_favorite: false, sources: s.sources, season_number: season, episode_number: i + 1, runtime_min: s.runtime + ((i * 3) % 5) - 2,
+      overview: EPISODE_SUMMARIES[i] ?? null,
     }
   })
 }

@@ -43,10 +43,14 @@ from app.services.chapter_frames import ChapterFrames
 from app.services.classification import ClassificationStore
 from app.services.classifier import ClassificationJob
 from app.services.content_policy import ContentPolicy
+from app.services.continue_watching import ContinueWatching
+from app.services.dashboard import AdminDashboard
 from app.services.disclaimer import DisclaimerService
+from app.services.first_run import FirstRun
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
+from app.services.home_https import HomeHttps
 from app.services.intro_detection import Fingerprinter
 from app.services.invites import InvitesService
 from app.services.matchup_art import MatchupArt
@@ -58,12 +62,13 @@ from app.services.owner_reauth import OwnerReauthService
 from app.services.passwords import PasswordAuth
 from app.services.playback import ActiveStreams, PlaybackResolver, StreamTokens
 from app.services.plex_auth import PlexAuthService
-from app.services.public_address import PublicAddress
+from app.services.public_address import PublicAddress, with_public
 from app.services.ratings import RatingsService
 from app.services.recaps import RecapService
 from app.services.recorder import RecorderService
 from app.services.registry import SourceRegistry
 from app.services.release_dates import ReleaseDates
+from app.services.remote_check import RemoteAccessCheck
 from app.services.requests import RequestService
 from app.services.room_hub import RoomHub, RoomTokens
 from app.services.room_playback import RoomPlayback
@@ -91,6 +96,11 @@ from app.services.users import UsersService
 
 log = logging.getLogger(__name__)
 
+WIZARD_HINT = (
+    "Easiest: open StreamHub in a browser on your home network, where the setup wizard lets you choose "
+    "the owner's name and password. "
+)
+
 
 @dataclass
 class Container:
@@ -109,6 +119,7 @@ class Container:
     google_auth: GoogleAuthService
     plex_auth: PlexAuthService
     passwords: PasswordAuth
+    first_run: FirstRun
     limiter: RateLimiter
     language: LanguageChain
     tmdb: TmdbClient
@@ -153,6 +164,9 @@ class Container:
     matchup_art: MatchupArt
     sports_facts: SportsFacts
     public_address: PublicAddress
+    remote_check: RemoteAccessCheck
+    dashboard: AdminDashboard
+    home_https: HomeHttps
     http_factory: Any
     loop_lag: LoopLagMonitor
     backups: BackupService
@@ -186,6 +200,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     auth.users = UsersService(db, sessions=auth.sessions, setting=app_settings.get, http_factory=http_factory)
     content_policy = ContentPolicy(db, settings)
     auth.content_policy = content_policy
+    first_run = FirstRun(db, available=lambda: not settings.google_auth_required and not content_policy.enabled)
+    auth.first_run = first_run
     owner_pin = OwnerPinService(auth, db, crypto)
     auth.owner_pin = owner_pin
     content_policy.owner_pin = owner_pin
@@ -265,7 +281,18 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         buffer_live_channels=settings.dvr_enabled,
     )
 
-    home = HomeService(catalog, channels, progress, layout, sources, availability, tmdb, playback, watchlist)
+    async def series_copies(show: Any) -> list[Any]:
+        return await catalog.rows_for_tmdb("tv", show.tmdb_id) if show.tmdb_id else [show]
+
+    watching = ContinueWatching(
+        db,
+        stored_children=lambda row: catalog.children_rows(row, fetch=False),
+        copies=series_copies,
+        refresh=catalog.children_rows,
+    )
+    home = HomeService(
+        catalog, channels, progress, layout, sources, availability, tmdb, playback, watchlist, watching=watching
+    )
     playback.content_policy = content_policy
     playback.auth = auth
     streams = StreamRegistry(db)
@@ -358,6 +385,18 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         helmets=Helmets(settings.helmet_overrides_path),
     )
     sports_facts = SportsFacts(http_factory, enabled=settings.sports_facts_enabled, art=matchup_art)
+    public_address = PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address")))
+    dashboard = AdminDashboard(
+        db,
+        streams,
+        sources,
+        sync,
+        active,
+        home_networks=lambda: with_public(
+            str(app_settings.get("home_networks") or ""),
+            public_address if app_settings.get("home_public_address") else None,
+        ),
+    )
     return Container(
         settings=settings,
         db=db,
@@ -377,6 +416,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         passwords=PasswordAuth(
             db, auth, app_settings.get, available=lambda: not content_policy.enabled, throttle=auth.throttle
         ),
+        first_run=first_run,
         language=language,
         tmdb=tmdb,
         ratings=ratings,
@@ -421,7 +461,12 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
         recorder=recorder,
         matchup_art=matchup_art,
         sports_facts=sports_facts,
-        public_address=PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address"))),
+        public_address=public_address,
+        remote_check=RemoteAccessCheck(
+            http_factory, trusted_proxies=settings.forwarded_allow_ips, setting=app_settings.get
+        ),
+        dashboard=dashboard,
+        home_https=HomeHttps(settings, crypto.hub_id),
         http_factory=http_factory,
         loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
         backups=backups,
@@ -464,9 +509,11 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)
     if generated and not c.settings.google_auth_required:
+        # The wizard is the easy way in; the password stays for a server set up without a browser at home.
+        easier = WIZARD_HINT if await c.first_run.open() else ""
         # Logged exactly once, at first boot. Deliberately bypasses the redaction registry.
         logging.getLogger("streamhub.bootstrap").warning(
-            "Admin profile created. Generated admin password (shown once): %s", generated
+            "Admin profile created. %sGenerated admin password, for headless setups (shown once): %s", easier, generated
         )
     if "*" in [part.strip() for part in c.settings.forwarded_allow_ips.split(",")]:
         log.warning(

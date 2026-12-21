@@ -54,6 +54,8 @@ export const MediaTile = memo(function MediaTile(p: {
    */
   mark?: 'availability'; actions?: OverflowItem[]
   captionBelow?: boolean
+  /** A line that always stands at the poster's foot: an episode's place in its series (Continue Watching). */
+  meta?: string | null
   /** On the first screen: its art is fetched at once, ahead of the rest. */
   priority?: boolean
 }) {
@@ -67,7 +69,7 @@ export const MediaTile = memo(function MediaTile(p: {
     <Focusable
       focusKey={cardKey}
       className={p.captionBelow ? 'ds-captioned tp-like' : cn('tile', layout === 'landscape' ? 'tile-landscape' : 'tile-poster')}
-      label={p.captionBelow && p.tile.year ? `${p.tile.title} (${p.tile.year})` : p.tile.title}
+      label={p.captionBelow && p.tile.year ? `${p.tile.title} (${p.tile.year})` : p.meta ? `${p.tile.title}, ${p.meta}` : p.tile.title}
       role="link"
       href={openPath(p.tile)}
       data-testid="tile"
@@ -77,8 +79,11 @@ export const MediaTile = memo(function MediaTile(p: {
     >
       {({ focused }) => (<>
         <div data-focused={focused} data-title={noArt || p.titleAlways ? 'always' : undefined} className={cn('tile', p.captionBelow && 'tile-poster')} style={p.captionBelow ? undefined : { position: 'absolute', inset: 0, borderRadius: 'inherit' }}>
-          <SafeImg className="art" src={art} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
-          {!p.captionBelow && <div className="cap"><span className="clamp2">{p.tile.title}{p.tile.year ? ` (${p.tile.year})` : ''}</span></div>}
+          <SafeImg className="art" src={art} art={art === p.tile.poster ? 'poster' : 'backdrop'} alt="" loading="lazy" decoding="async" draggable={false} reveal priority={p.priority} fallback={<Fallback title={p.tile.title} />} />
+          {!p.captionBelow && <div className="cap" data-meta={p.meta ? true : undefined}>
+            <span className="clamp2 cap-title">{p.tile.title}{p.tile.year ? ` (${p.tile.year})` : ''}</span>
+            {p.meta && <small className="cap-meta truncate" data-testid="tile-meta">{p.meta}</small>}
+          </div>}
           {/* A request on its way says where it is, in place of where the title plays. */}
           {/* A request on its way says where it is. Otherwise the folded corner says "plays here", and a
               title no source has says so, except in search, where the missing corner already does. */}
@@ -220,7 +225,9 @@ export const TileRow = memo(function TileRow(p: {
             // artwork cut for a wide tile rarely carries the title, so it is always captioned (under it)
             <LandscapeTile key={t.id} tile={t} scope={p.id} onFocusTile={p.onFocusTile} actions={actions} priority={priority} />
           ) : (
-            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} priority={priority} titleAlways={p.titleAlways} />
+            // In Continue Watching a poster is the series'; which episode it stands for is written at its foot.
+            <MediaTile key={t.id} tile={t} scope={p.id} layout="poster" onFocusTile={p.onFocusTile} priority={priority} titleAlways={p.titleAlways}
+              actions={actions} meta={p.onRemove && t.kind === 'episode' ? t.subtitle : undefined} />
           )
         })}
         {p.seeAll && <SeeAllTile scope={p.id} title={p.title} to={p.seeAll} count={p.count} layout={layout === 'landscape' || layout === 'channel' ? layout : 'poster'} />}

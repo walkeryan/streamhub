@@ -66,6 +66,8 @@ data class Room(
     val live: Boolean = false,
     @SerialName("host_name") val hostName: String = "",
     @SerialName("is_host") val isHost: Boolean = false,
+    /** The current profile holds a seat in the room. */
+    @SerialName("is_member") val isMember: Boolean = false,
     @SerialName("controls_locked") val controlsLocked: Boolean = false,
     @SerialName("waiting_for") val waitingFor: String? = null,
     @SerialName("max_members") val maxMembers: Int = 0,

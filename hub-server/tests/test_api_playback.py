@@ -452,11 +452,15 @@ async def test_settings(api: Api) -> None:
         "home_networks": DEFAULT_HOME_NETWORKS,
         "home_public_address": False,
         "home_public_address_seen": None,
+        "home_max_bitrate_kbps": None,
+        "away_max_bitrate_kbps": None,
+        "tailscale_is_home": False,
         "home_shelves": [],
         "home_shelves_unknown": [],
         "scrub_previews": True,
         "intro_detection": True,
         "direct_addresses": [],
+        "public_url": None,
     }
     s = (await api.patch("/settings", json={"region": "gb", "sleep_timer_min": 60, "transcode_hw": "vaapi"})).json()
     assert s["region"] == "GB" and s["sleep_timer_min"] == 60 and s["transcode_hw"] == "vaapi"

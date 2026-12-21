@@ -50,6 +50,11 @@ class Crypto:
     def probe_answer(self, nonce: str) -> str:
         return hmac.new(bytes.fromhex(self.probe_key), nonce.encode(), hashlib.sha256).hexdigest()
 
+    @property
+    def hub_id(self) -> str:
+        """This hub's name on the home network (mDNS, its certificate): stable, and public."""
+        return hmac.new(self._sign_key, b"hub-id", hashlib.sha256).hexdigest()[:16]
+
     # ---- deterministic signed payloads (cacheable URLs, non-secret contents)
     def sign_json(self, obj: Any) -> str:
         body = base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=")

@@ -47,6 +47,7 @@ import { usePlayerCompact, useTouchOnly } from '../player/playerLayout'
 import { HoldSkip, SeekIndicator } from '../player/PlayerControls'
 import { OverflowMenu, type OverflowItem } from '../ds'
 import { canPlayOn, openPlayOn, usePlayOnUi } from '../cast/usePlayOn'
+import { CHROMECAST_ID, chromecastLoad } from '../cast/chromecast'
 import { disarmPlayOn, playOnArmed, startPlayOn } from '../cast/controller'
 import { CanvasPicture } from '../player/CanvasPicture'
 import { PlayerSettingPicker, type PlayerSetting } from '../player/PlayerSettingPicker'
@@ -862,6 +863,13 @@ export function Player({ room, onRejoin, playId, playSearch, mini = false }: {
       if (!target) return
       disarmPlayOn()
       const track = desc?.id === id && desc.audio_track != null ? desc.audio_track : audioTrack
+      if (target.id === CHROMECAST_ID) {
+        void chromecastLoad({
+          id, sourceId, variantId, audioTrack: track, positionMs: live ? null : Math.max(0, Math.round(positionMs)),
+          catchupProgrammeId: catchup, rewindAt,
+        }).then((started) => { if (started) pb.pause() })
+        return
+      }
       void startPlayOn(target, {
         id, source_id: sourceId ?? undefined, variant_id: variantId, audio_track: track ?? undefined,
         position_ms: live ? undefined : Math.max(0, Math.round(positionMs)),

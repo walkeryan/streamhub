@@ -102,6 +102,13 @@ MAX_PAIR_LEASES = 16
 VOD_SEGMENT_S = 4
 VOD_READRATE = "2"
 VOD_BURST_S = "30"
+# Sound for every client but a TV that says it plays more (``_audio_args``).
+STEREO_AAC = ("-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k")
+# A TV's surround, by encoder: the rate each is held to at up to 5.1.
+SURROUND_ENCODERS = {"eac3": "640k", "ac3": "640k", "aac": "384k"}
+# How far before a converted stream's start its subtitles are read, so a line already on screen
+# when the film resumes is still shown: an input seek drops every subtitle that began before it.
+SUBTITLE_LOOKBACK_S = 10
 # Live canvas input is read at playback speed after this much: three segments to start on at once,
 # well inside the six the live playlist keeps.
 CANVAS_LIVE_BURST_S = "6"
@@ -435,6 +442,20 @@ class VodPlan:
     start_s: int = 0
     color_convert: bool = False
     family: str = ""  # sessions of one viewer for one file replace each other
+    # Every audio track as (language, name), each its own alternative audio playlist under a master
+    # playlist (``MASTER_PLAYLIST``); ``audio_track`` is the default. Empty: one track, as before.
+    audio_renditions: tuple[tuple[str, str], ...] = ()
+    # With them, text subtitles as (number among the file's subtitles, language, name, forced): each is
+    # written whole as WebVTT beside the stream (``subtitle_file``) and served in its segments' slices.
+    subtitle_tracks: tuple[tuple[int, str, str, bool], ...] = ()
+    # A TV's converted form: how each of the file's audio tracks goes in, in the file's order
+    # (``device_fit.converted_sound``): ``copy``, ``<codec>/<channels>`` or ``""`` for stereo AAC.
+    # Empty: every track is stereo AAC, as a browser gets.
+    audio_out: tuple[str, ...] = ()
+    # A picture subtitle (PGS, VobSub) drawn into a transcoded picture: its number among the file's
+    # subtitles. ``burn_hdr``: the picture stays HDR, so the subtitle is dimmed to paper white.
+    burn_subtitle: int | None = None
+    burn_hdr: bool = False
 
 
 @dataclass
@@ -653,7 +674,157 @@ def ffmpeg_args(
     return args
 
 
+MASTER_PLAYLIST = "master.m3u8"
+AUDIO_GROUP = "audio"
+SUBTITLE_GROUP = "subs"
+
+
+def subtitle_file(n: int) -> str:
+    """The WebVTT file ffmpeg writes for a plan's ``n``-th subtitle track, the whole programme in one."""
+    return f"sub_{n}.vtt"
+
+
+def _quoted(value: str) -> str:
+    """A value for a quoted playlist attribute: no quotes or line breaks, which would end it early."""
+    return "".join(ch for ch in value if ch not in '"\r\n') or "Track"
+
+
+def rendition_map(plan: VodPlan) -> str:
+    """ffmpeg's ``-var_stream_map`` for a plan's audio renditions: the video ``index`` (its playlist
+    stays ``index.m3u8``, which the rest of the session reads) and one ``audio_N`` per track."""
+    default = plan.audio_track if plan.audio_track is not None and plan.audio_track < len(plan.audio_renditions) else 0
+    parts = [f"v:0,agroup:{AUDIO_GROUP},name:index"]
+    for i, (language, _name) in enumerate(plan.audio_renditions):
+        lang = "".join(ch for ch in language if ch.isalnum())[:8] or "und"
+        flag = ",default:yes" if i == default else ""
+        parts.append(f"a:{i},agroup:{AUDIO_GROUP},language:{lang},name:audio_{i}{flag}")
+    return " ".join(parts)
+
+
+def _unique(plan_names: list[str]) -> list[str]:
+    # A group's names must differ: two tracks both called "English" become "English" and "English 2".
+    names: list[str] = []
+    for name in plan_names:
+        unique, n = _quoted(name), 1
+        while unique in names:
+            n += 1
+            unique = f"{_quoted(name)} {n}"
+        names.append(unique)
+    return names
+
+
+def named_master(text: str, plan_names: list[str], subtitles: tuple[tuple[int, str, str, bool], ...] = ()) -> str:
+    """ffmpeg's master playlist with each audio rendition given its track's name (ffmpeg writes ``audio_N``),
+    and the plan's subtitles added as a subtitle group (``sub_N.m3u8``, which the hub writes itself)."""
+
+    names = _unique(plan_names)
+
+    def rename(line: str) -> str:
+        if not line.startswith("#EXT-X-MEDIA:") or "TYPE=AUDIO" not in line:
+            return line
+        uri = re.search(r'URI="audio_(\d+)\.m3u8"', line)
+        if uri is None or int(uri.group(1)) >= len(names):
+            return line
+        return re.sub(r'NAME="[^"]*"', f'NAME="{names[int(uri.group(1))]}"', line)
+
+    lines = [rename(line) for line in text.splitlines()]
+    if not subtitles:
+        return "\n".join(lines)
+    media = []
+    for n, ((_index, language, _name, forced), name) in enumerate(
+        zip(subtitles, _unique([t[2] for t in subtitles]), strict=True)
+    ):
+        lang = "".join(ch for ch in language if ch.isalnum())[:8] or "und"
+        media.append(
+            f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="{SUBTITLE_GROUP}",NAME="{name}",LANGUAGE="{lang}",'
+            f'DEFAULT=NO,AUTOSELECT={"YES" if forced else "NO"},FORCED={"YES" if forced else "NO"},URI="sub_{n}.m3u8"'
+        )
+    out: list[str] = []
+    for line in lines:
+        if line.startswith("#EXT-X-STREAM-INF:"):
+            out.extend(media)
+            media = []
+            line += f',SUBTITLES="{SUBTITLE_GROUP}"'
+        out.append(line)
+    return "\n".join(out)
+
+
+def _trimmed(video: list[str], start_s: int | float) -> list[str]:
+    """Video options whose filters first drop the frames before ``start_s`` (in the file's own times)."""
+    out = list(video)
+    if "-vf" in out:
+        i = out.index("-vf") + 1
+        out[i] = f"trim=start={start_s},{out[i]}"
+    else:
+        at = out.index("-c:v") if "-c:v" in out else 0
+        out[at:at] = ["-vf", f"trim=start={start_s}"]
+    return out
+
+
+def _audio_args(sound: list[str], trim: int | None) -> list[str]:
+    """Encoder options for each output audio stream (``VodPlan.audio_out``), trimmed back to ``trim``
+    (seconds, in the file's own times) when the input was read from earlier."""
+    if not any(sound):
+        # Stereo AAC throughout, as every client got before the TV said what it plays.
+        return [*(["-af", f"atrim=start={trim}"] if trim is not None else []), *STEREO_AAC]
+    args: list[str] = []
+    for n, how in enumerate(sound):
+        if how == "copy":
+            args += [f"-c:a:{n}", "copy"]
+            continue
+        codec, _, channels = how.partition("/")
+        if codec in SURROUND_ENCODERS and channels.isdigit():
+            args += [f"-c:a:{n}", codec, f"-ac:a:{n}", channels, f"-ar:a:{n}", "48000"]
+            args += [f"-b:a:{n}", SURROUND_ENCODERS[codec]]
+        else:
+            args += [f"-c:a:{n}", "aac", f"-ac:a:{n}", "2", f"-ar:a:{n}", "48000", f"-b:a:{n}", "160k"]
+        if trim is not None:
+            args += [f"-filter:a:{n}", f"atrim=start={trim}"]
+    return args
+
+
+# A PQ code value near 203 nits, where HDR puts the white of paper and of subtitles (BT.2408).
+HDR_SUBTITLE_WHITE = 0.58
+
+
+def _burned(video: list[str], subtitle: int, *, hdr: bool, after: bool = False) -> list[str]:
+    """Video options that draw subtitle ``subtitle`` (pictures) into the picture, before its own filters,
+    or ``after`` them for a picture tone-mapped to SDR, so the subtitle keeps its own colours.
+
+    The subtitle's canvas is scaled to the picture's size first: a DVD's is 720x480 whatever the film.
+    ffmpeg feeds a picture subtitle to the overlay with empty frames between events, so the picture
+    never waits for the next line, and an ended subtitle stream lets it run on (``eof_action=pass``).
+    """
+    out = list(video)
+    filters = ""
+    if "-vf" in out:
+        i = out.index("-vf")
+        filters = out[i + 1]
+        del out[i : i + 2]
+    sub = f"[0:s:{subtitle}]"
+    if hdr:
+        w = HDR_SUBTITLE_WHITE
+        sub += f"format=rgba,colorchannelmixer=rr={w}:gg={w}:bb={w}[dim];[dim]"
+    if after and filters:
+        graph = f"[0:V:0]{filters}[mapped];{sub}[mapped]scale2ref[sub][pic];[pic][sub]overlay=eof_action=pass"
+        return ["-filter_complex", graph + ":format=auto[v]", *out]
+    graph = f"{sub}[0:V:0]scale2ref[sub][pic];[pic][sub]overlay=eof_action=pass:format=auto"
+    graph += f",{filters}[v]" if filters else "[v]"
+    return ["-filter_complex", graph, *out]
+
+
 def vod_ffmpeg_attempts(
+    ffmpeg: str, url: str, headers: dict[str, str], outdir: Path, plan: VodPlan, *, vaapi_device: str
+) -> list[tuple[str, list[str]]]:
+    """See ``_vod_attempts``. A burned subtitle is drawn on frames in memory, so an attempt whose frames
+    stay on the GPU (CUDA or VAAPI surfaces) is left out; the next one in the chain takes its place."""
+    attempts = _vod_attempts(ffmpeg, url, headers, outdir, plan, vaapi_device=vaapi_device)
+    if plan.burn_subtitle is None or plan.video == "copy":
+        return attempts
+    return [(name, args) for name, args in attempts if "-hwaccel_output_format" not in args]
+
+
+def _vod_attempts(
     ffmpeg: str, url: str, headers: dict[str, str], outdir: Path, plan: VodPlan, *, vaapi_device: str
 ) -> list[tuple[str, list[str]]]:
     """ffmpeg command lines for one web VOD session, in the order to try them.
@@ -664,37 +835,59 @@ def vod_ffmpeg_attempts(
 
     def command(decode: list[str], video: list[str]) -> list[str]:
         args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *decode, *_upstream_args(url, headers)]
-        if plan.start_s > 0:
-            args += ["-ss", str(plan.start_s)]
+        seek = plan.start_s
+        trim: int | None = None
+        tracks = list(range(len(plan.audio_renditions))) if plan.audio_renditions else [plan.audio_track or 0]
+        sound = [plan.audio_out[t] if t < len(plan.audio_out) else "" for t in tracks]
+        if plan.subtitle_tracks:
+            # The file's own times throughout, so subtitles stay in step with picture and sound:
+            # ``hls_subtitles`` stamps them with X-TIMESTAMP-MAP. A transcode also reads from a little
+            # earlier and trims picture and sound back to the start, so the subtitles of those seconds
+            # are kept; a copied picture or sound cannot be trimmed, so it seeks as usual.
+            args += ["-copyts"]
+            if plan.start_s > 0 and "copy" not in video and "copy" not in sound:
+                seek = max(0, plan.start_s - SUBTITLE_LOOKBACK_S)
+                video = _trimmed(video, plan.start_s)
+                trim = plan.start_s
+        if seek > 0:
+            args += ["-ss", str(seek)]
         # Faster than playback so seeking a little ahead is free, yet bounded: unthrottled, a remux
         # would pull the whole film from the source and onto disk within minutes.
         args += ["-readrate", VOD_READRATE, "-readrate_initial_burst", VOD_BURST_S]
-        # "V" skips cover art; one audio track only, since the browser is given no way to switch.
-        args += ["-fflags", "+genpts", "-i", url, "-map", "0:V:0?", "-map", f"0:a:{plan.audio_track or 0}?"]
+        # "V" skips cover art. A browser gets one audio track, since it is given no way to switch; a
+        # TV's converted form gets them all, as alternative audio (``rendition_map``).
+        burn = plan.burn_subtitle is not None and "copy" not in video
+        if burn:
+            video = _burned(video, plan.burn_subtitle or 0, hdr=plan.burn_hdr, after=plan.color_convert)
+        args += ["-fflags", "+genpts", "-i", url, "-map", "[v]" if burn else "0:V:0?"]
+        if plan.audio_renditions:
+            for i in range(len(plan.audio_renditions)):
+                args += ["-map", f"0:a:{i}"]
+        else:
+            args += ["-map", f"0:a:{plan.audio_track or 0}?"]
         args += video
-        args += ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "160k"]
-        return [
-            *args,
-            "-f",
-            "hls",
-            "-hls_time",
-            str(VOD_SEGMENT_S),
-            "-hls_list_size",
-            "0",
-            "-hls_playlist_type",
-            "event",
-            "-hls_flags",
-            "independent_segments",
-            "-hls_segment_filename",
-            str(outdir / "seg_%05d.ts"),
-            str(outdir / "index.m3u8"),
-        ]
+        args += _audio_args(sound, trim)
+        hls = ["-f", "hls", "-hls_time", str(VOD_SEGMENT_S), "-hls_list_size", "0", "-hls_playlist_type", "event"]
+        hls += ["-hls_flags", "independent_segments"]
+        if plan.subtitle_tracks:
+            hls += ["-muxdelay", "0", "-muxpreload", "0"]  # segment times are the file's times, exactly
+        if plan.audio_renditions:
+            hls += ["-master_pl_name", MASTER_PLAYLIST, "-var_stream_map", rendition_map(plan)]
+            hls += ["-hls_segment_filename", str(outdir / "%v_%05d.ts"), str(outdir / "%v.m3u8")]
+        else:
+            hls += ["-hls_segment_filename", str(outdir / "seg_%05d.ts"), str(outdir / "index.m3u8")]
+        subs: list[str] = []
+        for n, (index, _language, _name, _forced) in enumerate(plan.subtitle_tracks):
+            subs += ["-map", f"0:s:{index}", "-c:s", "webvtt", "-flush_packets", "1", "-f", "webvtt"]
+            subs.append(str(outdir / subtitle_file(n)))
+        return [*args, *hls, *subs]
 
     if plan.video == "copy":
         return [("copy", command([], ["-c:v", "copy"]))]
     if plan.hevc and plan.hw == "nvenc":
         # A TV's 4K or HDR quality: HEVC on the GPU with the source's own bit depth and colours, so
-        # nothing is tone-mapped. Decoded on the GPU too when it can be; the frames then never leave it.
+        # nothing is tone-mapped (but see "hevc-sdr"). Decoded on the GPU too when it can be; the frames
+        # then never leave it.
         kbps = plan.max_kbps or QUALITY_KBPS.get(plan.max_height or 0) or UNCAPPED_KBPS
         encode = ["-c:v", "hevc_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "24", "-b:v", "0"]
         encode += ["-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"]
@@ -703,16 +896,23 @@ def vod_ffmpeg_attempts(
         to = fits if fits and fits != (plan.width, plan.height) else None
         pixels = "p010le" if plan.hevc == "main10" else "yuv420p"
         chain: list[tuple[str, list[str]]] = []
-        if plan.codec in CUDA_DECODE:
+        if plan.hevc == "main" and plan.color_convert:
+            # 4K of an HDR or Dolby Vision film for a TV that cannot show it: tone-mapped here, as the
+            # 1080p H.264 form is (software decode keeps the Dolby Vision metadata for the filter).
+            resize = f"scale={to[0]}:{to[1]}:flags=fast_bilinear," if to else ""
+            tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+            chain.append(("hevc-sdr", command(COLOR_DEVICE, ["-vf", resize + sdr_filter(), *tags, *encode])))
+        elif plan.codec in CUDA_DECODE:
             gpu = ["-vf", f"scale_cuda={to[0]}:{to[1]}"] if to else []
             chain.append(
                 ("hevc+cuda", command(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], [*gpu, *encode]))
             )
-        resize = f"scale={to[0]}:{to[1]}," if to else ""
-        chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
+        if not (plan.hevc == "main" and plan.color_convert):
+            resize = f"scale={to[0]}:{to[1]}," if to else ""
+            chain.append(("hevc", command([], ["-vf", f"{resize}format={pixels}", *encode])))
         # Should the GPU refuse HEVC, the film still plays: H.264 as any other TV gets it, 1080p at most.
         h264 = replace(plan, hevc=None, max_height=min(plan.max_height or 1080, 1080))
-        return [*chain, *vod_ffmpeg_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]
+        return [*chain, *_vod_attempts(ffmpeg, url, headers, outdir, h264, vaapi_device=vaapi_device)]
     # H.264 for a browser: 8-bit 4:2:0, at most 1080p wide, a keyframe wherever a segment starts.
     # A quality cap scales to the exact size (the shape kept, never up) and lowers the rate ceiling.
     capped = output_size(plan.width, plan.height, plan.max_height) if plan.max_height else None
@@ -1904,7 +2104,10 @@ class StreamProxy:
                     raise ConnectionError("HLS session stopped")
                 sess = current
             sess.last_access = self._clock()  # An outstanding startup request is active.
-            if playlist.exists() and "#EXTINF" in playlist.read_text(errors="ignore"):
+            # With every audio track (``rendition_map``) ``index.m3u8`` is the picture alone: the
+            # master playlist that joins it to the sound is what a player is given.
+            joined = vod is None or not vod.audio_renditions or (sess.workdir / MASTER_PLAYLIST).exists()
+            if joined and playlist.exists() and "#EXTINF" in playlist.read_text(errors="ignore"):
                 return sess
             if sess.proc.returncode is not None:
                 code = sess.proc.returncode

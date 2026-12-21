@@ -9,6 +9,7 @@ import { mockWatchlist, viewingHandlers, writeMockWatchlist } from './viewing'
 import { annotate, requestHandlers, requestManagerConfigured, sourceSynced } from './requests'
 import { roomHandlers } from './rooms'
 import { analysisSwitches, mediaAnalysisHandlers, takeAnalysisSwitches } from './mediaAnalysis'
+import { dashboardHandlers } from './dashboard'
 import { recordingHandlers, withRecordingState, withRecordingStates } from './recordings'
 import { adultUnlocked, holds, kindOfBody, mockProfile, ownProfile, peopleHandlers, renameProfile, secretRefused, setProfilePin } from './people'
 import { portrait, titleLogo } from './art'
@@ -27,7 +28,9 @@ const editionChoices = new Map<string, { variant: string; track: number | null }
 const hiddenContinue = new Set<string>()
 const accepted = new Set<string>(JSON.parse(sessionStorage.getItem('mock.accepted') ?? '[]') as string[])
 const srcs: Source[] = [...sources]
-let settings = { tmdb_api_key_set: false, mdblist_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false }
+let settings = { tmdb_api_key_set: false, mdblist_api_key_set: false, region: 'US', sleep_timer_min: null as number | null, epg_refresh_hours: 12, transcode_hw: 'none', proxy_mode: 'auto', home_public_address: false, home_max_bitrate_kbps: null as number | null, away_max_bitrate_kbps: null as number | null, tailscale_is_home: false }
+// The household's public address for the remote-access check; a documentation name.
+let publicUrl: string | null = null
 // The shelves Home shows after New Releases, in order; empty = Home chooses. Kept for the tab, like the other fixtures a spec changes.
 const HOME_SHELVES = 'mock.home_shelves'
 const homeShelves = (): string[] => { try { return JSON.parse(sessionStorage.getItem(HOME_SHELVES) ?? '[]') as string[] } catch { return [] } }
@@ -43,6 +46,7 @@ const settingsFor = (request: Request) => {
     ...settings, ...analysisSwitches(), request_manager_configured: requestManagerConfigured(), home_shelves: manages ? homeShelves() : null, home_shelves_unknown: manages ? homeShelves().filter((e) => !knownShelf(e)) : null,
     // The household's address in the mock is a documentation one.
     home_public_address: manages ? settings.home_public_address : null, home_public_address_seen: manages && settings.home_public_address ? '198.51.100.23' : null,
+    public_url: manages ? publicUrl : null,
   }
 }
 let pinPolls = 0
@@ -154,6 +158,7 @@ export const handlers = [
   ...peopleHandlers,
   ...requestHandlers,
   ...mediaAnalysisHandlers,
+  ...dashboardHandlers,
   // watch rooms (REST and the room socket)
   ...roomHandlers,
   // recordings, rules and playing a finished recording (before the general resolve handler below)
@@ -194,6 +199,8 @@ export const handlers = [
     const chosen = remembered ? options.find(o => o.variant_id === remembered.variant) : options[0]
     return HttpResponse.json({ id, preferred_languages: ['eng'], options, automatic_variant_id: chosen?.variant_id ?? null, selection_required: !!remembered && !chosen, remembered: !!remembered, remembered_audio_track: remembered?.track ?? null })
   }),
+  // A mock server is always set up: the first-run wizard (GET /setup required) is the real hub's.
+  http.get(`${B}/setup`, () => HttpResponse.json({ required: false, allowed_here: true })),
   http.get(`${B}/auth/config`, () => HttpResponse.json({ google_enabled: false, google_required: false })),
   http.get(`${B}/health`, () => HttpResponse.json({ ok: true })),
   http.get(`${B}/profiles/:id/prefs`, ({ params }) => HttpResponse.json(JSON.parse(sessionStorage.getItem(`mock.prefs.${params.id}`) ?? '{}'))),
@@ -422,29 +429,6 @@ export const handlers = [
     const tiles = kind ? [...titles, ...unavailable].filter((t) => t.kind === kind && t.id !== id).slice(0, 10) : []
     return HttpResponse.json({ id, tiles })
   }),
-  // The full plot (spoilers): an invented Wikipedia plot for one film and one episode, an overview elsewhere.
-  http.get(`${B}/titles/:id/recap`, async ({ params }) => {
-    const id = decodeURIComponent(String(params.id))
-    await delay(90)
-    if (id === 'tmdb:movie:101') return HttpResponse.json({
-      id, available: true, source: 'wikipedia', source_label: 'Wikipedia', source_title: 'Mock Film (film)',
-      source_url: 'https://en.wikipedia.org/wiki/Mock_Film_(film)#Plot', license: 'CC BY-SA 4.0', license_url: 'https://creativecommons.org/licenses/by-sa/4.0/',
-      attribution: 'From the Wikipedia article “Mock Film (film)”, available under CC BY-SA 4.0.',
-      paragraphs: [
-        'A harbour pilot finds a stranger asleep in her boat and agrees to take him across the bay before the storm.',
-        'Halfway across, the stranger admits he is her brother, presumed drowned twenty years earlier, and the storm turns them back.',
-        'In the final scene she lets him go ashore alone, and the lighthouse goes dark behind him.',
-      ],
-    })
-    if (id === 'tmdb:episode:201:1:2') return HttpResponse.json({
-      id, available: true, source: 'wikipedia', source_label: 'Wikipedia', source_title: 'Low Tide season 1',
-      source_url: 'https://en.wikipedia.org/wiki/Low_Tide_season_1#Episodes', license: 'CC BY-SA 4.0', license_url: 'https://creativecommons.org/licenses/by-sa/4.0/',
-      paragraphs: ['The crew discovers the net was cut on purpose, and Mara suspects her own father.'],
-    })
-    return HttpResponse.json({ id, available: false, paragraphs: [] })
-  }),
-  // Fixture metadata catalog; source/language scope changes availability only.
-  // Audio evidence here is the explicit English fixture used by playback/options.
   http.get(`${B}/discover/:section`, async ({ params, request }) => {
     const u = new URL(request.url)
     const page = Math.max(1, Math.min(500, Number(u.searchParams.get('page') ?? 1)))
@@ -677,8 +661,38 @@ export const handlers = [
       if (kept.length > 24 || kept.some((e) => e.length > 200)) return HttpResponse.json({ code: 'validation_error', message: 'home_shelves takes at most 24 entries of at most 200 characters.' }, { status: 422 })
       sessionStorage.setItem(HOME_SHELVES, JSON.stringify(kept))
     }
+    const asked = rest.public_url
+    if (asked !== undefined) publicUrl = typeof asked === 'string' && asked.trim() ? asked.trim().replace(/\/+$/, '') : null
     settings = { ...settings, ...takeAnalysisSwitches(rest) }
     return HttpResponse.json(settingsFor(request))
+  }),
+  // The remote-access check: a proxy that passes everything but WebSocket upgrades.
+  http.post(`${B}/settings/remote_access/check`, ({ request }) => {
+    if (!holds(request, 'system.manage')) return HttpResponse.json({ code: 'forbidden', message: 'Missing permission: system.manage', missing: ['system.manage'] }, { status: 403 })
+    const skipped = (id: string, title: string) => ({ id, title, status: 'skipped', summary: 'Not checked: no public address is set.', fix: null })
+    const overlay = { id: 'overlay', title: 'Tailscale and other overlay networks', status: 'ok', summary: '100.64.0.0/10 counts as home.', fix: 'If tailnet devices should count as remote, remove 100.64.0.0/10 from home networks.' }
+    const trusted = { id: 'trusted_proxies', title: 'Trusted proxies (FORWARDED_ALLOW_IPS)', status: 'ok', summary: 'FORWARDED_ALLOW_IPS names 127.0.0.1, caddy.', fix: null }
+    if (!publicUrl) return HttpResponse.json({
+      public_url: null, detected_url: 'https://streamhub.example.com', mbps: null,
+      checks: [
+        { id: 'public_url', title: 'Public address', status: 'problem', summary: 'No public address is set, so there is nothing to check.', fix: 'Enter the address you open StreamHub at from outside your home, for example https://streamhub.example.com.' },
+        skipped('reachable', 'Reachable through the public address'), skipped('client_address', 'Real client addresses'), skipped('https', 'HTTPS seen by the hub'),
+        trusted, skipped('websocket', 'Watch rooms (WebSockets)'), skipped('throughput', 'Full-quality video'), overlay,
+      ],
+    })
+    return HttpResponse.json({
+      public_url: publicUrl, detected_url: null, mbps: 42.5,
+      checks: [
+        { id: 'public_url', title: 'Public address', status: 'ok', summary: `${publicUrl} is set and uses HTTPS.`, fix: null },
+        { id: 'reachable', title: 'Reachable through the public address', status: 'ok', summary: `The hub reached itself at ${publicUrl} (84 ms round trip).`, fix: null },
+        { id: 'client_address', title: 'Real client addresses', status: 'ok', summary: 'The proxy is trusted and says the request came from 198.51.100.23.', fix: null },
+        { id: 'https', title: 'HTTPS seen by the hub', status: 'ok', summary: 'The proxy tells the hub that visitors use HTTPS.', fix: null },
+        trusted,
+        { id: 'websocket', title: 'Watch rooms (WebSockets)', status: 'problem', summary: 'A WebSocket upgrade through the public address answered 404 instead of switching protocols: watch rooms cannot keep everyone in sync.', fix: 'Pass WebSocket upgrades through the proxy.' },
+        { id: 'throughput', title: 'Full-quality video', status: 'ok', summary: 'The test download came back through the public address at about 42.5 Mbps, with nothing capping it.', fix: null },
+        overlay,
+      ],
+    })
   }),
   http.put(`${B}/settings/tmdb_key`, () => { settings.tmdb_api_key_set = true; return new HttpResponse(null, { status: 204 }) }),
   http.put(`${B}/settings/mdblist_key`, async ({ request }) => { const body = await request.json() as { api_key?: string }; settings.mdblist_api_key_set = !!body.api_key; return new HttpResponse(null, { status: 204 }) }),

@@ -106,13 +106,14 @@ class BrowseFocusTest {
         rule.onNodeWithTag("card:lib:movie:1").assertIsFocused()
     }
 
-    @Test fun aMenuEntryThatIsNotNativeOpensTheWebAppAtItsRoute() {
+    @Test fun sportsOpensItsNativeScreenNotTheWebApp() {
         show()
         press(Key.DirectionLeft)
         repeat(4) { press(Key.DirectionDown) } // Home → Movies → TV Shows → Live TV → Sports
         rule.onNodeWithTag("menu:sports").assertIsFocused()
         press(Key.DirectionCenter)
-        assertEquals(listOf("/sports"), web)
+        rule.onNodeWithTag("sports").assertExists()
+        assertTrue(web.isEmpty())
     }
 
     @Test fun theProfileRowOpensItsSubmenuAndTvSettingsIsThere() {

@@ -88,6 +88,32 @@ fun mediaRatingBody(id: String, vote: String?): kotlinx.serialization.json.JsonO
     @SerialName("channel_number") val channelNumber: Int? = null,
     /** 4K | UHD | FHD | HD | SD, as the provider's channel name advertises; null when it names none. */
     val quality: String? = null,
+    /** The guide's start of this feed's block when the kickoff falls inside it: what a recording of it is asked for with. */
+    @SerialName("programme_start") val programmeStart: String? = null,
+)
+
+/** A side of a [SportsMatchup], as the public scoreboard knows it. */
+@Serializable data class MatchupTeam(
+    val name: String,
+    @SerialName("short_name") val shortName: String = name,
+    /** #rrggbb */
+    val color: String? = null,
+    @SerialName("alt_color") val altColor: String? = null,
+    val rank: Int? = null,
+    val record: String? = null,
+    @SerialName("conference_record") val conferenceRecord: String? = null,
+)
+@Serializable data class MatchupScore(val away: Int, val home: Int)
+@Serializable data class WinProbability(val away: Double, val home: Double, val live: Boolean = false)
+
+/** A dated football game with both sides known: teams, clock, score, odds and generated art. Null fields are unknown. */
+@Serializable data class SportsMatchup(
+    val away: MatchupTeam,
+    val home: MatchupTeam,
+    @SerialName("status_detail") val statusDetail: String? = null,
+    val score: MatchupScore? = null,
+    @SerialName("win_probability") val winProbability: WinProbability? = null,
+    @SerialName("art_url") val artUrl: String? = null,
 )
 
 /** SportsEvent.kind and .status values, as text: one this build does not know still decodes. */
@@ -111,6 +137,7 @@ object SportsKinds {
     /** With [away]: the two sides when the title spells out a matchup. Null otherwise: nothing is guessed. */
     val home: String? = null,
     val away: String? = null,
+    val matchup: SportsMatchup? = null,
 )
 
 /** GET /sports/channels: an always-on sports network. [now] is null without real guide data. */
@@ -142,7 +169,8 @@ fun sportsEventParameters(filters: NativeSportsFilters, date: String, days: Int,
     put("date", date)
     put("timezone", timezone)
     put("days", days.coerceIn(1, 7).toString())
-    put("status", "active")
+    // Live now asks for live games alone ([NativeSportsFilters.status] "live"): a busy afternoon has more live listings than a page.
+    put("status", if (filters.status == "live") "live" else "active")
     put("offset", offset.coerceAtLeast(0).toString()); put("limit", limit.coerceIn(1, 100).toString())
 }
 @Serializable data class SportsEventCoverage(

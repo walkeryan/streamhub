@@ -132,8 +132,8 @@
   --t-text-muted: #E6E6E6;
   --t-accent: #FFD600;
   --t-accent-text: #000000;
-  --t-focus-ring: #FFD600;
-  --t-focus-glow: #FFD600;
+  --t-focus-ring: #00E5FF;
+  --t-focus-glow: #00E5FF;
   --t-danger: #FF4040;
   --t-success: #40FF80;
   --t-scrim-top: rgba(0,0,0,0);

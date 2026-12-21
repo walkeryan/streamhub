@@ -38,6 +38,8 @@ export function StillCard(p: {
   testId?: string; className?: string; role?: string
   /** On the first screen: the picture is fetched at once, ahead of the rest. */
   priority?: boolean
+  /** Under the name: a short line or two (an episode's summary on a touch screen), clamped. */
+  summary?: ReactNode
 }) {
   const pct = p.progressPct ?? 0
   return (
@@ -52,6 +54,7 @@ export function StillCard(p: {
         {p.available && !p.corner && <AvailabilityCorner />}
       </div>
       <p className="ds-still-cap">{p.title}{p.meta ? <small>{p.meta}</small> : null}</p>
+      {p.summary ? <p className="ds-still-sum" data-testid="still-summary">{p.summary}</p> : null}
     </Focusable>
   )
 }

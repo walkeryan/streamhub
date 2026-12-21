@@ -1,5 +1,5 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /app/tv, /connections, /direct/probe,
+/settings/classification/run, /settings/media_analysis, /system/dashboard, /app/tv, /connections, /direct/probe,
 /health, /ready, /about."""
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ async def _settings(c: C, p: Principal, settings: dict[str, Any]) -> dict[str, A
             "home_shelves": None,
             "home_shelves_unknown": None,
             "direct_addresses": None,
+            "public_url": None,
         }
     seen = c.public_address.address if settings.get("home_public_address") else None
     return {
@@ -106,6 +107,13 @@ async def media_analysis_status(c: C, p: Admin) -> dict[str, Any]:
     return await c.analysis.status()
 
 
+@router.get("/system/dashboard", response_model=S.AdminDashboard, tags=["system"])
+async def dashboard(c: C, p: Admin, response: Response) -> dict[str, Any]:
+    """Who is watching what and how, each source's health and the recent warnings and errors."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await c.dashboard.snapshot()
+
+
 @router.get("/app/tv", response_model=S.TvAppRelease, tags=["system"])
 async def tv_app_release(c: C, response: Response) -> dict[str, Any]:
     """The newest TV build this server hands out. Public: a TV asks before anyone has signed in."""
@@ -123,9 +131,16 @@ async def connections(c: C, p: P, response: Response) -> dict[str, Any]:
     A player asks each address ``/direct/probe`` with a nonce of its own and takes the first whose answer
     the probe key confirms; stream addresses (``/stream/...``) are then fetched there instead. An address
     that does not answer, or answers wrongly, is some other machine: the player keeps to this one.
+
+    While the pinned HTTPS home route is up, ``https_port`` and ``cert_sha256`` say where it listens and the
+    one certificate to trust there; a native player tries ``https://<host>:<https_port>`` first.
     """
     response.headers["Cache-Control"] = "no-store"
-    return {"direct": list(c.app_settings.get("direct_addresses") or []), "probe_key": c.crypto.probe_key}
+    return {
+        "direct": list(c.app_settings.get("direct_addresses") or []),
+        "probe_key": c.crypto.probe_key,
+        **c.home_https.connection_fields(),
+    }
 
 
 @router.get("/direct/probe", response_model=S.DirectProbe, tags=["system"], dependencies=[limited("direct_probe")])

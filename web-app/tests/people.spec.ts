@@ -48,7 +48,7 @@ test.describe('permissions', () => {
     await expect(await more(page)).toHaveText(['For You', 'Requests', 'Recordings', 'Settings'])
     const owner = await second(context)
     await enter(owner, '/')
-    await expect(await more(owner)).toHaveText(['For You', 'Requests', 'Recordings', 'Sources', 'Users', 'Settings'])
+    await expect(await more(owner)).toHaveText(['For You', 'Requests', 'Recordings', 'Sources', 'Users', 'Dashboard', 'Settings'])
   })
 
   test('a server without /auth/me falls back to the admin flag and offers no Users screen', async ({ page, context }) => {

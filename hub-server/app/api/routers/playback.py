@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,17 +16,19 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api import schemas as S
-from app.api.deps import Admin, C, P, require_reachable
+from app.api.deps import Admin, C, P, at_home, bitrate_cap, client_ip, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
 from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
-from app.proxy.stream_proxy import HlsSourceBusy, Viewer, VodPlan
+from app.proxy.hls_subtitles import SUBTITLE_NAME, subtitle_playlist, subtitle_segment
+from app.proxy.stream_proxy import MASTER_PLAYLIST, HlsSourceBusy, Viewer, VodPlan, named_master, subtitle_file
 from app.services import ids
 from app.services.adult import require_adult
-from app.services.context import absolute, is_https
+from app.services.context import absolute, is_https, playback_cap_kbps
 from app.services.errors import BadGateway, Conflict, Forbidden, Gone, NotFound, ServiceError, Unauthorized
+from app.services.media_info import within_cap
 from app.services.playback import StreamGrant, play_key
 from app.services.sports import feed_alternates
 from app.services.streams import is_recording, open_failed, panes, source_busy
@@ -36,7 +39,7 @@ router = APIRouter()
 
 
 @router.post("/playback/resolve", response_model=S.PlaybackDescriptor, tags=["playback"])
-async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
+async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict[str, Any]:
     c.proxy.ensure_running()
     if body.multiview or body.companion_id:
         raise Conflict("Use atomic two-pane admission.", code="multiview_atomic_required")
@@ -66,32 +69,68 @@ async def resolve(body: S.PlaybackRequest, c: C, p: P) -> dict[str, Any]:
         # asks for it. Only this device's own stream is touched, so nothing here needs authorizing.
         await c.proxy.release_replaced(p.profile_id, p.session_id, body.replaces)
     generation = c.proxy.generation
-    result = await c.playback.resolve(
-        p.profile_id,
-        body.id,
-        source_id=body.source_id,
-        variant_id=body.variant_id,
-        allow_unverified_audio=body.allow_unverified_audio,
-        client=("web_canvas" if body.prefer_canvas else "web_hls" if body.prefer_hls else "web")
-        if body.client == "web"
-        else "android_tv_compatible"
-        if tv_compatible
-        else body.client,
-        catchup_programme_id=body.catchup_programme_id,
-        rewind_at=body.rewind_at,
-        https_site=is_https.get(),
-        audio_track=body.audio_track,
-        start_position_ms=body.start_position_ms,
-        max_height=body.max_height,
-        preview_only=body.preview_only,
-        max_bitrate_kbps=body.max_bitrate_kbps,
-        video_hevc=body.video_hevc,
-    )
+    # The server's bit rate cap for where this request comes from (home or away): it lowers the
+    # quality asked for, never raises it, and holds any transcode of a file to it (``within_cap``).
+    cap = bitrate_cap(request, c)
+    max_height, max_bitrate_kbps = within_cap(body.max_height, body.max_bitrate_kbps, cap)
+    held = playback_cap_kbps.set(cap)
+    try:
+        result = await c.playback.resolve(
+            p.profile_id,
+            body.id,
+            source_id=body.source_id,
+            variant_id=body.variant_id,
+            allow_unverified_audio=body.allow_unverified_audio,
+            client=("web_canvas" if body.prefer_canvas else "web_hls" if body.prefer_hls else "web")
+            if body.client == "web"
+            else "android_tv_compatible"
+            if tv_compatible
+            else body.client,
+            catchup_programme_id=body.catchup_programme_id,
+            rewind_at=body.rewind_at,
+            https_site=is_https.get(),
+            audio_track=body.audio_track,
+            start_position_ms=body.start_position_ms,
+            max_height=max_height,
+            preview_only=body.preview_only,
+            max_bitrate_kbps=max_bitrate_kbps,
+            video_hevc=body.video_hevc,
+            screen_hdr=None if body.device is None or body.device.hdr is None else bool(body.device.hdr),
+            device_audio=body.device.audio_codecs if body.device is not None else None,
+            burn_subtitle=body.burn_subtitle,
+        )
+    finally:
+        playback_cap_kbps.reset(held)
     c.proxy.ensure_running(generation)
+    if body.client == "android_tv" and not tv_compatible and body.device is not None and result.get("variant_id"):
+        # The TV playing the file itself: what it cannot play of it, so it asks for the converted form first.
+        result["device_gaps"] = await c.playback.device_gaps(result["variant_id"], body.device.model_dump())
+    _note_for_dashboard(request, c, p, body.id, result)
     result["buffer_available"] = False
     if c.proxy.dvr.enabled and result.get("mode") == "hls" and result.get("live") and body.id.startswith("ch:"):
         result["buffer_available"] = not body.preview_only
     return result
+
+
+def _note_for_dashboard(request: Request, c: Any, p: Any, ref: str, result: dict[str, Any]) -> None:
+    """Tell the stream registry where this playback was asked from, for the administrator's dashboard."""
+    if not p.user_id:
+        return
+    address, home = client_ip(request, c.settings), at_home(request, c)
+    if result.get("mode") == "handoff":
+        handoff = result.get("handoff") or {}
+        c.streams.note_handoff(
+            p.user_id,
+            p.profile_id,
+            p.session_id,
+            ref,
+            title=result.get("title"),
+            service=handoff.get("service_key") if isinstance(handoff, dict) else None,
+            address=address,
+            home=home,
+        )
+    else:
+        c.streams.note_address(p.user_id, p.session_id, ref, address, home)
 
 
 @router.get("/playback/alternates", response_model=S.PlaybackAlternates, tags=["playback"])
@@ -596,13 +635,30 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
             audio_track=g.audio_track,
             start_s=g.start_s,
             family=family,
+            audio_renditions=tuple((lang, name) for lang, name in g.audio_renditions or []),
+            subtitle_tracks=tuple(
+                (int(index), str(lang), str(name), bool(forced))
+                for index, lang, name, forced in g.subtitle_renditions or []
+            ),
+            audio_out=tuple(g.audio_out or ()),
+            burn_subtitle=g.burn_subtitle,
+            burn_hdr=g.burn_hdr,
         )
         # The quality is part of the key: output encoded for one is never served as another.
         variant = (
             f"{plan.video}-{plan.hevc}" if plan.hevc else f"{plan.video}-sdr" if plan.color_convert else plan.video
         )
         quality = f"{plan.max_height or 0}" + (f"@{plan.max_kbps}" if plan.max_kbps else "")
-        key = f"{family}:vod:{variant}:{plan.hw}:{plan.audio_track}:{plan.start_s}:{quality}"
+        # Every audio track is another output, never mistaken for the single track's.
+        tracks = f"all{len(plan.audio_renditions)}" if plan.audio_renditions else f"{plan.audio_track}"
+        if any(plan.audio_out):
+            # Surround kept or encoded (``converted_sound``) is other output than the stereo of the same tracks.
+            tracks += "+" + ".".join(how.replace("/", "c") or "st" for how in plan.audio_out)
+        if plan.subtitle_tracks:
+            tracks += f"+s{len(plan.subtitle_tracks)}"  # written in the film's own times (``-copyts``)
+        if plan.burn_subtitle is not None:
+            tracks += f"+b{plan.burn_subtitle}"  # a subtitle drawn into the picture is another picture
+        key = f"{family}:vod:{variant}:{plan.hw}:{tracks}:{plan.start_s}:{quality}"
         return key, "none", plan
     if g.canvas:
         # v2: one JPEG per frame. Never share an encoder with segments of the v1 contact-sheet layout.
@@ -680,6 +736,19 @@ async def stream_hls(
                 raise Forbidden("DVR seek requires a viewer lease.")
             c.proxy.buffer_state(key).check(key, g.profile_id, lease_id)
         text = await c.proxy.buffer_manifest(key, at, lease_id)
+    elif vod is not None and vod.audio_renditions:
+        if at is not None or lease_id is not None:
+            raise NotFound("Buffered session expired.")
+        # Every audio track: the master playlist, its tracks named as the file names them. Its
+        # playlists (picture and each sound) come from ``stream_hls_segment``, which marks their start.
+        master = (sess.workdir / MASTER_PLAYLIST).read_text(errors="ignore")
+        text = named_master(master, [name for _lang, name in vod.audio_renditions], vod.subtitle_tracks)
+        base = f"/api/v1/stream/{token}/hls/{sess.sid}/"
+        return Response(
+            _rebased_master(text, base),
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-cache"},
+        )
     else:
         if at is not None or lease_id is not None:
             raise NotFound("Buffered session expired.")
@@ -699,11 +768,62 @@ async def stream_hls(
     )
 
 
+def _rebased_master(text: str, base: str) -> str:
+    """A master playlist whose playlists are fetched under ``base``: each URI attribute and plain line."""
+    lines = []
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            line = base + line
+        elif line.startswith("#EXT-X-MEDIA:"):
+            line = re.sub(r'URI="([^"/]+)"', lambda m: f'URI="{base}{m.group(1)}"', line)
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _started_media_playlist(text: str) -> str:
+    """One of a master's playlists, growing while ffmpeg runs: begun at its first segment, as ``stream_hls``
+    begins a film's single playlist, instead of at its end as a player would join a live one."""
+    lines = text.splitlines()
+    if lines and lines[0].startswith("#EXTM3U") and not any(line.startswith("#EXT-X-START") for line in lines):
+        lines.insert(1, "#EXT-X-START:TIME-OFFSET=0")
+    return "\n".join(lines) + "\n"
+
+
+async def _subtitle_response(c: C, g: StreamGrant, workdir: Path, vod: VodPlan, match: re.Match[str]) -> Response:
+    """A converted stream's subtitle playlist or one of its slices, made from ffmpeg's whole WebVTT file."""
+    n, number, kind = int(match.group(1)), match.group(2), match.group(3)
+    if n >= len(vod.subtitle_tracks) or (kind == "m3u8") != (number is None):
+        raise NotFound("segment not found")
+    index = workdir / "index.m3u8"
+    await c.guard.require_segment(g, index, index)
+
+    def read() -> tuple[str, str]:
+        vtt_path = workdir / subtitle_file(n)
+        return index.read_text(errors="ignore"), vtt_path.read_text(errors="ignore") if vtt_path.is_file() else ""
+
+    try:
+        playlist, vtt = await asyncio.to_thread(read)
+    except FileNotFoundError as exc:
+        raise NotFound("segment expired") from exc
+    if kind == "m3u8":
+        return Response(
+            _started_media_playlist(subtitle_playlist(playlist, n)),
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-cache"},
+        )
+    assert number is not None
+    text = subtitle_segment(vtt, playlist, int(number), vod.start_s)
+    if text is None:
+        raise NotFound("segment not found")
+    return Response(text, media_type="text/vtt", headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/stream/{token}/hls/{sid}/{name}", tags=["playback"], include_in_schema=False)
 async def stream_hls_segment(token: str, sid: str, name: str, request: Request, c: C) -> Response:
     g = await _grant(c, token, request)
     # After a room seek the room's session has a new id: segments of the old one are not served.
-    expected = c.room_playback.sid(g) if g.room else c.proxy.session_id(_hls_session_key(c, g)[0])
+    key, _transcode, vod = ("", "none", None) if g.room else _hls_session_key(c, g)
+    expected = c.room_playback.sid(g) if g.room else c.proxy.session_id(key)
     if sid != expected:
         if g.room and c.room_playback.superseded(g, sid):
             # A member who missed the room's ``state`` event: their playlist is of an earlier start.
@@ -716,6 +836,9 @@ async def stream_hls_segment(token: str, sid: str, name: str, request: Request, 
             raise NotFound("segment not found")
         name = name.removesuffix(".aac") + ".ts"
     sess = c.proxy.hls_by_sid(sid)
+    subtitle = SUBTITLE_NAME.match(name)
+    if sess is not None and subtitle is not None and vod is not None and vod.subtitle_tracks:
+        return await _subtitle_response(c, g, sess.workdir, vod, subtitle)
     if sess is None or "/" in name or ".." in name or not name.endswith((".ts", ".m4s", ".mp4", ".m3u8")):
         raise NotFound("segment not found")
     path: Path = sess.workdir / name
@@ -732,6 +855,17 @@ async def stream_hls_segment(token: str, sid: str, name: str, request: Request, 
         except ValueError as exc:
             raise BadGateway("Incomplete canvas media segment") from exc
         return Response(data, media_type="audio/aac", headers={"Cache-Control": "private, no-store"})
+    if name.endswith(".m3u8") and vod is not None and vod.audio_renditions:
+        # A master playlist's picture or sound: it grows while ffmpeg runs, so no cache may keep it.
+        try:
+            text = await asyncio.to_thread(path.read_text, errors="ignore")
+        except FileNotFoundError as exc:
+            raise NotFound("segment expired") from exc
+        return Response(
+            _started_media_playlist(text),
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-cache"},
+        )
     return FileResponse(
         path,
         media_type="video/mp2t" if name.endswith(".ts") else "application/octet-stream",

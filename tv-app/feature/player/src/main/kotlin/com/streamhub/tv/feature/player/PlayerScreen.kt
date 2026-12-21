@@ -93,6 +93,7 @@ import com.streamhub.tv.core.data.room.RoomConnection
 import com.streamhub.tv.core.data.room.RoomUiState
 import com.streamhub.tv.core.player.PlayerUiState
 import com.streamhub.tv.core.player.VideoSurface
+import com.streamhub.tv.core.player.MatchDisplayMode
 import com.streamhub.tv.core.ui.components.ProgressLine
 import com.streamhub.tv.core.ui.components.QrCode
 import com.streamhub.tv.core.ui.components.WatchTogetherDialog
@@ -188,6 +189,8 @@ fun PlayerScreen(
         Box(Modifier.fillMaxSize().background(Color.Black)) { VideoSurface(vm.player, Modifier.fillMaxSize(), s.aspect, s.captions) }
         return
     }
+    // The screen takes a mode the picture fits while the full player is up, and gets its own back after.
+    MatchDisplayMode(vm.player, s.matchFrameRate, s.matchResolution)
     val rootFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
     val skipFocus = remember { FocusRequester() }
@@ -352,7 +355,8 @@ fun PlayerScreen(
 
         // A stopped stream asks for a decision instead of leaving a badge over a black screen. Live
         // reconnect attempts (reconnectAttempt > 0) are still in progress and stay a badge.
-        val failure = s.failure ?: ps.error?.takeIf { ps.reconnectAttempt == 0 && !s.retrying && !ps.audioBlocked }
+        // A live channel that still has a recovery of its own to try (another feed, the same one again) is not a decision yet.
+        val failure = s.failure ?: ps.error?.takeIf { ps.reconnectAttempt == 0 && !s.retrying && !ps.audioBlocked && !s.liveRecovery }
             ?.let { UserError("Playback stopped", it, canRetry = true) }
         val status = when {
             s.retrying -> when {
@@ -364,7 +368,7 @@ fun PlayerScreen(
             failure != null -> null
             // The post-play screen says what it is doing itself; a wait for the credits is not news.
             s.postPlay != null -> null
-            ps.error != null -> ps.error
+            ps.error != null -> if (s.liveRecovery && ps.reconnectAttempt == 0) "Reconnecting…" else ps.error
             s.message != null -> s.message
             room?.connection == RoomConnection.Reconnecting -> "Reconnecting to the room…"
             s.bufferBusy && s.descriptor == null -> "Preparing buffer…"
@@ -843,12 +847,18 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
             audioTracks = ps.audioTracks,
             textTracks = ps.textTracks,
             subtitlesOff = ps.subtitlesOff,
+            pictureSubtitles = if (inRoom) emptyList() else s.descriptor?.pictureSubtitles.orEmpty().map { p ->
+                PictureChoice(p.number, p.name.ifBlank { "Subtitles ${p.number + 1}" } + if (p.forced) " (forced)" else "")
+            },
+            burnedSubtitle = s.descriptor?.burnedSubtitle,
             quality = QualityPolicy.rows(s.quality, s.qualitySource, s.qualityCaps, s.qualityCap, s.qualityConvertedOnly, s.qualityRowsOnly),
             qualityNote = QualityPolicy.CONVERTED_NOTE,
             autoplay = s.autoplayNext.takeIf { s.upNext.kind != UpNextFlow.Kind.None },
             // Only where Back could minimise at all: a title outside a room, on a TV with picture-in-picture.
             backMinimises = s.backMinimises.takeIf { canMinimise && !inRoom && !s.live },
             miniPlayer = canMinimise && !inRoom,
+            matchFrameRate = s.matchFrameRate,
+            matchResolution = s.matchResolution,
             aspectLabel = s.aspect.label,
             sleepOptions = PlayerViewModel.SLEEP_OPTIONS,
             sleepMinutes = s.sleepMinutes,
@@ -869,11 +879,18 @@ private fun PlayerMenu(vm: PlayerViewModel, s: PlayerScreenState, ps: PlaybackIn
                 if (vm.player.audioTrackNeedsConfirmation(tr)) { vm.player.pause(); confirmOpener = opener; confirmation = tr }
                 else if (!vm.player.selectTrack(tr, C.TRACK_TYPE_AUDIO)) trackMessage = "Audio tracks changed. Choose again."
             },
-            onSubtitlesOff = { vm.player.disableSubtitles() },
-            onSubtitle = { tr -> vm.player.selectTrack(tr, C.TRACK_TYPE_TEXT) },
+            // While a picture subtitle is drawn in, Off or a text one asks for the stream without it.
+            onSubtitlesOff = { if (s.descriptor?.burnedSubtitle != null) vm.burnSubtitle(null) else vm.player.disableSubtitles() },
+            onSubtitle = { tr ->
+                if (s.descriptor?.burnedSubtitle != null) vm.burnSubtitle(null, thenText = tr.language)
+                else vm.player.selectTrack(tr, C.TRACK_TYPE_TEXT)
+            },
+            onBurn = { n -> vm.burnSubtitle(n) },
             onQuality = { row -> vm.chooseQuality(row.choice, row.label) },
             onToggleAutoplay = { vm.setAutoplayNext(!s.autoplayNext) },
             onToggleBackMinimises = { vm.setBackMinimises(!s.backMinimises) },
+            onToggleMatchFrameRate = { vm.setMatchFrameRate(!s.matchFrameRate) },
+            onToggleMatchResolution = { vm.setMatchResolution(!s.matchResolution) },
             onAspect = vm::cycleAspect,
             onSleep = vm::setSleep,
             onWatchTogether = vm::startWatchTogether,

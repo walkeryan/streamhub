@@ -107,6 +107,20 @@ class PlayerToken(_M):
     expires_in: int
 
 
+class NativeToken(_M):
+    native_token: str
+
+
+class NativeRefreshRequest(_M):
+    native_token: str = Field("", max_length=8192)
+
+
+class NativeTokens(_M):
+    access_token: str
+    native_token: str
+    profile: Profile
+
+
 class LoginRequest(_M):
     profile_id: str
     pin: str | None = None
@@ -154,6 +168,21 @@ class InviteAccept(_M):
     token: str = Field(default="", max_length=64, repr=False)
     username: str = Field(default="", max_length=64)
     password: str = Field(default="", max_length=256, repr=False)
+
+
+class SetupStatus(_M):
+    required: bool = Field(description="a fresh server: no owner password chosen, nobody signed in")
+    allowed_here: bool = Field(description="this browser may finish it: it is on the home network")
+
+
+class SetupAdmin(_M):
+    name: str = Field(max_length=64)
+    password: str = Field(max_length=256, repr=False)
+
+
+class SetupPublicAddress(_M):
+    address: str | None = Field(description="the household's internet address as just looked up, or null")
+    counted_as_home: bool = Field(description="the home_public_address setting")
 
 
 class SetupLink(_M):
@@ -364,6 +393,10 @@ class EpisodeTile(Tile):
     season_number: int | None = None
     episode_number: int | None = None
     runtime_min: int | None = None
+    overview: str | None = Field(
+        default=None,
+        description="An episode's short summary (the library's own, else TMDB's), at most about 300 characters",
+    )
 
 
 class ParentShow(_M):
@@ -736,6 +769,23 @@ class SearchResults(_M):
     attribution: str
 
 
+class PlaybackDevice(_M):
+    """What a TV decodes, sent with each request so the hub can say what of a file it cannot play."""
+
+    video_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    hevc_main10: bool | None = None
+    audio_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    # What the screen shows (``hdr10``, ``hlg``, ``dolby_vision``…); empty for an SDR screen, ``None`` when
+    # the TV could not tell. A screen that shows no HDR is sent 4K tone-mapped here (``tv_quality``).
+    hdr: list[Annotated[str, Field(max_length=24)]] | None = Field(default=None, max_length=8)
+    # The Dolby Vision profiles its decoder plays (5, 7, 8…); ``None`` when it did not say. A TV with a
+    # Dolby Vision decoder that lists them is held to them: many play 5 and 8 but not Blu-ray's 7.
+    dolby_vision_profiles: list[Annotated[int, Field(ge=0, le=20)]] | None = Field(default=None, max_length=16)
+    # Whether the sound out of the TV carries Dolby Atmos (E-AC-3 JOC or TrueHD to a receiver); ``None``
+    # when it could not tell.
+    atmos: bool | None = None
+
+
 class PlaybackRequest(_M):
     preview_only: bool = False
     id: str
@@ -757,9 +807,13 @@ class PlaybackRequest(_M):
     # the TV's HEVC decoder takes at 2160p ("main": 8-bit, "main10": 10-bit too).
     max_bitrate_kbps: int | None = Field(default=None, ge=300, le=80000)
     video_hevc: Literal["main", "main10"] | None = None
+    # The converted form only: a picture subtitle (``picture_subtitles``) to draw into the picture.
+    burn_subtitle: int | None = Field(default=None, ge=0, le=255)
     # The live channel this device is switching away from (another feed of the same game): its stream
     # here is stopped at once when nobody else uses it, instead of keeping the source's connection.
     replaces: str | None = Field(default=None, max_length=512)
+    # A TV playing a file itself: what it decodes (see PlaybackDescriptor.device_gaps).
+    device: PlaybackDevice | None = None
 
 
 class AlternateFeed(_M):
@@ -842,6 +896,15 @@ class RewindCapability(_M):
     recording_enabled: bool = False
     granularity_seconds: int = 60
     reason: str
+
+
+class PictureSubtitle(_M):
+    """A subtitle that is pictures (PGS, VobSub): the converted form can draw it into the picture."""
+
+    number: int  # among the file's subtitles; ask for it as ``burn_subtitle``
+    language: str = "und"
+    name: str = ""
+    forced: bool = False
 
 
 class AudioTrack(_M):
@@ -933,6 +996,8 @@ class PlaybackDescriptor(_M):
     audio_tracks: list[AudioTrack] = Field(default_factory=list)
     audio_track: int | None = None
     start_position_ms: int | None = None
+    picture_subtitles: list[PictureSubtitle] = Field(default_factory=list)
+    burned_subtitle: int | None = None
     stream_epoch: int | None = None
     preferred_audio_languages: list[str] = Field(default_factory=list)
     audio_language_required: bool = True
@@ -947,6 +1012,7 @@ class PlaybackDescriptor(_M):
     headers: dict[str, str] = Field(default_factory=dict)
     live: bool = False
     tv_compatible_available: bool = False
+    device_gaps: list[str] = Field(default_factory=list)
     tv_hevc_available: bool = False
     buffer_available: bool = False
     archive_start: datetime | None = None
@@ -1029,6 +1095,9 @@ class Settings(_M):
     home_public_address_seen: str | None = Field(
         default=None, description="system.manage only: that address as last looked up; null when off or unknown"
     )
+    home_max_bitrate_kbps: int | None = Field(default=None, description="video kbit/s playback at home is held to")
+    away_max_bitrate_kbps: int | None = Field(default=None, description="video kbit/s playback away is held to")
+    tailscale_is_home: bool = Field(default=False, description="Tailscale's 100.64.0.0/10 counts as home for the caps")
     home_shelves: list[str] | None = Field(default=None, description="system.manage only: Home's shelves, in order")
     home_shelves_unknown: list[str] | None = Field(
         default=None, description="system.manage only: the home_shelves entries no shelf has right now"
@@ -1042,15 +1111,50 @@ class Settings(_M):
     direct_addresses: list[str] | None = Field(
         default=None, description="system.manage only: origins a player may fetch video from directly, in order"
     )
+    public_url: str | None = Field(
+        default=None, description="system.manage only: the address the hub is reached at from outside; null if unset"
+    )
 
 
 class Connections(_M):
     direct: list[str] = Field(description="origins to try for video before this one, in order; may be empty")
     probe_key: str = Field(description="hex key: a direct address is this server if it answers /direct/probe with it")
+    https_port: int | None = Field(
+        None, description="port of the pinned HTTPS home route on this server's hosts; null while it is off"
+    )
+    cert_sha256: str | None = Field(
+        None, description="SHA-256 of that route's certificate (DER), 64 lower-case hex digits; the one to trust there"
+    )
 
 
 class DirectProbe(_M):
     answer: str = Field(description="hex HMAC-SHA256 of the nonce under the probe key")
+
+
+RemoteCheckId = Literal[
+    "public_url", "reachable", "client_address", "https", "trusted_proxies", "websocket", "throughput", "overlay"
+]
+
+
+class RemoteAccessCheckItem(_M):
+    id: RemoteCheckId
+    title: str
+    status: Literal["ok", "warning", "problem", "skipped"]
+    summary: str = Field(description="what was found, in plain words")
+    fix: str | None = Field(default=None, description="what to change, when there is something to change")
+
+
+class RemoteAccessReport(_M):
+    public_url: str | None = Field(description="the address checked: the public_url setting; null when unset")
+    detected_url: str | None = Field(
+        description="the https address the administrator's own browser reached the hub at, when it looks public"
+    )
+    mbps: float | None = Field(description="rough rate of the test download through the public address")
+    checks: list[RemoteAccessCheckItem]
+
+
+class RemoteAccessProbe(_M):
+    seen: bool
 
 
 class SettingsPatch(_M):
@@ -1066,6 +1170,9 @@ class SettingsPatch(_M):
     notify_webhook: str | None = Field(default=None, max_length=1024, description="empty or null clears it")
     home_networks: str | None = Field(default=None, max_length=1024, description="null restores the defaults")
     home_public_address: StrictBool | None = None
+    home_max_bitrate_kbps: int | None = Field(default=None, ge=1400, le=80000, description="null: no cap")
+    away_max_bitrate_kbps: int | None = Field(default=None, ge=1400, le=80000, description="null: no cap")
+    tailscale_is_home: StrictBool | None = None
     home_shelves: list[Annotated[str, Field(max_length=200)]] | None = Field(
         default=None, max_length=24, description="null or empty lets Home choose its shelves"
     )
@@ -1073,6 +1180,9 @@ class SettingsPatch(_M):
     intro_detection: StrictBool | None = None
     direct_addresses: list[Annotated[str, Field(max_length=255)]] | None = Field(
         default=None, max_length=4, description="null or empty: video is fetched from the address everything else is"
+    )
+    public_url: str | None = Field(
+        default=None, max_length=255, description="https address of the proxy or tunnel; empty or null clears it"
     )
 
 
@@ -1112,6 +1222,85 @@ class MediaAnalysisStatus(_M):
     cache_bytes: int
     cache_max_bytes: int
     recent_failures: list[MediaAnalysisFailure] = Field(default_factory=list)
+
+
+DashboardModeL = Literal["direct", "proxy", "hls", "handoff"]
+
+
+class DashboardSession(_M):
+    id: str = Field(description="stable for one stream while it plays; names nothing")
+    user_id: str
+    user_name: str | None = None
+    profile_id: str
+    profile_name: str | None = None
+    device_kind: str | None = Field(default=None, description="browser, tv or api: the signed-in device")
+    device_label: str | None = Field(default=None, description='"Chrome on Linux", "TV"')
+    client: str | None = Field(default=None, description="web or android_tv; null for a hand-off")
+    content_id: str | None = Field(default=None, description="the id that was resolved; null when the title is")
+    title: str | None = Field(default=None, description="null for adult titles")
+    kind: str | None = None
+    source_id: str | None = None
+    source_name: str | None = None
+    mode: DashboardModeL = Field(
+        description="direct: from the source itself; proxy: through this server as it is; hls: converted here; "
+        "handoff: opened in another app"
+    )
+    video: Literal["copy", "transcode", "canvas"] | None = Field(
+        default=None, description="converted streams: the video remuxed as it is, encoded here, or drawn for canvas"
+    )
+    video_codec: str | None = None
+    height: int | None = Field(default=None, description="the height an encode is held to, or a copied file's own")
+    source_height: int | None = None
+    max_bitrate_kbps: int | None = None
+    handoff_service: str | None = None
+    address: str | None = Field(default=None, description="the client address playback was asked from")
+    at_home: bool | None = Field(default=None, description="that address is on the home networks; null when unknown")
+    started_at: datetime
+    idle_s: int | None = Field(default=None, description="seconds since the stream last showed activity")
+
+
+class DashboardSyncRun(_M):
+    status: Literal["ok", "error"] | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    message: str | None = None
+    consecutive_failures: int = 0
+
+
+class DashboardSource(_M):
+    id: str
+    name: str
+    type: str
+    enabled: bool
+    status: str
+    syncing: bool
+    last_sync: datetime | None = None
+    next_sync: datetime | None = None
+    last_error: str | None = None
+    catalog: DashboardSyncRun
+    epg: DashboardSyncRun
+    consecutive_failures: int = Field(description="the larger of the catalog's and the guide's failures in a row")
+    connections_in_use: int
+    max_connections: int | None = None
+
+
+class DashboardError(_M):
+    at: datetime
+    level: Literal["warning", "error", "critical"]
+    logger: str
+    message: str = Field(description="redacted, at most 500 characters")
+    exception: str | None = None
+    context: dict[str, str] = Field(default_factory=dict)
+    count: int = Field(description="the same record repeated straight after itself")
+
+
+class AdminDashboard(_M):
+    generated_at: datetime
+    sessions: list[DashboardSession]
+    sources: list[DashboardSource]
+    errors: list[DashboardError] = Field(description="newest first")
+    errors_dropped: int = Field(description="older entries pushed out of the list since the server started")
+    errors_capacity: int
 
 
 class TvAppRelease(_M):

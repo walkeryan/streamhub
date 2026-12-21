@@ -102,6 +102,22 @@ async def player_token(request: Request, response: Response, c: C, _principal: P
     return {"access_token": access, "expires_in": expires_in}
 
 
+@router.post("/auth/native-token", response_model=S.NativeToken, tags=["auth"])
+async def native_token(request: Request, response: Response, c: C, _principal: P) -> dict[str, Any]:
+    """The TV's own credential for the session it shows in the web app (see AuthService.native_token).
+    The session is validated first (the principal), so a revoked or suspended one cannot mint."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"native_token": await c.auth.native_token(_bearer(request))}
+
+
+@router.post("/auth/native-refresh", response_model=S.NativeTokens, tags=["auth"], dependencies=[limited("refresh")])
+async def native_refresh(body: S.NativeRefreshRequest, response: Response, c: C) -> dict[str, Any]:
+    """A new access token and the next native token. Native tokens rotate like refresh tokens."""
+    response.headers["Cache-Control"] = "private, no-store"
+    prof, tokens = await c.auth.native_refresh(body.native_token)
+    return {**tokens, "profile": await profile_out(c, prof)}
+
+
 @router.get("/auth/sessions", response_model=list[S.AuthSession], tags=["auth"])
 async def list_sessions(c: C, p: P, user_id: str | None = None) -> list[dict[str, Any]]:
     """The caller's signed-in devices; someone else's with ``users.manage``."""

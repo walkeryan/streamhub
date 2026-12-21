@@ -89,6 +89,10 @@ import com.streamhub.tv.core.ui.components.ScreenBackground
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.onboarding.OnboardingScreen
+import com.streamhub.tv.feature.onboarding.WhoIsWatchingScreen
+import com.streamhub.tv.shell.ThisTvPane
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import com.streamhub.tv.shell.BACK_SCRIPT
 import com.streamhub.tv.shell.BackOutcome
 import com.streamhub.tv.shell.KeepClearReport
@@ -133,6 +137,13 @@ import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.feature.browse.BrowseActions
 import com.streamhub.tv.feature.browse.BrowseHost
 import com.streamhub.tv.feature.browse.BrowseHostState
+import com.streamhub.tv.feature.browse.BrowseNavigator
+import com.streamhub.tv.feature.browse.Dest
+import com.streamhub.tv.googletv.DeepLink
+import com.streamhub.tv.googletv.WatchNextPublisher
+import com.streamhub.tv.googletv.parseDeepLink
+import com.streamhub.tv.googletv.webTitleRoute
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.streamhub.tv.shell.CastReceiverLoop
 import com.streamhub.tv.shell.CURRENT_ROUTE_SCRIPT
 import com.streamhub.tv.shell.HubCastReceiverApi
@@ -169,6 +180,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var tokenBroker: WebTokenBroker
     @Inject lateinit var api: StreamHubApi
     @Inject lateinit var playerFactory: PlayerFactory
+    @Inject lateinit var watchNext: WatchNextPublisher
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
@@ -177,14 +189,21 @@ class MainActivity : ComponentActivity() {
     private val browseState = BrowseHostState()
     /** The web app is loaded and has installed `window.streamhubShell` (it can answer token requests). */
     private val webAppReady = MutableStateFlow(false)
+    /** The page failed to load: token questions are not put to it (they end unanswered at once). */
+    @Volatile private var pageDown = false
     /** The web app shown over native browsing (a screen that is not native yet), or null. */
     private val overlay = MutableStateFlow<WebOverlay?>(null)
     /** Bumped when what native screens show may have changed (the player closed, the web app was in front). */
     private val refreshKey = MutableStateFlow(0)
     private val phoneControlOpen = MutableStateFlow(false)
+    /** The native "Who's watching?" over native browsing (Switch Profile), and how many times it has opened. */
+    private val switchProfileOpen = MutableStateFlow(false)
+    private var switchProfileRun = 0
     /** Token requests that came before the web app could answer; asked once it can. */
     private val pendingTokenAsks = ArrayList<Pair<String, String?>>()
     private var pendingRoute: String? = null
+    /** A `streamhub://` link (Watch Next, Assistant, another app) waiting for the web app and a person to be ready. */
+    private val pendingLink = MutableStateFlow<DeepLink?>(null)
     /** Native browsing is on and the web app is the screen (it may be in front as [overlay]). Read by the bridge thread. */
     @Volatile private var nativeMode = false
     private val receiverOn = MutableStateFlow(false)
@@ -360,7 +379,8 @@ class MainActivity : ComponentActivity() {
             webView,
             sessionJson = { s -> s.refreshToken?.let { refresh -> s.profile?.let { webSessionJson(s.accessToken.orEmpty(), refresh, it) } } },
             handOver = { s, done -> lifecycleScope.launch { done(vm.handOver(s)) } },
-            onFailed = vm::pageFailed,
+            // Questions to the page that failed end now, so whoever asked carries on with the TV's own sign-in.
+            onFailed = { pageDown = true; dropTokenAsks(); vm.pageFailed() },
             // The page's renderer died (memory pressure): a new activity brings a new WebView.
             onRendererGone = { recreate() },
             openOutside = if (kind.isTouch) ::openOutside else null,
@@ -386,14 +406,15 @@ class MainActivity : ComponentActivity() {
             ShellBridge.NAME,
         )
         tokenBroker.attach { id, rejected ->
-            if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
+            if (pageDown) false
+            else if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
             // Native browsing asks before the page has finished starting: the question waits for it.
             else if (nativeMode) { synchronized(pendingTokenAsks) { pendingTokenAsks += id to rejected }; true }
             else if (!controller.ready) false
             else { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
         }
         controller.onReadyChanged = { ready ->
-            if (ready) { probeShellApi(); safeArea?.let { sendToPage(safeAreaScript(it)) } } else webAppReady.value = false
+            if (ready) { pageDown = false; probeShellApi(); safeArea?.let { sendToPage(safeAreaScript(it)) } } else webAppReady.value = false
             // A page that reloads has no player open any more.
             if (!ready && kind.isTouch) webPlayer.value = WebPlayerState()
         }
@@ -413,12 +434,30 @@ class MainActivity : ComponentActivity() {
             addView(composeView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         })
 
+        // A link this activity was started with; a recreation (the renderer went away) does not replay it.
+        if (savedInstanceState == null) takeLink(intent)
+        // Whose Continue Watching the launcher's Watch Next row shows: cleared on a sign-out or a switch.
+        watchNext.follow(lifecycleScope)
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 launch { vm.session.collect { s -> if (s != null) controller.show(s) } }
+                // A link opens once someone is signed in and the web app is up (it gives the API its token),
+                // and not while "Who's watching?" is choosing who that is.
+                launch {
+                    combine(pendingLink, vm.screen, webAppReady, browseVm.enabled, overlay) { link, screen, ready, native, over ->
+                        link.takeIf { screen == ShellScreen.Web && ready && native != null && over?.attention == null }
+                    }.collect { link -> if (link != null && pendingLink.value == link) { pendingLink.value = null; openLink(link) } }
+                }
+                // The web app is up for a person (at start, after pairing, after a switch): the Watch Next row follows.
+                launch {
+                    combine(webAppReady, browseVm.profileId) { ready, id -> id.takeIf { ready } }.distinctUntilChanged()
+                        .collect { if (it != null) watchNext.refreshSoon() }
+                }
                 launch { vm.screen.collect { checkForUpdate() } }
                 launch {
                     combine(vm.screen, browseVm.enabled, overlay) { screen, native, over -> Triple(screen, nativeBrowseFor(kind, native), over) }.collect { (screen, native, _) ->
+                        vm.nativeBrowsing(native == true)
                         nativeMode = screen == ShellScreen.Web && native == true
                         receiverOn.value = nativeMode && browseVm.phoneControl.value == true
                         showScreen(screen)
@@ -455,6 +494,8 @@ class MainActivity : ComponentActivity() {
                 else if (vm.screen.value == ShellScreen.Web && !webView.hasFocus()) webView.requestFocus()
                 sendToPage(PLAYBACK_ENDED_SCRIPT)
                 checkForUpdate() // a check that came due while the player was up
+                // Once the player's last position has reached the hub, the Watch Next row shows it.
+                watchNext.refreshSoon(WATCH_NEXT_AFTER_PLAYER_MS)
             }
             last = now
         }
@@ -493,6 +534,12 @@ class MainActivity : ComponentActivity() {
         if (web) webView.requestFocus() else composeView.requestFocus()
     }
 
+    /** The page failed: token questions that waited for it, and any it was asked, end unanswered now. */
+    private fun dropTokenAsks() {
+        synchronized(pendingTokenAsks) { pendingTokenAsks.clear() }
+        tokenBroker.silence()
+    }
+
     /** The page's shell API is checked for after every load; token requests that waited are asked then. */
     private fun probeShellApi() {
         lifecycleScope.launch {
@@ -516,6 +563,12 @@ class MainActivity : ComponentActivity() {
     /** A screen native browsing does not have: the web app, moved to [route] without reloading, over native browsing. */
     private fun openWebRoute(route: String) {
         if (!validWebRoute(route)) return
+        if (vm.onNativeFallback) {
+            // Native browsing covers a page that failed: load it again for this screen; failing again shows why.
+            pageDown = false
+            vm.retryForWeb()
+            vm.session.value?.let(controller::reload)
+        }
         if (!webAppReady.value) { pendingRoute = route; overlay.value = WebOverlay(route, null); return }
         webView.evaluateJavascript(openRouteScript(route)) { base -> overlay.value = WebOverlay(route, jsAnswer(base)) }
         overlay.value = WebOverlay(route, null)
@@ -572,6 +625,43 @@ class MainActivity : ComponentActivity() {
         }
         if (vm.screen.value == ShellScreen.Web && !nativeShown && !webView.hasFocus()) webView.requestFocus()
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeLink(intent)
+    }
+
+    /** Keeps a `streamhub://` link [intent] carries until it can be opened (see the collector in onCreate). */
+    private fun takeLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        parseDeepLink(intent.dataString)?.let { pendingLink.value = it }
+    }
+
+    /**
+     * Opens a link: a title's page (native browsing's, else the web app's), Play (the same path as Play in
+     * the web app, from where the person left off), or Home. What was on screen gives way to it.
+     */
+    private fun openLink(link: DeepLink) {
+        val native = nativeBrowseFor(kind, browseVm.enabled.value) == true
+        when (link) {
+            is DeepLink.Play -> vm.play(ShellPlay.Title(PlaybackRequest(link.id), null), via = "link")
+            is DeepLink.Title -> if (native) nativeHome().push(Dest.Title(link.id)) else showWebRoute(webTitleRoute(link.id))
+            DeepLink.Home -> if (native) nativeHome() else showWebRoute("/")
+        }
+    }
+
+    /** Native browsing at Home, the web app and the menu out of the way; its navigator, to go on from there. */
+    private fun nativeHome(): BrowseNavigator {
+        if (overlay.value != null) closeOverlay()
+        browseState.menuOpen.value = false
+        return browseState.navigator.also { it.home() }
+    }
+
+    /** The web app, when it is the screen, moved to [route] without reloading. */
+    private fun showWebRoute(route: String) {
+        if (validWebRoute(route) && controller.ready) webView.evaluateJavascript(openRouteScript(route), null)
     }
 
     override fun onStart() {
@@ -701,6 +791,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val WARM_AFTER_START_MS = 4_000L
+        /** The player's final progress report is on its way when it closes; Watch Next is read after it. */
+        const val WATCH_NEXT_AFTER_PLAYER_MS = 2_500L
         /** View.setPreferKeepClearRects exists from Android 13 (API 33). */
         val KEEP_CLEAR_SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     }
@@ -729,7 +821,7 @@ class MainActivity : ComponentActivity() {
                 }
                 ShellScreen.Unreachable -> UnreachableScreen(
                     session?.serverUrl,
-                    onRetry = { vm.retry(); session?.let(controller::reload) },
+                    onRetry = { pageDown = false; vm.retry(); session?.let(controller::reload) },
                     onChangeServer = vm::changeServer,
                     onSettings = vm::openSettings,
                     kind = kind,
@@ -770,6 +862,7 @@ class MainActivity : ComponentActivity() {
         val actions = remember {
             BrowseActions(
                 play = { id, start -> play(ShellPlay.Title(PlaybackRequest(id), start)) },
+                playRequest = { request, start -> play(ShellPlay.Title(request, start)) },
                 openWeb = ::openWebRoute,
                 openTvSettings = vm::openSettings,
                 openPhoneControl = { phoneControlOpen.value = true },
@@ -777,9 +870,36 @@ class MainActivity : ComponentActivity() {
                 voice = { start -> voice(if (start) VoiceCommand.Start else VoiceCommand.Stop) },
                 // A guide preview never plays beside the player, nor while the app is in the background.
                 previewAllowed = { !playerOpen && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) },
+                openSwitchProfile = { switchProfileRun++; switchProfileOpen.value = true },
+                signOut = vm::signOutHere,
+                // Settings changed the profile natively: the hidden web app (which owns the session) reads it again.
+                profileChanged = { vm.session.value?.let(controller::reload) },
+                thisTv = {
+                    val nativeOn by browseVm.enabled.collectAsStateWithLifecycle()
+                    ThisTvPane(
+                        BuildConfig.VERSION_NAME, onChangeServer = vm::changeServer, onSignOut = vm::signOutHere,
+                        nativeBrowse = if (offersNativeBrowseSetting(kind)) nativeOn else null, onNativeBrowse = browseVm::setEnabled,
+                        onPhoneControl = { phoneControlOpen.value = true },
+                    )
+                },
             )
         }
-        BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+        val switching by switchProfileOpen.collectAsStateWithLifecycle()
+        Box(Modifier.fillMaxSize()) {
+            BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+            // Switch Profile: the native picker over browsing. A switch re-seeds the web app itself (see SessionStore.saveUserSwitchTokens).
+            if (switching) Box(
+                Modifier.fillMaxSize()
+                    .focusProperties { onExit = { cancelFocusChange() } }
+                    .focusGroup(),
+            ) {
+                val done: () -> Unit = { switchProfileOpen.value = false; refreshKey.value += 1 }
+                WhoIsWatchingScreen(
+                    gate = false, onDone = done, onAbsent = done, onBack = { switchProfileOpen.value = false },
+                    vm = hiltViewModel(key = "who-$switchProfileRun"),
+                )
+            }
+        }
     }
 
     /** Phone control: a phone asking to connect (Allow / Decline) and the settings, while the TV runs the receiver. */

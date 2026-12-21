@@ -2084,6 +2084,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the web app shows the first-run setup wizard instead of the sign-in screen
+         * @description required is true on a fresh install whose owner has not chosen a password yet: the server was first started without ADMIN_PASSWORD (and without GOOGLE_AUTH_REQUIRED), and nobody has been issued a session since. It never becomes true again once false. allowed_here says whether this client may finish it, which is to say whether it is on the home network. Not cached (no-store).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose the owner's name and password on a fresh install, once, and be signed in as the owner
+         * @description Only while GET /setup says required, and only from the home network (403 home_network_only, judged before anything else). The first claim wins: of two sent at once exactly one succeeds, and every later one, like any after someone has signed in, answers 409 setup_closed. The password follows the usernames-and-passwords rules (at least 10 characters, not one of the most common: 400 weak_password); the name is 1 to 40 characters (400 invalid_name). A refusal spends nothing. The password generated at first boot and shown in the log stops working.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetupAdmin"];
+                };
+            };
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuthTokens"];
+                    };
+                };
+                /** @description weak_password or invalid_name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description home_network_only */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description setup_closed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/public-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The household's internet address, looked up now, for the setup wizard
+         * @description system.manage. Looks the address up as the home_public_address setting would (two independent lookups, the last address found kept when both fail) and says whether that setting is on. Looking it up changes nothing; PATCH /settings home_public_address switches it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SetupPublicAddress"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/refresh": {
         parameters: {
             query?: never;
@@ -6660,6 +6802,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live sessions, how each stream is delivered, source health and recent errors (system.manage)
+         * @description A snapshot for the admin dashboard, read from what the server already keeps in memory and in sync_run; nothing is stored for it. Sessions are the streams the per-user limit counts (activity in the last 30 seconds) plus hand-offs to other apps opened in the last ten minutes. Errors are the last 200 warnings and errors logged since the server started, redacted like the log itself (credentials, tokens and credential-looking URL parts removed), each message cut at 500 characters. Sent Cache-Control private, no-store.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminDashboard"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/request_manager": {
         parameters: {
             query?: never;
@@ -6756,6 +6937,52 @@ export interface paths {
                             message: string;
                         };
                     };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/remote_access/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the public address the way a remote player uses it (system.manage)
+         * @description The hub asks itself, through the public_url setting and nowhere else, what a player outside the home depends on. One check runs at a time.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description one entry per check, in this order */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RemoteAccessReport"];
+                    };
+                };
+                /** @description check_running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -8732,6 +8959,23 @@ export interface components {
             refresh_token: string;
             profile: components["schemas"]["Profile"];
         };
+        SetupStatus: {
+            /** @description A fresh server: no owner password chosen and nobody signed in yet */
+            required: boolean;
+            /** @description This client may finish setup: it is on the home network */
+            allowed_here: boolean;
+        };
+        SetupAdmin: {
+            /** @description The owner's display name, 1 to 40 characters once trimmed */
+            name: string;
+            password: string;
+        };
+        SetupPublicAddress: {
+            /** @description The household's internet address as just looked up; null if no lookup has ever answered */
+            address: string | null;
+            /** @description The home_public_address setting */
+            counted_as_home: boolean;
+        };
         PendingOwnerLogin: {
             /** @enum {boolean} */
             owner_pin_required: true;
@@ -9017,6 +9261,8 @@ export interface components {
             season_number?: number | null;
             episode_number?: number | null;
             runtime_min?: number | null;
+            /** @description An episode's short summary (the library's own, else TMDB's), cut at a sentence to about 300 characters. Absent for a season. */
+            overview?: string | null;
         };
         TitleParent: {
             show?: {
@@ -9414,7 +9660,7 @@ export interface components {
              * @enum {integer|null}
              */
             max_height?: 480 | 720 | 1080 | 2160 | null;
-            /** @description The video bit rate, in kbit/s, a TV's converted form is held to (PlaybackRequest.max_bitrate_kbps, else the rate of its max_height); left out for every other stream. */
+            /** @description The video bit rate, in kbit/s, a TV's converted form is held to (PlaybackRequest.max_bitrate_kbps, else the rate of its max_height), or a transcode is held to under the server's cap for where the request comes from (Settings.home_max_bitrate_kbps, away_max_bitrate_kbps) when that is below the rate it would have; left out for every other stream. */
             max_bitrate_kbps?: number | null;
         };
         SavedScene: {
@@ -9513,11 +9759,11 @@ export interface components {
             /** @description Title position in milliseconds for a restart-at-offset stream on the web or TV. */
             start_position_ms?: number | null;
             /**
-             * @description A quality cap for a film or a recording this server converts for the browser. When the file's video is taller, the stream is transcoded with the picture scaled down to this height (the shape kept) and the video held to about 5000, 2800 or 1400 kbit/s for 1080, 720 and 480, beside 160 kbit/s AAC stereo; it is then a restart-at-offset stream, so a change of quality mid-film resolves again with start_position_ms. When the file is no taller, or its height is unknown, the field changes nothing. For android_tv it applies only together with prefer_hls and variant_id (the TV-compatible form of a selected file, which is otherwise held to 1080); a TV playing the file itself ignores it. 2160 is for that TV form alone and is 3840 wide at most (about 25000 kbit/s unless max_bitrate_kbps says otherwise); a browser that sends it gets the stream it would get without. Ignored for channels and in a room. The cap in force is reported as media_info.max_height.
+             * @description A quality cap for a film or a recording this server converts for the browser. When the file's video is taller, the stream is transcoded with the picture scaled down to this height (the shape kept) and the video held to about 5000, 2800 or 1400 kbit/s for 1080, 720 and 480, beside 160 kbit/s AAC stereo; it is then a restart-at-offset stream, so a change of quality mid-film resolves again with start_position_ms. When the file is no taller, or its height is unknown, the field changes nothing. For android_tv it applies only together with prefer_hls and variant_id (the TV-compatible form of a selected file, which is otherwise held to 1080); a TV playing the file itself ignores it. 2160 is for that TV form alone and is 3840 wide at most (about 25000 kbit/s unless max_bitrate_kbps says otherwise); a browser that sends it gets the stream it would get without. Ignored for channels and in a room. The server's bit rate cap for where the request comes from (Settings.home_max_bitrate_kbps, away_max_bitrate_kbps) lowers it, or sets it when none is sent, to the tallest quality whose rate fits under that cap; it never raises it. The cap in force is reported as media_info.max_height.
              * @enum {integer|null}
              */
             max_height?: 480 | 720 | 1080 | null;
-            /** @description For android_tv with prefer_hls and variant_id only: the video bit rate, in kbit/s, the converted form is held to, in place of the rate of its max_height. With it the file is converted at the quality asked for even when it is no taller than max_height (the picture then keeps its size). Ignored for every other request. Reported as media_info.max_bitrate_kbps. */
+            /** @description For android_tv with prefer_hls and variant_id only: the video bit rate, in kbit/s, the converted form is held to, in place of the rate of its max_height. With it the file is converted at the quality asked for even when it is no taller than max_height (the picture then keeps its size). Ignored for every other request. The server's cap for where the request comes from (Settings.home_max_bitrate_kbps, away_max_bitrate_kbps) lowers it to the cap, never raises it. Reported as media_info.max_bitrate_kbps. */
             max_bitrate_kbps?: number | null;
             /**
              * @description For android_tv with prefer_hls and variant_id only: what the TV's HEVC decoder takes at 3840x2160 (main: 8-bit; main10: 10-bit too). When the server can encode HEVC (tv_hevc_available) the converted form is then HEVC where H.264 would not do: a picture above 1080p, and a source of more than 8 bits, which keeps its own colours (HDR stays HDR) instead of being tone-mapped. Left out, or without such an encoder, the converted form is H.264 at 1080p at most. A TV whose decoder rejected the file leaves it out.
@@ -9830,6 +10076,12 @@ export interface components {
             home_networks?: string | null;
             /** @description Default false. When true the hub looks up the address it reaches the internet from (every ten minutes, and at once when switched on; the last address found is kept if a lookup fails) and counts that one address as home too, so a household device that opens the hub by its public name through a trusted tunnel or proxy is on the home network. Off where the internet address is shared with others (carrier-grade NAT). Null for callers without system.manage. */
             home_public_address?: boolean | null;
+            /** @description Default null (no cap). The video bit rate, in kbit/s, playback of a film, episode or recording that this server can open is held to for a request from the home network (home_networks, home_public_address; Tailscale's 100.64.0.0/10 only with tailscale_is_home). POST /playback/resolve lowers the request's max_height to the tallest quality whose rate fits (1400, 2800, 5000 and 25000 kbit/s for 480, 720, 1080 and 2160) and a TV's max_bitrate_kbps to the cap, never raising either; a file whose bit rate is over the cap is transcoded and every transcode is held to it (reported as media_info.max_bitrate_kbps). A TV playing the file itself, a channel and a room are not capped. PATCH null clears it. */
+            home_max_bitrate_kbps?: number | null;
+            /** @description Default null (no cap). As home_max_bitrate_kbps, for a request from anywhere else. */
+            away_max_bitrate_kbps?: number | null;
+            /** @description Default false: an address in Tailscale's range (100.64.0.0/10) gets away_max_bitrate_kbps, whatever home_networks says, since a phone on Tailscale may be on mobile data. True: such an address is home for the caps when home_networks includes it. Who may use the server from where (remote.access) does not change with it. */
+            tailscale_is_home?: boolean;
             /** @description The household's internet address as last looked up; null while home_public_address is off, before a lookup succeeded, or for callers without system.manage. */
             readonly home_public_address_seen?: string | null;
             /** @description The shelves Home shows after New Releases, in order (at most 12 are shown). An entry is a shelf (category) name, or movies:Name / shows:Name for one side only. Empty: Home chooses its shelves. Stored trimmed, without blanks or repeats. Null for callers without system.manage; PATCH null or [] clears it. */
@@ -9840,6 +10092,31 @@ export interface components {
             scrub_previews?: boolean;
             /** @description Default true. For episodes this server can open itself whose source marks no intro or credits, a background job fingerprints the audio of each episode's first 10 and last 5 minutes (chromaprint fpcalc when installed, else ffmpeg's band filters) and, per season, the stretch the episodes share becomes their intro and credits markers in the descriptor. */
             intro_detection?: boolean;
+            /** @description The address the household reaches the hub at from outside, through its reverse proxy or tunnel (https, a host and at most a path prefix; no credentials, query or fragment; never localhost, loopback or link-local). What POST /settings/remote_access/check asks itself through. Null when unset and for callers without system.manage; PATCH empty or null clears it. */
+            public_url?: string | null;
+        };
+        RemoteAccessCheck: {
+            /** @enum {string} */
+            id: "public_url" | "reachable" | "client_address" | "https" | "trusted_proxies" | "websocket" | "throughput" | "overlay";
+            title: string;
+            /**
+             * @description skipped: not run, because the public address is unset or the hub could not reach itself through it
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "problem" | "skipped";
+            /** @description What was found, in plain words */
+            summary: string;
+            /** @description What to change, when there is something to change */
+            fix?: string | null;
+        };
+        RemoteAccessReport: {
+            /** @description The address checked (the public_url setting); null when unset */
+            public_url: string | null;
+            /** @description The https address the administrator's own browser reached the hub at, when it looks like a public one: offered as the public address */
+            detected_url: string | null;
+            /** @description Rough rate of the test download through the public address, in megabits a second */
+            mbps: number | null;
+            checks: components["schemas"]["RemoteAccessCheck"][];
         };
         MediaAnalysisKind: {
             enabled: boolean;
@@ -9870,6 +10147,128 @@ export interface components {
                 /** Format: date-time */
                 at?: string | null;
             }[];
+        };
+        AdminDashboard: {
+            /** Format: date-time */
+            generated_at: string;
+            sessions: components["schemas"]["DashboardSession"][];
+            /** @description Every source but streaming services, by priority then name */
+            sources: components["schemas"]["DashboardSource"][];
+            /** @description newest first */
+            errors: components["schemas"]["DashboardError"][];
+            /** @description older entries pushed out of the list since the server started */
+            errors_dropped: number;
+            /** @description how many entries the list keeps */
+            errors_capacity: number;
+        };
+        /** @description One stream someone is playing, or a title opened in another app. */
+        DashboardSession: {
+            /** @description stable for one stream while it plays; names nothing */
+            id: string;
+            user_id: string;
+            user_name?: string | null;
+            profile_id: string;
+            profile_name?: string | null;
+            /** @description browser, tv or api: the signed-in device */
+            device_kind?: string | null;
+            /** @description "Chrome on Linux", "TV" */
+            device_label?: string | null;
+            /** @description web or android_tv; null for a hand-off */
+            client?: string | null;
+            /** @description the id that was resolved; null when the title is */
+            content_id?: string | null;
+            /** @description null for adult titles */
+            title?: string | null;
+            kind?: string | null;
+            source_id?: string | null;
+            source_name?: string | null;
+            /**
+             * @description direct: from the source itself (the server sees only progress reports); proxy: through this server as it is; hls: converted here; handoff: opened in another app
+             * @enum {string}
+             */
+            mode: "direct" | "proxy" | "hls" | "handoff";
+            /**
+             * @description converted streams: the video remuxed as it is, encoded here, or drawn for the canvas player
+             * @enum {string|null}
+             */
+            video?: "copy" | "transcode" | "canvas" | null;
+            video_codec?: string | null;
+            /** @description the height an encode is held to, or a copied file's own */
+            height?: number | null;
+            source_height?: number | null;
+            max_bitrate_kbps?: number | null;
+            handoff_service?: string | null;
+            /** @description the client address playback was asked from (else the device's last sign-in address) */
+            address?: string | null;
+            /** @description that address is on the home networks; null when unknown */
+            at_home?: boolean | null;
+            /** Format: date-time */
+            started_at: string;
+            /** @description seconds since the stream last showed activity; null for a hand-off */
+            idle_s?: number | null;
+        };
+        DashboardSyncRun: {
+            /**
+             * @description the newest finished run; null when none is kept (sync_run keeps 14 days)
+             * @enum {string|null}
+             */
+            status?: "ok" | "error" | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** @description redacted */
+            message?: string | null;
+            /** @description finished runs that failed in a row, newest first, up to 20 */
+            consecutive_failures: number;
+        };
+        DashboardSource: {
+            id: string;
+            name: string;
+            type: string;
+            enabled: boolean;
+            /** @description ok, syncing, error or unauthenticated, as the latest catalog sync left it */
+            status: string;
+            syncing: boolean;
+            /**
+             * Format: date-time
+             * @description the last successful catalog sync
+             */
+            last_sync?: string | null;
+            /**
+             * Format: date-time
+             * @description when the schedule next syncs it; a failed sync is tried again at the next 5-minute tick
+             */
+            next_sync?: string | null;
+            /** @description redacted */
+            last_error?: string | null;
+            catalog: components["schemas"]["DashboardSyncRun"];
+            epg: components["schemas"]["DashboardSyncRun"];
+            /** @description the larger of the catalog's and the guide's failures in a row */
+            consecutive_failures: number;
+            /** @description upstream connections this server holds on the source now */
+            connections_in_use: number;
+            max_connections?: number | null;
+        };
+        DashboardError: {
+            /**
+             * Format: date-time
+             * @description the latest occurrence
+             */
+            at: string;
+            /** @enum {string} */
+            level: "warning" | "error" | "critical";
+            logger: string;
+            /** @description redacted, at most 500 characters */
+            message: string;
+            /** @description the exception's type and message, redacted */
+            exception?: string | null;
+            /** @description the record's own fields (a source id, a status), redacted */
+            context?: {
+                [key: string]: string;
+            };
+            /** @description the same record logged again straight after itself */
+            count: number;
         };
         Disclaimer: {
             version: string;

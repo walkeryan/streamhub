@@ -1,0 +1,32 @@
+/* The admin dashboard (screens/Dashboard.tsx). Loads with the page. Builds on account.css's rows and pills and
+   uses the theme's tokens only, so every theme (and high contrast) applies. */
+
+.dash-totals {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--gap-sm);
+  margin: 0;
+}
+.dash-totals > div {
+  padding: 0.7rem 0.9rem; border-radius: var(--r-lg); background: var(--glass-tint); border: 1px solid var(--glass-line);
+}
+.dash-totals dt { color: var(--t-text-muted); font-size: var(--fs-small); }
+.dash-totals dd { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t-text); }
+.dash-totals dd[data-tone='warn'] { color: var(--t-danger); }
+
+.dash-row { align-items: flex-start; }
+.dash-icon {
+  flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%;
+  background: var(--glass-tint-hi); color: var(--t-text-muted);
+}
+.dash-mode[data-mode='hls'] { background: color-mix(in srgb, var(--t-accent) 22%, transparent); border-color: color-mix(in srgb, var(--t-accent) 50%, transparent); }
+.dash-mode[data-mode='handoff'] { opacity: 0.85; }
+.dash-delivery { color: var(--t-text); }
+.dash-problem { color: var(--t-danger); overflow-wrap: anywhere; }
+.dash-message { font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
+.dash-detail { display: flex; flex-direction: column; gap: 0.3rem; margin-top: 0.35rem; }
+.dash-detail code {
+  font-size: var(--fs-small); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t-text-muted);
+  padding: 0.4rem 0.6rem; border-radius: var(--r-md, 0.625rem); background: var(--glass-tint-hi);
+}
+.dash-stale { display: flex; align-items: center; gap: 0.4rem; }
+.dash-skeleton { display: flex; flex-direction: column; gap: var(--gap-sm); }
+.dash-skeleton .skel { border-radius: var(--r-lg); }

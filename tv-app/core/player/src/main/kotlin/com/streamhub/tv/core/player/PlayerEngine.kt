@@ -51,6 +51,8 @@ class PlayerEngine(
                 .setEnableDecoderFallback(true),
         )
         .setMediaSourceFactory(mediaSources)
+        // A live channel keeps its distance behind live however short the channel's list gets.
+        .setLivePlaybackSpeedControl(SteadyLiveOffset())
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(bufferMs, bufferMs, LoadingPolicy.START_AFTER_MS, LoadingPolicy.START_AFTER_STALL_MS)

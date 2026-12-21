@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { chooseLiveGroup, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn, navTo } from './helpers'
+import { chooseLiveGroup, closeLiveOptions, liveChoice, openLiveOptions, searchLive, signIn, navTo, mouseMovesFocus } from './helpers'
 
 test('one Live TV destination shares filters and selection without a hidden preview player', async ({ page }) => {
   await page.addInitScript(() => {
@@ -25,6 +25,7 @@ test('one Live TV destination shares filters and selection without a hidden prev
   await chooseLiveGroup(page, 'Sports')
   await searchLive(page, 'Metro')
   await expect(page.getByTestId('channel-row')).toHaveCount(1)
+  await mouseMovesFocus(page)
   await page.getByTestId('channel-row').hover()
   await expect(page.getByTestId('live-info')).toContainText('Metro Sports 1')
   await page.getByRole('button', { name: 'Preview off', exact: true }).click()

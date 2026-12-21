@@ -15,7 +15,7 @@ app, so every change to it reaches the TV the moment the server serves it. Nativ
 |---|---|
 | Pairing: legal notice, server address, device code | How a TV signs in (`POST /auth/device`, `/auth/device/poll`), before there is a session for the web app |
 | Playback (`PlayerActivity`, `feature/player`) | Smooth 4K, surround passthrough to a receiver or soundbar, formats a browser cannot play, live zapping, watch rooms |
-| "Cannot reach your server" | Shown when the page fails to load: *Retry*, *Change server*, *TV settings* |
+| "Cannot reach your server" | Shown when the page fails to load and the TV's own sign-in cannot reach the server either: *Retry*, *Change server*, *TV settings*. With native browsing on and the server answering, native browsing carries on instead (see "The TV's own sign-in") |
 | TV settings | Server address, *Sign out of this TV*, app version, update check (`GET /app/tv`, verified download, system installer) |
 
 ### The shell (`app/…/MainActivity`, `app/…/shell/`)
@@ -53,6 +53,25 @@ replayed old one ends the session). The TV never keeps a second refreshing copy:
 4. When the web app signs out (or finds no session), it calls `signedOut()` and the TV returns to its
    pairing screen, showing the reason when there is one. *Sign out of this TV* does the same from the
    native side.
+
+### The TV's own sign-in
+
+Native screens get their access tokens by asking the web app. When the page cannot answer (it failed to
+load, it sits hidden behind the player), they carry on with a native token instead
+(`core/data/.../auth/NativeSession.kt`):
+
+- After the web app's first answer for a server session, the TV mints one with `POST /auth/native-token`
+  (bearer: that answer's access token) and keeps it in `SessionStore` beside the session.
+- It is bound to the same server session: a sign-out, a revoke, a profile switch or a hand-over in
+  "Who's watching?" ends it with that session, and a switch in the web app drops it on the TV (the next
+  answer mints one for the new session).
+- It rotates like a refresh token, on a counter of its own (`POST /auth/native-refresh`), so the web
+  app's refresh token never notices it. A replayed copy ends only the native token, never the session.
+- `WebSessionTokens` asks the page first. Only silence (no page, a failed page, no answer in 15 s) falls
+  back to it; a page that answers "no session" is signed out, and the TV follows it to pairing.
+- When the page fails to load with native browsing on, the shell renews the native token first: if the
+  server answers, native browsing stays in front of the failed page; opening a screen only the web app
+  has loads the page again, and a second failure shows "Cannot reach your server".
 
 ### The bridge
 
@@ -101,6 +120,26 @@ The player's API calls (resolve, progress, room descriptor, buffer leases) carry
 web app handed over. On a 401 the HTTP client asks the web app for a current one and repeats the call
 once (`createStreamHubHttpClient(webTokens = …)`); progress reports, which carry their token outside
 the bearer plugin, do the same. The TV never calls `/auth/refresh` itself.
+
+### Google TV: Watch Next, media session, deep links (`app/…/googletv/`)
+
+- **Deep links.** `streamhub://title/<hub id>` opens the title (native browsing's page, else the web app's
+  `/title/:id`); `streamhub://play/<hub id>` plays it through the same path as Play in the web app, from where
+  the person left off. The id is one percent-encoded path segment, checked like a bridge id. Any other
+  `streamhub://` link opens Home. A link that arrives before sign-in, or while "Who's watching?" is up, waits and
+  then opens (`MainActivity.pendingLink`). The filter is not `BROWSABLE`, so a web page cannot start playback.
+  Try one: `adb shell am start -a android.intent.action.VIEW -d 'streamhub://play/<hub id>'`.
+- **Watch Next.** The person's Continue Watching (Home's `continue_watching` row) is published to the
+  launcher's Watch Next row (`WatchNextPublisher`, `androidx.tvprovider`): at most 10 entries, a title left
+  partway as *Continue* with its position and length, the next episode of a series as *Next*; each opens its
+  `streamhub://play/` link in this build of the app. It is read again when the web app starts for a person and
+  2.5 s after the player closes; entries that left Continue Watching are removed, and one the person took off
+  the row is not put back while it stays there. A sign-out, or a switch to another person or server, clears
+  the row first. TVs on Android 8.0+ only.
+- **Media session.** The native player has a Media3 `MediaSession` while it is open (`SystemSession.kt`):
+  the system's "now playing", Google Assistant and media keys the player's screen does not take see the
+  title, artwork and position; play, pause, seek (±30 s) and stop go through `PlayerViewModel` like the
+  remote's keys, so watch rooms and live buffers behave the same. Released when the player closes.
 
 ### Launch timing
 
@@ -254,7 +293,7 @@ up by reflection (`EXTENSION_RENDERER_MODE_ON`); check FFmpeg's licence for your
 ## Module map
 
 ```
-:app                    MainActivity (WebView shell), shell/ (bridge protocol, ShellBridge, WebView controller,
+:app                    MainActivity (WebView shell), googletv/ (deep links, Watch Next), shell/ (bridge protocol, ShellBridge, WebView controller,
                         native screens: Cannot reach your server, TV settings), PlayerActivity, manifest
 :core:ui                Tokens.kt (generated) · StreamHubTheme/ThemeRepository · buttons, dialogs, DisclaimerGate
 :core:data              DTOs + StreamHubApi · SessionStore (DataStore) · WebSessionTokens/WebTokenBroker (tokens
@@ -375,8 +414,10 @@ The native screens (pairing, the player's overlays, TV settings) use the theme l
 
 ## What is stubbed / known gaps
 
-- Built and unit-tested only (JVM tests; the web side with Playwright against a fake bridge). The shell
-  has not been run on a TV or an emulator yet. What most needs a device: the computed layout width
+- Unit-tested on the JVM (the web side with Playwright against a fake bridge), plus a few on-device
+  tests that CI runs on an Android TV emulator (`app/src/androidTest`: the app opens, reads its decoders,
+  plays an H.264 and an HEVC file to the end). [docs/TV-DEVICE-TESTS.md](../docs/TV-DEVICE-TESTS.md) is
+  the checklist for a real TV. What most needs a device: the computed layout width
   (1920) on the TV's own WebView, D-pad and Select reaching the page, Back on the home screen leaving
   the app, the session seed on first start (new pairing and the upgrade from 1.1.x), and a film played
   for longer than an access token lives (the token request round trip while the player is in front).

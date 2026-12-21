@@ -15,7 +15,7 @@ from app.container import Container
 from app.services.adult import require_adult
 from app.services.auth import Principal
 from app.services.errors import Forbidden, NotFound, PermissionDenied, Unauthorized
-from app.services.network import FORWARDING_HEADERS, client_address, from_home, vouched_for
+from app.services.network import FORWARDING_HEADERS, OVERLAY_NETWORK, client_address, from_home, vouched_for
 from app.services.public_address import with_public
 from app.services.sessions import SessionMeta
 from app.services.visibility import require_watch, reset_watch, set_watch
@@ -73,8 +73,11 @@ def session_meta(request: Request, kind: str | None = None) -> SessionMeta:
     )
 
 
-def at_home(request: HTTPConnection, c: Container) -> bool:
-    """Does this request (or socket) come from the household's own network? See ``from_home``."""
+def at_home(request: HTTPConnection, c: Container, *, overlay: bool = True) -> bool:
+    """Does this request (or socket) come from the household's own network? See ``from_home``.
+
+    ``overlay=False``: an address in Tailscale's range (``OVERLAY_NETWORK``) is away, whatever ``home_networks`` says.
+    """
     # Repeated header lines are one list, as a proxy chain writes them.
     headers = {name: ",".join(request.headers.getlist(name)) for name in FORWARDING_HEADERS}
     return from_home(
@@ -86,7 +89,20 @@ def at_home(request: HTTPConnection, c: Container) -> bool:
             c.public_address if c.app_settings.get("home_public_address") else None,
         ),
         vouched=vouched_for(request.client.port if request.client else None),
+        away="" if overlay else OVERLAY_NETWORK,
     )
+
+
+def bitrate_cap(request: HTTPConnection, c: Container) -> int | None:
+    """The video bit rate (kbit/s) the server holds playback to for where this request comes from: the
+    ``home_max_bitrate_kbps`` setting at home, ``away_max_bitrate_kbps`` elsewhere; ``None`` is no cap.
+
+    Tailscale's range counts as away here unless ``tailscale_is_home`` is on: a phone on Tailscale may
+    be on mobile data. Who may use the server from where (``require_reachable``) is not changed by it.
+    """
+    home = at_home(request, c, overlay=bool(c.app_settings.get("tailscale_is_home")))
+    cap = c.app_settings.get("home_max_bitrate_kbps" if home else "away_max_bitrate_kbps")
+    return cap if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else None
 
 
 def limited(bucket: str) -> Any:

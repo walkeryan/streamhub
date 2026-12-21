@@ -76,4 +76,36 @@ class DirectStreamDataSourceTest {
         assertEquals(listOf("$home/api/v1/stream/t"), up.opened)
         assertEquals(route, DirectStreams.route)
     }
+
+    private val homeTls = "https://192.168.1.10:8788"
+    private val pin = "98883d22a7af199f9b7a71770ae140a150db7addd9a8e1fc57394edcb1798222"
+    private val pinnedRoute = DirectStream(server, homeTls, pin)
+
+    @Test fun `the pinned route is fetched with its own source, segments it names too`() {
+        DirectStreams.route = pinnedRoute
+        val up = Upstream { null }
+        val tls = Upstream { null }
+        val pins = mutableListOf<String>()
+        val source = DirectStreamDataSource(up) { pins += it; tls }
+        source.open(spec("$server/api/v1/stream/t/index.m3u8"))
+        assertEquals("$homeTls/api/v1/stream/t/index.m3u8", source.uri.toString())
+        source.open(spec("$homeTls/api/v1/stream/t/seg/1.ts"))
+        source.open(spec("https://provider.example/live/1.ts"))
+        assertEquals(listOf("$homeTls/api/v1/stream/t/index.m3u8", "$homeTls/api/v1/stream/t/seg/1.ts"), tls.opened)
+        assertEquals(listOf("https://provider.example/live/1.ts"), up.opened)
+        // One pinned source for the route, made for its pin.
+        assertEquals(listOf(pin), pins)
+    }
+
+    @Test fun `a pinned route that fails sends the request to the paired server`() {
+        DirectStreams.route = pinnedRoute
+        val up = Upstream { null }
+        val tls = Upstream { IOException("handshake refused") }
+        val source = DirectStreamDataSource(up) { tls }
+        assertEquals(7, source.open(spec("$homeTls/api/v1/stream/t/seg/2.ts")))
+        assertEquals(listOf("$homeTls/api/v1/stream/t/seg/2.ts"), tls.opened)
+        assertEquals(listOf("$server/api/v1/stream/t/seg/2.ts"), up.opened)
+        assertEquals(1, tls.closed)
+        assertNull(DirectStreams.route)
+    }
 }

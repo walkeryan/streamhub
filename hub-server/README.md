@@ -11,7 +11,7 @@ python3.12 -m venv .venv            # 3.12+ (3.13 tested)
 .venv/bin/pip install -e '.[dev]'
 
 export CONFIG_DIR=$PWD/dev-config   # default /config
-export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged ONCE on first boot
+export ADMIN_PASSWORD=change-me     # optional; otherwise the web UI's setup wizard sets it (a generated one is logged ONCE as a fallback)
 # export TMDB_API_KEY=...           # optional; can also be set via PUT /api/v1/settings/tmdb_key
 
 # demo content without real credentials (M3U fixture + generated 30 h XMLTV guide)
@@ -31,7 +31,7 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 |---|---|---|
 | `CONFIG_DIR` | `/config` | SQLite DB (WAL), secret key, playlists, caches |
 | `SECRET_KEY` | generated → `CONFIG_DIR/secret.key` | derives Fernet / JWT / signing keys; at least 32 characters when set, or the server does not start (`SECRET_KEY_ALLOW_SHORT=true` keeps a shorter one an existing install already encrypted with) |
-| `ADMIN_PASSWORD` | generated | admin profile password on first boot |
+| `ADMIN_PASSWORD` | generated | admin profile password on first boot; when unset, the first-run wizard lets the first person at home choose the owner's name and password (see Behaviour notes) |
 | `TMDB_API_KEY` | – | v3 key or v4 read token |
 | `MDBLIST_API_KEY` | – | critic and audience ratings on the title page (also `PUT /api/v1/settings/mdblist_key`) |
 | `WEB_DIST` | `/app/web-dist` | built web client |
@@ -52,6 +52,8 @@ export ADMIN_PASSWORD=change-me     # optional; otherwise generated and logged O
 | `XAI_API_KEY` | – | turns on generated matchup art (xAI image API); never logged |
 | `MATCHUP_ART_MODEL` | `grok-imagine-image-2.0` | xAI image model for matchup art |
 | `MATCHUP_ART_DAILY_LIMIT` | `100` | matchup art requests per UTC day (about 6 cents each with the default model); `0` turns generation off |
+| `HTTPS_ENABLED` | `true` | the pinned HTTPS home route: the same app over TLS with a self-signed certificate made once in `CONFIG_DIR/tls`, reported to signed-in clients by `GET /connections` (`https_port`, `cert_sha256`) |
+| `HTTPS_HOST` / `HTTPS_PORT` | `0.0.0.0` / `8788` | where that route listens; a port already in use logs a warning and leaves the route off |
 
 Migrations run automatically at startup (`alembic upgrade head`). Manual: `.venv/bin/alembic upgrade head`
 (uses `sqlalchemy.url` from `alembic.ini`, override with `-x` or edit for your DB path).
@@ -79,6 +81,19 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
 `app/adapters/__init__.py`.
 
 ## Behaviour notes
+
+- **First-run setup.** On a fresh install without `ADMIN_PASSWORD` (and without `GOOGLE_AUTH_REQUIRED` or the legacy
+  owner-PIN mode, `CONTENT_POLICY_ENABLED`),
+  first boot creates the admin profile with a generated password, logs it once, and opens setup.
+  `GET /api/v1/setup` (no sign-in) answers `{required, allowed_here}`. While setup is open,
+  `POST /api/v1/setup/admin {name, password}` names the owner, sets their password (the same rules as
+  everywhere: 10+ characters, not a common one) and answers the owner's session. It is accepted only from a
+  home-network client address, judged exactly as profile sign-in judges it (`X-Forwarded-For` counts only from
+  `FORWARDED_ALLOW_IPS`), and only once: the open marker is deleted in the same statement that claims it, so of
+  two racing requests one wins and the other gets `409 setup_closed`. Setup also closes for good when anyone
+  signs in by any route (the logged password, Google's bootstrap address); restarts never reopen it, and
+  existing installs never see it. `GET /api/v1/setup/public-address` (`system.manage`) is the wizard's
+  look-up of the household's internet address; the `home_public_address` setting still switches its use.
 
 - **Ids**: `tmdb:movie:603`, `tmdb:tv:1399`, `lib:<source>:<ext>`, `ch:<source>:<ext>`, `prog:<n>`. Xtream panels
   number movies and series independently, so their series, seasons and episodes use `s:<id>`, `s:<id>:s<n>` and
@@ -178,6 +193,32 @@ capabilities. Adding a source type = new adapter package + one `registry.registe
   they were issued to: `/stream/{token}…` checks the grant's user (from the validation the grant guard already
   caches, so no lookup per segment), and artwork URLs signed for a user without `remote.access` are marked home-only
   and never publicly cacheable. See "Deploying behind a reverse proxy or tunnel" below.
+- **Home and away bit rate caps** (`api/deps.py::bitrate_cap`, `services/media_info.py::within_cap`): Settings
+  `home_max_bitrate_kbps` and `away_max_bitrate_kbps` (kbit/s, 1400 to 80000; null, the default, is no cap). For a
+  request from home or from elsewhere, `POST /playback/resolve` lowers `max_height` to the tallest quality whose rate
+  fits under that cap and a TV's `max_bitrate_kbps` to the cap, never raising either; a file this server opens whose
+  bit rate is over the cap is transcoded, and every transcode is held to the cap. A TV playing the file itself, a
+  channel and a room are not capped. Home is `home_networks` (and `home_public_address`), except that Tailscale's
+  `100.64.0.0/10` is away for the caps unless `tailscale_is_home` is on: a phone on Tailscale may be on mobile data.
+  Who may use the server from where (`remote.access`) is not changed by it.
+- **Admin dashboard** (`services/dashboard.py`, `GET /api/v1/system/dashboard`, `system.manage`; the web app's
+  Dashboard page asks every 5 s while it is open): a snapshot of what the hub already keeps, nothing stored for it.
+  - *Sessions*: every stream the per-user limit counts (activity in the last 30 s; see `services/streams.py`), with
+    the user, profile and signed-in device, the title (left out, with its id, for adult titles), the source, and how
+    it is delivered: `direct` (the player fetches from the source; the hub only hears its progress reports),
+    `proxy` (through the hub as it is) or `hls` (converted here: `video` is `copy` for a remux, `transcode` with the
+    height and rate the encode is held to, or `canvas`). The address is the one playback was resolved from, with
+    whether `home_networks` (and the household's public address, when that setting is on) count it as home. A
+    hand-off to another app is listed for ten minutes after it was opened (`mode: handoff`); it is no stream and
+    counts against no limit. Recordings in progress are not listed (the Recordings screen has them).
+  - *Sources*: each source but streaming services, with its status, last successful sync, the next scheduled one,
+    the last catalog and guide runs from `sync_run` (14 days kept) and how many failed in a row, and the upstream
+    connections the hub holds on it now against `max_connections`.
+  - *Errors*: the last 200 `WARNING`+ records since the server started, newest first, held in memory by a logging
+    handler (`infra/logging.py::RecentErrors`). Each passes the same redaction as the log, plus a pass for a value
+    written after a secret's name (`token=…`, `"password": "…"`, `Bearer …`); messages are cut at 500 characters and
+    a record repeated straight after itself is counted instead of listed again. The first boot's generated admin
+    password (`streamhub.bootstrap`) never reaches it. A restart empties it.
 - **TV app release**: `GET /api/v1/app/tv` (no sign-in) answers from `tv-release.json` in `WEB_DIST/downloads/`, next
   to the APK, which is served at `/downloads/<file>`. See "TV app release manifest" below. No manifest, or an invalid
   one, is a 404, which the TV app reads as "no update service".
@@ -267,10 +308,33 @@ refuses anyone.
 - If the tunnel connector runs on the same host, its address is typically loopback or the container gateway; list
   that address, not the tunnel's public one.
 - `home_networks` (Settings) says which client addresses count as home. An overlay network's range is in the
-  defaults (`100.64.0.0/10`); remove it there if devices on the overlay should count as remote.
+  defaults (`100.64.0.0/10`); remove it there if devices on the overlay should count as remote. For the away bit
+  rate cap that range is remote anyway unless "Count Tailscale as home" (`tailscale_is_home`) is on. A device that
+  reaches the server's home address through a Tailscale subnet router arrives from the router's home address, and is
+  home.
 
-To check: sign in as a user without `remote.access` from outside; every call but `GET /auth/me` should answer 403
-`remote_access_denied`, and that user's row in the session list should show the outside address.
+**Check it from Settings, Remote access.** Enter the address you open StreamHub at from outside (the `public_url`
+setting) and press Check. `POST /api/v1/settings/remote_access/check` (`system.manage`, `services/remote_check.py`) has
+the hub ask itself through that address, and nowhere else, everything a player away from home depends on, and answers
+each with `ok`, `warning`, `problem` or `skipped`, what it found and the fix:
+
+| check | what it asks |
+|---|---|
+| `public_url` | an address is set, and it is `https://` (unset: the https address the administrator's browser is using is offered) |
+| `reachable` | `GET /api/v1/health` answers there within 5 s, without a redirect, and it is this hub: a probe carrying a one-time nonce the hub made arrives at `/api/v1/remote_access/probe/{nonce}`. A warning when it came back from a home address (the public name resolves to the proxy at home, so this proves nothing about the outside) |
+| `client_address` | the probe came through a proxy listed in `FORWARDED_ALLOW_IPS` that named the client in `X-Forwarded-For`, so client addresses and `remote.access` are real |
+| `https` | the proxy sent `X-Forwarded-Proto: https` |
+| `trusted_proxies` | `FORWARDED_ALLOW_IPS` is not `*` |
+| `websocket` | a WebSocket upgrade to `/api/v1/remote_access/probe/{nonce}/ws` gets through (watch rooms need it) |
+| `throughput` | an 8 MB test download (`/api/v1/remote_access/probe/{nonce}/payload`, served once a check) comes back whole, unbuffered and in at most 20 s; the rough Mbps is in the answer. StreamHub puts no cap on it: the limit is the home connection's upload speed |
+| `overlay` | whether `100.64.0.0/10` (Tailscale, Headscale, NetBird) counts as home |
+
+The probe routes need no sign-in, answer only the running check's nonce and are rate limited; one check runs at a time.
+Settings, Remote access also has copy-paste configuration for Caddy, nginx, Traefik and Cloudflare Tunnel. The check
+runs from the hub, so it cannot stand in for a device that is really outside: if it warns that the way back was
+through home, open the address on a phone with Wi-Fi off. By hand: sign in as a user without `remote.access` from
+outside; every call but `GET /auth/me` should answer 403 `remote_access_denied`, and that user's row in the session
+list should show the outside address.
 
 ## TV app release manifest
 

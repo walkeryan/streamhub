@@ -2,6 +2,7 @@ import { forwardRef, useImperativeHandle, useRef, type CSSProperties, type Keybo
 import { FocusContext, useFocusable } from '@noriginmedia/norigin-spatial-navigation-react'
 import type { FocusableComponentLayout } from '@noriginmedia/norigin-spatial-navigation-core'
 import { cn } from '../lib/util'
+import { pointerFine } from '../lib/layout'
 import { setFocus } from './spatial'
 import { useTextEntry } from './textEntry'
 
@@ -53,7 +54,7 @@ function showPageTop(el: HTMLElement): void {
   if (el.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight - below) window.scrollTo({ top: 0 })
 }
 
-/** Click, Enter and D-pad OK route to onEnter. Actual mouse movement changes focus;
+/** Click, Enter and D-pad OK route to onEnter. Actual mouse movement changes focus (not with a desktop mouse, lib/layout.ts);
  * overlay removal beneath a stationary cursor must not steal restored D-pad focus. */
 export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Focusable(p, outer) {
   const onEnterRef = useRef(p.onEnter)
@@ -129,7 +130,9 @@ export const Focusable = forwardRef<FocusableHandle, FocusableProps>(function Fo
         if ((ref.current as HTMLElement | null)?.isConnected && !disabledRef.current) onEnterRef.current?.()
       }}
       onPointerMove={(e) => {
-        if (e.pointerType !== 'mouse') return
+        // A desktop mouse points without moving focus: the row stays put under it, and the keys carry on from
+        // where they were. Hover is drawn by CSS (core.css). A mouse on the TV setup still moves focus.
+        if (e.pointerType !== 'mouse' || pointerFine()) return
         const previous = pointerPosition.current
         pointerPosition.current = {x:e.clientX,y:e.clientY}
         // Absolute moves may report movementX/Y=0 (including the first hover).

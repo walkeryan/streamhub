@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, quote_plus
 
+from app.adapters.language.data import LANG_NAMES
 from app.adapters.language.inferrer import normalise_code
 from app.domain.entities import (
     IPTV_SOURCE_TYPES,
@@ -46,7 +47,7 @@ from app.domain.ports import (
 )
 from app.infra.crypto import Crypto
 from app.infra.models import Channel, Profile, Source, Title
-from app.services import ids
+from app.services import device_fit, ids
 from app.services.audio_selection import (
     audio_info,
     default_track,
@@ -58,17 +59,17 @@ from app.services.audio_selection import (
 from app.services.availability import AvailabilityService
 from app.services.catalog import CatalogService
 from app.services.channels import ChannelService
-from app.services.context import absolute
+from app.services.context import absolute, playback_cap_kbps
 from app.services.editions import edition_info, safe_position
 from app.services.episode_nav import EpisodeNavigator
 from app.services.errors import BadGateway, Conflict, Forbidden, NotFound, ServiceError
 from app.services.event_slots import display_name
-from app.services.media_info import capped_height, media_info, tv_quality
+from app.services.media_info import capped_height, held_to_cap, media_info, tv_quality
 from app.services.media_probe import cached_probe
 from app.services.rewind import archive_request, archive_window
 from app.services.settings_service import SettingsService
 from app.services.sources import SourceService
-from app.services.streams import requested_ref
+from app.services.streams import Delivery, requested_ref
 from app.services.tiles import hub_id_for_title, row_to_channel, row_to_item
 from app.services.user_state import ProgressService
 from app.services.video_quality import quality_of
@@ -128,6 +129,16 @@ class StreamGrant:
     max_kbps: int | None = None
     hevc: str | None = None
     audio_track: int | None = None
+    # A TV's converted form of a file with several audio tracks: every track, each as (language, name),
+    # offered as alternative audio in the playlist (``audio_track`` is the one it starts with).
+    audio_renditions: list[list[str]] | None = None
+    # With them, each text subtitle as [its number among the file's subtitles, language, name, forced].
+    subtitle_renditions: list[list[Any]] | None = None
+    # How each of the file's audio tracks goes in (``device_fit.converted_sound``); absent: stereo AAC.
+    audio_out: list[str] | None = None
+    # A picture subtitle drawn into the converted picture: its number among the file's subtitles.
+    burn_subtitle: int | None = None
+    burn_hdr: bool = False  # the picture stays HDR (HEVC with the source's colours): dim the subtitle
     start_s: int = 0
     # The descriptor gave the client the film's length, so it can tell a stream that stopped short
     # from one that ended, and carry on from there (what a parked session relies on).
@@ -169,6 +180,90 @@ class WebVod:
     hdr: bool = False
     deep: bool = False
     dolby_only: bool = False
+    # Every audio track goes into the stream as an alternative (a TV's converted form; ``rendition_names``),
+    # and every text subtitle beside it (``subtitle_names``).
+    renditions: bool = False
+    subtitles: list[dict[str, Any]] = field(default_factory=list)
+    # A TV's converted form: surround kept or encoded as surround (``device_fit.converted_sound``).
+    sound: list[str] = field(default_factory=list)
+    # A TV's converted form only: the picture subtitles it can draw into the picture, and the one it draws.
+    picture_subtitles: list[list[Any]] = field(default_factory=list)
+    burn_subtitle: int | None = None
+
+
+def _language_name(code: str) -> str | None:
+    """A language's name for a track label; none for "und", whose name ("Unknown") says nothing."""
+    return None if code == "und" else LANG_NAMES.get(code)
+
+
+def rendition_names(tracks: list[dict[str, Any]]) -> list[list[str]]:
+    """Each audio track as (language, the name a player shows): its own title, else its language."""
+    out: list[list[str]] = []
+    for i, track in enumerate(tracks[:MAX_RENDITIONS]):
+        language = str(track.get("language") or "und")
+        title = str(track.get("title") or "").strip()[:40]
+        name = title or _language_name(language) or f"Track {i + 1}"
+        out.append([language, name])
+    return out
+
+
+# Subtitles that are text, which a converted stream can carry as WebVTT. Pictures (PGS, VobSub) cannot.
+TEXT_SUBTITLES = frozenset({"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"})
+
+
+def subtitle_names(subtitles: list[dict[str, Any]]) -> list[list[Any]]:
+    """Each text subtitle of a file as [its number among the file's subtitles, language, name, forced]."""
+    out: list[list[Any]] = []
+    for i, sub in enumerate(subtitles):
+        if str(sub.get("codec") or "").lower() not in TEXT_SUBTITLES:
+            continue
+        language = str(sub.get("language") or "und")
+        name = str(sub.get("title") or "").strip()[:40] or _language_name(language) or f"Subtitles {len(out) + 1}"
+        out.append([i, language, name, bool(sub.get("forced"))])
+        if len(out) >= MAX_RENDITIONS:
+            break
+    return out
+
+
+# Subtitles that are pictures (Blu-ray PGS, DVD VobSub, DVB, DivX XSUB). A converted stream cannot send them
+# beside the picture, so it draws the one the viewer picks into the picture itself (``burn_subtitle``).
+PICTURE_SUBTITLES = frozenset({"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "xsub"})
+
+
+def picture_subtitle_names(subtitles: list[dict[str, Any]]) -> list[list[Any]]:
+    """Each picture subtitle of a file as [its number among the file's subtitles, language, name, forced]."""
+    out: list[list[Any]] = []
+    for i, sub in enumerate(subtitles):
+        if str(sub.get("codec") or "").lower() not in PICTURE_SUBTITLES:
+            continue
+        language = str(sub.get("language") or "und")
+        name = str(sub.get("title") or "").strip()[:40] or _language_name(language) or f"Subtitles {i + 1}"
+        out.append([i, language, name, bool(sub.get("forced"))])
+        if len(out) >= MAX_RENDITIONS:
+            break
+    return out
+
+
+def _subtitle_renditions(raw: Any) -> list[list[Any]] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    return [
+        [int(r[0]), str(r[1]), str(r[2]), bool(r[3])]
+        for r in raw
+        if isinstance(r, list) and len(r) == 4 and isinstance(r[0], int)
+    ]
+
+
+def _sound(raw: Any) -> list[str] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    return [r if isinstance(r, str) else "" for r in raw]
+
+
+def _renditions(raw: Any) -> list[list[str]] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    return [[str(r[0]), str(r[1])] for r in raw if isinstance(r, list) and len(r) == 2]
 
 
 @dataclass(slots=True)
@@ -197,6 +292,10 @@ def vod_start_s(position_ms: int | None, duration_ms: int | None) -> int:
     """Where a restart-at-offset session starts for a position: on the ``VOD_START_STEP_S`` grid."""
     start_s = max(0, int(position_ms or 0)) // 1000 // VOD_START_STEP_S * VOD_START_STEP_S
     return 0 if duration_ms and start_s * 1000 >= duration_ms else start_s
+
+
+# A converted stream carries at most this many audio tracks (each is encoded): more is not a film.
+MAX_RENDITIONS = 12
 
 
 class StreamTokens:
@@ -243,6 +342,11 @@ class StreamTokens:
                 "mb": grant.max_kbps,
                 "hv": grant.hevc,
                 "atr": grant.audio_track,
+                "ar": grant.audio_renditions,
+                "sr": grant.subtitle_renditions,
+                "ao": grant.audio_out,
+                "bs": grant.burn_subtitle,
+                "bh": grant.burn_hdr,
                 "ss": grant.start_s,
                 "lk": grant.length_known,
                 "ti": grant.title,
@@ -289,6 +393,11 @@ class StreamTokens:
             max_kbps=d.get("mb"),
             hevc=d.get("hv"),
             audio_track=d.get("atr"),
+            audio_renditions=_renditions(d.get("ar")),
+            subtitle_renditions=_subtitle_renditions(d.get("sr")),
+            audio_out=_sound(d.get("ao")),
+            burn_subtitle=d.get("bs") if isinstance(d.get("bs"), int) else None,
+            burn_hdr=bool(d.get("bh")),
             start_s=int(d.get("ss") or 0),
             length_known=bool(d.get("lk")),
             title=d.get("ti"),
@@ -490,6 +599,7 @@ class PlaybackResolver:
         kind: str | None,
         client: str,
         src: Any = None,
+        delivery: Delivery | None = None,
     ) -> None:
         if self.streams is not None and principal is not None and principal.user_id:
             self.streams.admit(
@@ -504,6 +614,7 @@ class PlaybackResolver:
                 iptv=src is not None and is_iptv(src),
                 source_id=src.id if src is not None else None,
                 iptv_limit=principal.limits.max_iptv_streams,
+                delivery=delivery,
             )
 
     def _governed(self) -> bool:
@@ -536,12 +647,18 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
+        device_audio: list[str] | None = None,
+        burn_subtitle: int | None = None,
     ) -> dict[str, Any]:
         """``max_height`` caps the quality of a film this server converts for a browser (see
         ``capped_height``), or for a TV that asked for the converted form of a selected file
         (``android_tv_compatible``). It is not for a TV playing the file itself, nor for a room, whose
         members share one stream or are steered together; a channel is delivered as it is.
-        ``max_bitrate_kbps`` and ``video_hevc`` belong to that TV form alone (``tv_quality``)."""
+        ``max_bitrate_kbps``, ``video_hevc`` and ``screen_hdr`` (whether the TV's screen shows HDR, ``None``
+        when it did not say) belong to that TV form alone (``tv_quality``), as does ``device_audio`` (the
+        sound the TV plays, for its surround: ``device_fit.converted_sound``) and ``burn_subtitle`` (a
+        picture subtitle drawn into the picture: ``picture_subtitle_names``)."""
         if rewind_at is not None and (catchup_programme_id or not hub_id.startswith("ch:")):
             raise ServiceError("Rewind requires a channel and cannot be combined with programme catch-up.")
         requested_ref.set(catchup_programme_id or hub_id)
@@ -565,7 +682,7 @@ class PlaybackResolver:
         if not web or room is not None:
             max_height = None
         if not compatible:
-            max_bitrate_kbps = video_hevc = None
+            max_bitrate_kbps = video_hevc = screen_hdr = device_audio = burn_subtitle = None
             if max_height == 2160:
                 max_height = None  # a browser is sent 1080p at most
         if hub_id.startswith("rec:"):
@@ -630,6 +747,9 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
+                device_audio=device_audio,
+                burn_subtitle=burn_subtitle,
             )
         if h.scheme == "tmdb" and h.a in ("movie", "tv") and h.b.isdigit():
             return await self._resolve_tmdb(
@@ -649,8 +769,22 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
+                device_audio=device_audio,
+                burn_subtitle=burn_subtitle,
             )
         raise NotFound("unknown id")
+
+    async def device_gaps(self, variant_id: str, device: dict[str, Any]) -> list[str]:
+        """What of a selected library file a TV cannot play, by what it says it decodes (``device_fit``)."""
+        try:
+            h = ids.parse(variant_id)
+        except ValueError:
+            return []
+        if h.scheme != "lib":
+            return []
+        row = await self._catalog.title_row(h.a, h.b)
+        return device_fit.gaps(row.extra, device) if row is not None else []
 
     # ------------------------------------------------------------------ media probe
     def _probe_applies(self, src: Source, target: StreamTarget) -> bool:
@@ -1242,6 +1376,9 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
+        device_audio: list[str] | None = None,
+        burn_subtitle: int | None = None,
     ) -> dict[str, Any]:
         await self._require_content(profile_id, ids.lib_id(row.source_id, row.ext_id))
         await self._require_slot()
@@ -1284,9 +1421,9 @@ class PlaybackResolver:
             if not can_retry:
                 raise Conflict("Compatible playback is unavailable for this file.", code="compatible_unavailable")
             # A direct decoder already rejected this file, or the viewer asked for another quality.
-            # Even an H.264 input may have an unsupported profile or level, so emit a fresh stream
-            # with AAC audio: the quality the viewer chose when there is one, else H.264 at 1080p
-            # at most (``tv_quality`` says which codec, size and rate).
+            # Even an H.264 input may have an unsupported profile or level, so emit a fresh stream: the
+            # quality the viewer chose when there is one, else H.264 at 1080p at most (``tv_quality`` says
+            # which codec, size and rate), with stereo AAC, or the surround the TV plays (``converted_sound``).
             vod = await self._web_vod(
                 profile_id, row, src, target, audio_track, start_position_ms, max_height=max_height or 1080
             )
@@ -1300,9 +1437,22 @@ class PlaybackResolver:
                 hdr=vod.hdr,
                 deep=vod.deep,
                 dolby_only=vod.dolby_only,
+                screen_hdr=screen_hdr,
             )
+            vod.max_kbps = held_to_cap(vod.max_height, vod.max_kbps, playback_cap_kbps.get())
             if audio_track is not None:
                 vod.audio_track = audio_track
+            # Every language the file has, not only the one it starts in, and its text subtitles: the TV
+            # switches among them itself, as it does in the file.
+            vod.renditions = bool(vod.tracks) and (len(vod.tracks) > 1 or bool(subtitle_names(vod.subtitles)))
+            vod.sound = device_fit.converted_sound(vod.tracks, device_audio)
+            # Picture subtitles cannot travel beside the stream, so the TV is told which there are and may
+            # ask for one drawn into the picture.
+            vod.picture_subtitles = picture_subtitle_names(vod.subtitles)
+            if burn_subtitle is not None:
+                if burn_subtitle not in {n for n, *_ in vod.picture_subtitles}:
+                    raise ServiceError("That subtitle cannot be shown on this stream.", code="subtitle_unavailable")
+                vod.burn_subtitle = burn_subtitle
             client = "android_tv"
         elif room is not None and self._room_shares(src, target):
             # One session for every member, whatever their client: planned as for a browser, opened
@@ -1650,7 +1800,9 @@ class PlaybackResolver:
         """A probed (or unprobeable) file as a browser gets it: audio track, video plan, start offset.
 
         A quality cap below the source's height makes it a transcode whatever the browser could have
-        decoded; a source that is no taller, or whose height is unknown, is planned as without one."""
+        decoded; a source that is no taller, or whose height is unknown, is planned as without one.
+        So does a file whose bit rate is over the server's cap for where the request comes from
+        (``playback_cap_kbps``), and any transcode is then held to that cap."""
         tracks = probe_tracks({"probe": probe}) if probe else []
         if audio_track is not None and probe is not None and audio_track >= len(tracks):
             raise ServiceError("This file has no such audio track.", code="audio_track_invalid")
@@ -1672,13 +1824,17 @@ class PlaybackResolver:
             or (video.get("codec") == "hevc" and "10" in str(video.get("pix_fmt")))
         )
         hdr = video.get("transfer") in ("smpte2084", "arib-std-b67")
+        limit = playback_cap_kbps.get()
+        bit_rate = probe.get("bit_rate") if probe else None
+        over = limit is not None and isinstance(bit_rate, int) and bit_rate > limit * 1000
+        plan = "transcode" if cap or color_convert or over else web_vod_plan(probe, selected)
         return WebVod(
             hdr=hdr,
             # "yuv420p10le", "p010le" and the like: more than 8 bits a sample.
             deep=hdr or bool(re.search(r"p0?1[02](le|be)?$", str(video.get("pix_fmt") or ""))),
             dolby_only=bool(video.get("dolby_vision")) and not hdr,
             color_convert=color_convert,
-            video="transcode" if cap or color_convert else web_vod_plan(probe, selected),
+            video=plan,
             codec=video.get("codec"),
             width=video.get("width"),
             tracks=tracks,
@@ -1687,6 +1843,8 @@ class PlaybackResolver:
             duration_ms=duration_ms,
             height=video.get("height") if isinstance(video.get("height"), int) else None,
             max_height=cap,
+            subtitles=[s for s in (probe or {}).get("subtitles") or [] if isinstance(s, dict)],
+            max_kbps=held_to_cap(cap, None, limit) if plan == "transcode" else None,
         )
 
     # ------------------------------------------------------------------ recordings
@@ -1727,7 +1885,14 @@ class PlaybackResolver:
         mode = PlaybackMode.HLS if plan is not None else PlaybackMode.PROXY
         device = client if client == "android_tv" else "web"
         title = row.title[:80]
-        self._admit(principal, profile_id, hub_id, title, "recording", device)
+        delivery = Delivery.plan(
+            mode.value,
+            video=plan.video if plan else None,
+            codec=plan.codec if plan else None,
+            source_height=plan.height if plan else None,
+            max_height=plan.max_height if plan else None,
+        )
+        self._admit(principal, profile_id, hub_id, title, "recording", device, delivery=delivery)
         token = self.tokens.issue(
             StreamGrant(
                 profile_id=profile_id,
@@ -1771,6 +1936,11 @@ class PlaybackResolver:
             "audio_tracks": vod.tracks if vod is not None else [],
             "audio_track": plan.audio_track if plan else None,
             "start_position_ms": plan.start_s * 1000 if plan else None,
+            "picture_subtitles": [
+                {"number": n, "language": lang, "name": name, "forced": forced}
+                for n, lang, name, forced in (plan.picture_subtitles if plan else [])
+            ],
+            "burned_subtitle": plan.burn_subtitle if plan else None,
             "media_info": media_info(
                 source_name=row.channel_name or None,
                 probe=probe,
@@ -1853,6 +2023,9 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
+        device_audio: list[str] | None = None,
+        burn_subtitle: int | None = None,
     ) -> dict[str, Any]:
         sources, meta, badges, matches = await self._tmdb_matches(media_type, tmdb_id)
         if matches and (not source_id or any(m.source_id == source_id for m in matches)):
@@ -1882,6 +2055,9 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
+                device_audio=device_audio,
+                burn_subtitle=burn_subtitle,
             )
         if not variant_id and not source_id and await self._progress.source_preference(profile_id, hub_id):
             raise Conflict(
@@ -2024,7 +2200,18 @@ class PlaybackResolver:
         # Adult rows stay out of everything nobody asked for by id, a busy answer included.
         shown = None if private else title[:80]
         device = client if client == "android_tv" else "web"
-        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device, src)
+        delivery = Delivery.plan(
+            mode.value,
+            video=plan.video if plan else "canvas" if canvas else None,
+            codec=plan.codec if plan else None,
+            source_height=plan.height if plan else None,
+            max_height=plan.max_height if plan else canvas_height,
+            max_kbps=plan.max_kbps if plan else None,
+            hevc=plan.hevc if plan else None,
+            live_transcode=transcode and plan is None and not canvas and mode == PlaybackMode.HLS,
+            source_id=src.id,
+        )
+        self._admit(principal, profile_id, policy_ref or hub_id, shown, kind, device, src, delivery)
         if mode in (PlaybackMode.PROXY, PlaybackMode.HLS):
             token = self.tokens.issue(
                 StreamGrant(
@@ -2052,6 +2239,13 @@ class PlaybackResolver:
                     max_kbps=plan.max_kbps if plan else None,
                     hevc=plan.hevc if plan else None,
                     audio_track=plan.audio_track if plan else None,
+                    audio_renditions=rendition_names(plan.tracks) if plan and plan.renditions else None,
+                    subtitle_renditions=(subtitle_names(plan.subtitles) or None) if plan and plan.renditions else None,
+                    audio_out=(plan.sound or None) if plan else None,
+                    burn_subtitle=plan.burn_subtitle if plan else None,
+                    burn_hdr=bool(
+                        plan and plan.burn_subtitle is not None and plan.hevc and plan.hdr and not plan.color_convert
+                    ),
                     start_s=plan.start_s if plan else 0,
                     length_known=bool(plan and plan.duration_ms),
                     title=shown,
@@ -2081,6 +2275,12 @@ class PlaybackResolver:
             "audio_tracks": vod.tracks if vod is not None else [],
             "audio_track": plan.audio_track if plan else None,
             "start_position_ms": plan.start_s * 1000 if plan else None,
+            # As on the title's own resolve: a source pick (variant_id) plays the same converted form.
+            "picture_subtitles": [
+                {"number": n, "language": lang, "name": name, "forced": forced}
+                for n, lang, name, forced in (plan.picture_subtitles if plan else [])
+            ],
+            "burned_subtitle": plan.burn_subtitle if plan else None,
             "media_info": media_info(
                 source_name=src.name,
                 probe=probe,
