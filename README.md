@@ -15,6 +15,16 @@ A self-hosted, unified streaming hub. One Docker container serves the API and th
 - **Profiles:** favorites, progress, theme, language filters and parental PIN are per profile.
 - **Hardware transcoding:** optional VA-API (`/dev/dri`) for remux and transcode through the built-in stream proxy.
 
+## What only StreamHub does
+
+Plex, Jellyfin and Emby each do part of this. StreamHub puts it together in one place you run yourself:
+
+- **One library across everything:** your Plex and Jellyfin servers and your IPTV channels show up as one catalog, with one Continue Watching, one search and one guide. A title that lives in two places shows once, with its versions side by side.
+- **Live TV with nothing extra to pay for:** guide, catch-up where the source has it, DVR, rewind and sports, from the playlists and guides you already have.
+- **Requests built in:** a viewer asks for a missing title from the title page; you approve it, your request manager fetches it, and the viewer is told when it can be played.
+- **Watch together on every client:** a watch room keeps the web app, phones and the TV on one clock, so everyone pauses and seeks together.
+- **No cloud of its own:** StreamHub has no account service of its own. Clients only talk to your server, and your server talks straight to your Plex and Jellyfin servers and your providers. When an outside service such as plex.tv is down, StreamHub still plays your local media (signing in with a Plex account the first time still needs plex.tv).
+
 ## Screenshots
 
 <!-- Replace with screenshots once the UI is stable. -->
