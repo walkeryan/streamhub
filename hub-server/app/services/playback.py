@@ -46,7 +46,7 @@ from app.domain.ports import (
 )
 from app.infra.crypto import Crypto
 from app.infra.models import Channel, Profile, Source, Title
-from app.services import ids
+from app.services import device_fit, ids
 from app.services.audio_selection import (
     audio_info,
     default_track,
@@ -536,12 +536,14 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
     ) -> dict[str, Any]:
         """``max_height`` caps the quality of a film this server converts for a browser (see
         ``capped_height``), or for a TV that asked for the converted form of a selected file
         (``android_tv_compatible``). It is not for a TV playing the file itself, nor for a room, whose
         members share one stream or are steered together; a channel is delivered as it is.
-        ``max_bitrate_kbps`` and ``video_hevc`` belong to that TV form alone (``tv_quality``)."""
+        ``max_bitrate_kbps``, ``video_hevc`` and ``screen_hdr`` (whether the TV's screen shows HDR, ``None``
+        when it did not say) belong to that TV form alone (``tv_quality``)."""
         if rewind_at is not None and (catchup_programme_id or not hub_id.startswith("ch:")):
             raise ServiceError("Rewind requires a channel and cannot be combined with programme catch-up.")
         requested_ref.set(catchup_programme_id or hub_id)
@@ -565,7 +567,7 @@ class PlaybackResolver:
         if not web or room is not None:
             max_height = None
         if not compatible:
-            max_bitrate_kbps = video_hevc = None
+            max_bitrate_kbps = video_hevc = screen_hdr = None
             if max_height == 2160:
                 max_height = None  # a browser is sent 1080p at most
         if hub_id.startswith("rec:"):
@@ -630,6 +632,7 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
             )
         if h.scheme == "tmdb" and h.a in ("movie", "tv") and h.b.isdigit():
             return await self._resolve_tmdb(
@@ -649,8 +652,20 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
             )
         raise NotFound("unknown id")
+
+    async def device_gaps(self, variant_id: str, device: dict[str, Any]) -> list[str]:
+        """What of a selected library file a TV cannot play, by what it says it decodes (``device_fit``)."""
+        try:
+            h = ids.parse(variant_id)
+        except ValueError:
+            return []
+        if h.scheme != "lib":
+            return []
+        row = await self._catalog.title_row(h.a, h.b)
+        return device_fit.gaps(row.extra, device) if row is not None else []
 
     # ------------------------------------------------------------------ media probe
     def _probe_applies(self, src: Source, target: StreamTarget) -> bool:
@@ -1242,6 +1257,7 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
     ) -> dict[str, Any]:
         await self._require_content(profile_id, ids.lib_id(row.source_id, row.ext_id))
         await self._require_slot()
@@ -1300,6 +1316,7 @@ class PlaybackResolver:
                 hdr=vod.hdr,
                 deep=vod.deep,
                 dolby_only=vod.dolby_only,
+                screen_hdr=screen_hdr,
             )
             if audio_track is not None:
                 vod.audio_track = audio_track
@@ -1853,6 +1870,7 @@ class PlaybackResolver:
         preview_only: bool = False,
         max_bitrate_kbps: int | None = None,
         video_hevc: str | None = None,
+        screen_hdr: bool | None = None,
     ) -> dict[str, Any]:
         sources, meta, badges, matches = await self._tmdb_matches(media_type, tmdb_id)
         if matches and (not source_id or any(m.source_id == source_id for m in matches)):
@@ -1882,6 +1900,7 @@ class PlaybackResolver:
                 preview_only=preview_only,
                 max_bitrate_kbps=max_bitrate_kbps,
                 video_hevc=video_hevc,
+                screen_hdr=screen_hdr,
             )
         if not variant_id and not source_id and await self._progress.source_preference(profile_id, hub_id):
             raise Conflict(

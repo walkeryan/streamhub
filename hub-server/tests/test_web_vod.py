@@ -736,3 +736,41 @@ async def test_canvas_http_segment_uses_the_viewers_grant(
     revoked = await api.client.get(segment)
     assert revoked.status_code == 403 and b"streamhub.canvas.v2" not in revoked.content
     await api.c.proxy.shutdown()
+
+
+async def test_a_tv_that_says_what_it_decodes_is_told_what_of_the_file_it_cannot_play(api: Api) -> None:
+    await api.accept_disclaimer()
+    key = "lib:library:8"
+    stored = {
+        "video": {"codec": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le", "dolby_vision": True},
+        "audio": [{"index": 0, "language": "eng", "codec": "dts", "channels": 6, "title": None, "default": True}],
+        "container": "matroska,webm",
+        "probed_at": datetime.now(UTC).isoformat(),
+    }
+    async with api.c.db.session() as session:
+        config = api.c.crypto.encrypt_json({"server_url": MANAGER, "token": "fixture"})
+        session.add(Source(id="library", type="plex", name="Library", config_enc=config))
+        session.add(
+            Title(
+                source_id="library",
+                ext_id="8",
+                kind="movie",
+                title="The Lighthouse",
+                extra={"part_key": "/library/parts/8/file.mkv", "container": "mkv", "probe": stored},
+            )
+        )
+        await session.commit()
+    fake = api.c.playback.probe = FakeProbe(None)
+    device = {"video_codecs": ["h264", "hevc"], "hevc_main10": True, "audio_codecs": ["aac", "ac3", "eac3"]}
+    request = {"id": key, "client": "android_tv", "variant_id": key, "source_id": "library"}
+    told = (await api.post("/playback/resolve", json={**request, "device": device})).json()
+    # A Dolby Vision-only picture and DTS sound: the converted form, before the TV tries the file.
+    assert told["device_gaps"] == ["dolby_vision", "audio"] and told["tv_compatible_available"]
+    assert told["mode"] in ("direct", "proxy") and not fake.calls
+    able = {**device, "video_codecs": ["h264", "hevc", "dolby_vision"], "audio_codecs": ["aac", "dts"]}
+    assert (await api.post("/playback/resolve", json={**request, "device": able})).json()["device_gaps"] == []
+    # A TV that says nothing is told nothing; the converted form itself has no gaps to report.
+    assert (await api.post("/playback/resolve", json=request)).json()["device_gaps"] == []
+    converted = await api.post("/playback/resolve", json={**request, "device": device, "prefer_hls": True})
+    assert converted.status_code == 200, converted.text
+    assert converted.json()["mode"] == "hls" and converted.json()["device_gaps"] == []

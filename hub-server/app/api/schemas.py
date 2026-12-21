@@ -736,6 +736,23 @@ class SearchResults(_M):
     attribution: str
 
 
+class PlaybackDevice(_M):
+    """What a TV decodes, sent with each request so the hub can say what of a file it cannot play."""
+
+    video_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    hevc_main10: bool | None = None
+    audio_codecs: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=32)
+    # What the screen shows (``hdr10``, ``hlg``, ``dolby_vision``…); empty for an SDR screen, ``None`` when
+    # the TV could not tell. A screen that shows no HDR is sent 4K tone-mapped here (``tv_quality``).
+    hdr: list[Annotated[str, Field(max_length=24)]] | None = Field(default=None, max_length=8)
+    # The Dolby Vision profiles its decoder plays (5, 7, 8…); ``None`` when it did not say. A TV with a
+    # Dolby Vision decoder that lists them is held to them: many play 5 and 8 but not Blu-ray's 7.
+    dolby_vision_profiles: list[Annotated[int, Field(ge=0, le=20)]] | None = Field(default=None, max_length=16)
+    # Whether the sound out of the TV carries Dolby Atmos (E-AC-3 JOC or TrueHD to a receiver); ``None``
+    # when it could not tell.
+    atmos: bool | None = None
+
+
 class PlaybackRequest(_M):
     preview_only: bool = False
     id: str
@@ -760,6 +777,8 @@ class PlaybackRequest(_M):
     # The live channel this device is switching away from (another feed of the same game): its stream
     # here is stopped at once when nobody else uses it, instead of keeping the source's connection.
     replaces: str | None = Field(default=None, max_length=512)
+    # A TV playing a file itself: what it decodes (see PlaybackDescriptor.device_gaps).
+    device: PlaybackDevice | None = None
 
 
 class AlternateFeed(_M):
@@ -947,6 +966,7 @@ class PlaybackDescriptor(_M):
     headers: dict[str, str] = Field(default_factory=dict)
     live: bool = False
     tv_compatible_available: bool = False
+    device_gaps: list[str] = Field(default_factory=list)
     tv_hevc_available: bool = False
     buffer_available: bool = False
     archive_start: datetime | None = None
