@@ -183,6 +183,8 @@ def create_app(
         # No HSTS from the pinned home route: browsers remember it per host name, not per port, and the
         # same name's plain HTTP port would then be unreachable to them.
         hsts = proto == "https" and not request.scope.get(PINNED_SCOPE_KEY)
+        # Whether the request itself came over https (the remote access check reports it); HSTS is narrower.
+        request.state.https = proto == "https"
         request.state.hsts = hsts
         try:
             if request.url.path.startswith(STREAM_PREFIX):
