@@ -132,7 +132,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import com.streamhub.tv.core.data.api.StreamHubApi
-import com.streamhub.tv.core.data.api.StreamHubJson
 import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.feature.browse.BrowseActions
 import com.streamhub.tv.feature.browse.BrowseHost
@@ -464,7 +463,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 launch { browseVm.phoneControl.collect { receiverOn.value = nativeMode && it == true } }
-                launch { combine(webAppReady, browseVm.phoneControl, browseVm.profileId) { r, p, id -> Triple(r, p, id) }.collect { (ready, phone, id) -> if (ready && phone == null && id != null) adoptWebPhoneControl(id) } }
                 launch { browseVm.profileId.collect { if (it != null) refreshKey.value++ } }
                 launch { castLoop.run(receiverOn) }
                 launch { followPlayer() }
@@ -587,14 +585,6 @@ class MainActivity : ComponentActivity() {
         val now = overlay.value
         if (on) overlay.value = (now ?: WebOverlay("", null)).copy(attention = kind)
         else if (now?.attention == kind) closeOverlay()
-    }
-
-    /** First time on this TV for this person: phone control follows what the web app's receiver had chosen. */
-    private fun adoptWebPhoneControl(profileId: String) {
-        val key = StreamHubJson.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive("sh.cast.receiver:$profileId"))
-        webView.evaluateJavascript("(function(){try{return localStorage.getItem($key)==='on'}catch(e){return false}})()") { answer ->
-            if (browseVm.profileId.value == profileId && browseVm.phoneControl.value == null) browseVm.setPhoneControl(answer?.trim() == "true")
-        }
     }
 
     /** The system's search request (some remotes' search key): StreamHub's own voice search. */
