@@ -16,7 +16,18 @@ from app.infra.models import Source, Title
 from app.services.media_info import QUALITY_KBPS, capped_height, output_size, tv_quality
 from app.services.playback import RoomScope
 from tests.conftest import FIXTURES, Api, add_m3u
-from tests.test_web_vod import MANAGER, FakeProbe, Process, add_film, after, attempts, grant_of, local, probe
+from tests.test_web_vod import (
+    MANAGER,
+    FakeProbe,
+    Process,
+    add_film,
+    after,
+    attempts,
+    grant_of,
+    local,
+    probe,
+    write_started,
+)
 
 UHD = {"codec": "hevc", "width": 3840, "height": 2160, "pix_fmt": "yuv420p10le"}
 MP4 = "mov,mp4,m4a,3gp,3g2,mj2"
@@ -35,7 +46,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], Process]]:
     async def spawn(*args: Any, **kwargs: Any) -> Process:
         proc = Process()
         runs.append((list(args), proc))
-        Path(args[-1]).write_text("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.000000,\nseg_00000.ts\n")
+        write_started(list(args))
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
