@@ -15,7 +15,7 @@ app, so every change to it reaches the TV the moment the server serves it. Nativ
 |---|---|
 | Pairing: legal notice, server address, device code | How a TV signs in (`POST /auth/device`, `/auth/device/poll`), before there is a session for the web app |
 | Playback (`PlayerActivity`, `feature/player`) | Smooth 4K, surround passthrough to a receiver or soundbar, formats a browser cannot play, live zapping, watch rooms |
-| "Cannot reach your server" | Shown when the page fails to load: *Retry*, *Change server*, *TV settings* |
+| "Cannot reach your server" | Shown when the page fails to load and the TV's own sign-in cannot reach the server either: *Retry*, *Change server*, *TV settings*. With native browsing on and the server answering, native browsing carries on instead (see "The TV's own sign-in") |
 | TV settings | Server address, *Sign out of this TV*, app version, update check (`GET /app/tv`, verified download, system installer) |
 
 ### The shell (`app/…/MainActivity`, `app/…/shell/`)
@@ -53,6 +53,25 @@ replayed old one ends the session). The TV never keeps a second refreshing copy:
 4. When the web app signs out (or finds no session), it calls `signedOut()` and the TV returns to its
    pairing screen, showing the reason when there is one. *Sign out of this TV* does the same from the
    native side.
+
+### The TV's own sign-in
+
+Native screens get their access tokens by asking the web app. When the page cannot answer (it failed to
+load, it sits hidden behind the player), they carry on with a native token instead
+(`core/data/.../auth/NativeSession.kt`):
+
+- After the web app's first answer for a server session, the TV mints one with `POST /auth/native-token`
+  (bearer: that answer's access token) and keeps it in `SessionStore` beside the session.
+- It is bound to the same server session: a sign-out, a revoke, a profile switch or a hand-over in
+  "Who's watching?" ends it with that session, and a switch in the web app drops it on the TV (the next
+  answer mints one for the new session).
+- It rotates like a refresh token, on a counter of its own (`POST /auth/native-refresh`), so the web
+  app's refresh token never notices it. A replayed copy ends only the native token, never the session.
+- `WebSessionTokens` asks the page first. Only silence (no page, a failed page, no answer in 15 s) falls
+  back to it; a page that answers "no session" is signed out, and the TV follows it to pairing.
+- When the page fails to load with native browsing on, the shell renews the native token first: if the
+  server answers, native browsing stays in front of the failed page; opening a screen only the web app
+  has loads the page again, and a second failure shows "Cannot reach your server".
 
 ### The bridge
 

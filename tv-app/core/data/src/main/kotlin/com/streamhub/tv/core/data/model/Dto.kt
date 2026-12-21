@@ -43,6 +43,27 @@ data class PlayerTokenResponse(
     @SerialName("expires_in") val expiresIn: Long,
 )
 
+/** POST /auth/native-token: the TV's own credential for the session its web app holds. */
+@Serializable
+data class NativeTokenResponse(@SerialName("native_token") val nativeToken: String) {
+    override fun toString(): String = "NativeTokenResponse([REDACTED])"
+}
+
+@Serializable
+data class NativeRefreshRequest(@SerialName("native_token") val nativeToken: String) {
+    override fun toString(): String = "NativeRefreshRequest([REDACTED])"
+}
+
+/** POST /auth/native-refresh: an access token and the next native token (they rotate). */
+@Serializable
+data class NativeTokens(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("native_token") val nativeToken: String,
+    val profile: Profile,
+) {
+    override fun toString(): String = "NativeTokens([REDACTED], profile=${profile.id})"
+}
+
 @Serializable
 data class DeviceCode(
     @SerialName("device_code") val deviceCode: String,

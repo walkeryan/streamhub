@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamhub.tv.core.data.api.ApiErrors
 import com.streamhub.tv.core.data.auth.AccessTokenSource
+import com.streamhub.tv.core.data.auth.NativeCredential
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
@@ -25,12 +26,16 @@ import javax.inject.Inject
 /** What fills the screen. [Web] is the web app; every other one is native and covers it. */
 enum class ShellScreen { Loading, Pairing, Web, Unreachable, Settings }
 
-/** What the shell shows, from the stored session and what happened in this run. Pure, so it is unit-tested. */
-fun shellScreen(session: Session?, changingServer: Boolean, pageFailed: Boolean, settingsOpen: Boolean): ShellScreen = when {
+/**
+ * What the shell shows, from the stored session and what happened in this run. Pure, so it is unit-tested.
+ * [nativeFallback]: the page failed but the server answered the TV's own sign-in, so native browsing
+ * carries on in front of the failed page rather than "Cannot reach your server".
+ */
+fun shellScreen(session: Session?, changingServer: Boolean, pageFailed: Boolean, settingsOpen: Boolean, nativeFallback: Boolean = false): ShellScreen = when {
     session == null -> ShellScreen.Loading
     changingServer || shellEntry(session) == ShellEntry.Pair -> ShellScreen.Pairing
     settingsOpen -> ShellScreen.Settings
-    pageFailed -> ShellScreen.Unreachable
+    pageFailed && !nativeFallback -> ShellScreen.Unreachable
     else -> ShellScreen.Web
 }
 
@@ -40,6 +45,7 @@ class ShellViewModel @Inject constructor(
     private val tokens: AccessTokenSource,
     val coordinator: PlaybackCoordinator,
     private val rooms: RoomRepository,
+    private val native: NativeCredential,
 ) : ViewModel() {
     /** null until DataStore has loaded. */
     val session: StateFlow<Session?> = sessions.session.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -47,8 +53,15 @@ class ShellViewModel @Inject constructor(
     private val changingServer = MutableStateFlow(false)
     private val pageFailed = MutableStateFlow(false)
     private val settingsOpen = MutableStateFlow(false)
+    /** The page failed and native browsing carries on with the TV's own sign-in (see [pageFailed]). */
+    private val nativeFallback = MutableStateFlow(false)
+    /** Native browsing is on for this device (set by the activity, which knows the device and the setting). */
+    private val nativeAllowed = MutableStateFlow(false)
+    /** A screen only the web app has was asked for while it was down: a failure now is shown, not covered. */
+    private var webWanted = false
+    private var probing = false
 
-    val screen: StateFlow<ShellScreen> = combine(session, changingServer, pageFailed, settingsOpen, ::shellScreen)
+    val screen: StateFlow<ShellScreen> = combine(session, changingServer, pageFailed, settingsOpen, nativeFallback, ::shellScreen)
         .stateIn(viewModelScope, SharingStarted.Eagerly, ShellScreen.Loading)
 
     /** Why the web app signed out, said over the pairing screen; null once acknowledged. */
@@ -61,18 +74,44 @@ class ShellViewModel @Inject constructor(
     var pairingAtServer = false
         private set
 
-    fun pageFailed() { pageFailed.value = true }
-    fun retry() { pageFailed.value = false; settingsOpen.value = false }
+    fun nativeBrowsing(on: Boolean) { nativeAllowed.value = on }
+
+    /** Native browsing is in front of a page that failed to load. */
+    val onNativeFallback: Boolean get() = pageFailed.value && nativeFallback.value
+
+    /**
+     * The page failed to load. With native browsing on, the TV first renews its own sign-in: when the
+     * server answers, native browsing carries on (the failed page stays hidden behind it); otherwise, or
+     * when a web-only screen was just asked for, "Cannot reach your server" is shown as before.
+     */
+    fun pageFailed() {
+        if (pageFailed.value || probing) return
+        val wanted = webWanted
+        webWanted = false
+        if (wanted || !nativeAllowed.value) { nativeFallback.value = false; pageFailed.value = true; return }
+        probing = true
+        viewModelScope.launch {
+            val answered = try { native.renew() != null } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+            probing = false
+            nativeFallback.value = answered
+            pageFailed.value = true
+        }
+    }
+
+    fun retry() { pageFailed.value = false; nativeFallback.value = false; settingsOpen.value = false }
+
+    /** A screen only the web app has, asked for while native browsing covers a failed page: load the page again. */
+    fun retryForWeb() { webWanted = true; retry() }
     fun openSettings() { settingsOpen.value = true }
     fun closeSettings() { settingsOpen.value = false }
 
     fun changeServer() {
         pairingRun++; pairingAtServer = true
-        settingsOpen.value = false; pageFailed.value = false; changingServer.value = true
+        settingsOpen.value = false; pageFailed.value = false; nativeFallback.value = false; changingServer.value = true
     }
 
     /** Onboarding finished: the TV holds a new pair, which the shell writes into the web app next. */
-    fun paired() { changingServer.value = false; pageFailed.value = false; pairingAtServer = false }
+    fun paired() { changingServer.value = false; pageFailed.value = false; nativeFallback.value = false; pairingAtServer = false }
 
     /** The web app said it has no session any more (signed out, revoked, never seeded): back to pairing. */
     fun signedOut(reason: String?) {
@@ -80,7 +119,7 @@ class ShellViewModel @Inject constructor(
             coordinator.clearForProfileSwitch()
             sessions.clearTokens()
             pairingRun++; pairingAtServer = false
-            settingsOpen.value = false; pageFailed.value = false
+            settingsOpen.value = false; pageFailed.value = false; nativeFallback.value = false
             signedOutNotice.value = reason
         }
     }
