@@ -98,6 +98,34 @@ list: a page served over HTTPS may not fetch from a plain-HTTP address.
 Publish the port for that address (`ports: ["<lan-ip>:8787:8787"]`), and leave `FORWARDED_ALLOW_IPS` naming
 only the proxy: a device on the direct port is then seen by its own address, not by a header it could write.
 
+### The HTTPS home route (port 8788)
+
+Besides plain HTTP on 8787, the hub serves the same app over HTTPS on 8788 (`HTTPS_PORT`). The certificate
+is the hub's own: self-signed, made on the first start in `/config/tls/` (`hub.crt`, `hub.key`), and kept
+until those files are deleted. No authority vouches for it; instead a signed-in client is told its SHA-256 by
+`GET /connections` (`https_port`, `cert_sha256`) and trusts that one certificate there and nothing else.
+The TV app then tries `https://<host>:8788` for video before the plain addresses, using the hosts of
+`direct_addresses` and, when it was paired over plain HTTP, the paired address's host; it still checks
+`/direct/probe` there, and falls back to the usual route if anything fails. Browsers cannot pin a
+certificate, so the web app does not use this route (a browser opening `https://<lan-ip>:8788` sees a
+certificate warning).
+
+- Keep 8788 on the home network: publish it on the LAN address (`"192.168.1.10:8788:8788"`) and do not
+  forward it from the router. The reverse proxy or tunnel stays the way in from outside.
+- No forwarding header is believed on this port: a client there is seen by its own address.
+- `HTTPS_ENABLED=false` turns it off; `GET /connections` then reports `null` for both fields. A port that is
+  already taken leaves the route off too, with a warning in the log, and the hub runs as before.
+- Deleting `/config/tls/` gives the hub a new certificate at the next start; clients pick up the new
+  fingerprint the next time they ask `GET /connections`.
+
+**Discovery over mDNS.** The hub is meant to advertise `_streamhub._tcp` with its id, HTTPS port and
+certificate fingerprint in TXT records (`id`, `https_port`, `sha256`, `v`), so devices at home can find it
+without an address. This build does not send the advert yet: it needs a multicast responder library that has
+not been added (the code has the hook, `services/home_discovery.py`). When it is added, note that multicast
+does not leave a container on a bridge network, which is Docker's default and Unraid's "bridge" mode: either
+run the container with host networking (`network_mode: host`, Unraid "Host"), or rely on `direct_addresses`,
+which works in any network mode.
+
 ### `home_networks`: what counts as home
 
 Settings → `home_networks` (a `system.manage` setting; `PATCH /settings`) lists the networks that are the

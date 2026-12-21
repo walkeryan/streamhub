@@ -26,6 +26,7 @@ Requires you to supply sources you are legally authorized to use. See the legal 
   <DonateLink/>
   <Requires/>
   <Config Name="WebUI Port" Target="8787" Default="8787" Mode="tcp" Description="Port the StreamHub web interface and API listen on." Type="Port" Display="always" Required="true" Mask="false">8787</Config>
+  <Config Name="HTTPS Port (home)" Target="8788" Default="8788" Mode="tcp" Description="The same server over HTTPS with its own self-signed certificate, which the TV app pins. For the home network only: do not forward it from the router. Set HTTPS_ENABLED=false to turn it off." Type="Port" Display="advanced" Required="false" Mask="false">8788</Config>
   <Config Name="Config Path" Target="/config" Default="/mnt/user/appdata/streamhub" Mode="rw" Description="Database, settings and encryption keys. Back this up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/streamhub</Config>
   <Config Name="Transcode Path" Target="/transcode" Default="/mnt/user/appdata/streamhub/transcode" Mode="rw" Description="Scratch space for proxy remux and transcode segments. A RAM-backed path such as /tmp/streamhub-transcode avoids wear on the array." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user/appdata/streamhub/transcode</Config>
   <Config Name="VA-API Device" Target="/dev/dri" Default="" Mode="" Description="Optional. Intel/AMD GPU render device for hardware transcoding. Leave empty for software encoding." Type="Device" Display="advanced" Required="false" Mask="false"/>

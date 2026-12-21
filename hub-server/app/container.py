@@ -50,6 +50,7 @@ from app.services.first_run import FirstRun
 from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
+from app.services.home_https import HomeHttps
 from app.services.intro_detection import Fingerprinter
 from app.services.invites import InvitesService
 from app.services.matchup_art import MatchupArt
@@ -165,6 +166,7 @@ class Container:
     public_address: PublicAddress
     remote_check: RemoteAccessCheck
     dashboard: AdminDashboard
+    home_https: HomeHttps
     http_factory: Any
     loop_lag: LoopLagMonitor
     backups: BackupService
@@ -464,6 +466,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
             http_factory, trusted_proxies=settings.forwarded_allow_ips, setting=app_settings.get
         ),
         dashboard=dashboard,
+        home_https=HomeHttps(settings, crypto.hub_id),
         http_factory=http_factory,
         loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),
         backups=backups,

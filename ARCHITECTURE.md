@@ -72,7 +72,7 @@ Kotlin · Compose BOM 2026.x · `androidx.tv:tv-material:1.1.0` · `tv-foundatio
 React 19 · Vite · TypeScript · TanStack Query · React Router · `@noriginmedia/norigin-spatial-navigation-react` · hls.js · mpegts.js · Tailwind v4 (`@theme` from tokens.json) · theme switch via `data-theme` on `<html>`.
 
 ## Deployment
-Single image: Python app serves API under `/api/v1` and the built web app at `/`. Env: `PUID`, `PGID`, `TZ`, `TMDB_API_KEY` (optional; can be set in UI), `SECRET_KEY`. Volumes: `/config`, optional `/transcode`. Optional device `/dev/dri`. Port `8787`.
+Single image: Python app serves API under `/api/v1` and the built web app at `/`. Env: `PUID`, `PGID`, `TZ`, `TMDB_API_KEY` (optional; can be set in UI), `SECRET_KEY`. Volumes: `/config`, optional `/transcode`. Optional device `/dev/dri`. Ports `8787` (HTTP) and `8788` (the same app over HTTPS with the hub's own self-signed certificate, which the TV app pins; `services/home_https.py`).
 
 ## Legal
 First-run disclaimer gate (see docs/LEGAL.md) must be accepted before any IPTV/M3U source can be added. TMDB + JustWatch attribution in About and next to availability data.

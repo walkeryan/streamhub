@@ -1115,6 +1115,12 @@ class Settings(_M):
 class Connections(_M):
     direct: list[str] = Field(description="origins to try for video before this one, in order; may be empty")
     probe_key: str = Field(description="hex key: a direct address is this server if it answers /direct/probe with it")
+    https_port: int | None = Field(
+        None, description="port of the pinned HTTPS home route on this server's hosts; null while it is off"
+    )
+    cert_sha256: str | None = Field(
+        None, description="SHA-256 of that route's certificate (DER), 64 lower-case hex digits; the one to trust there"
+    )
 
 
 class DirectProbe(_M):

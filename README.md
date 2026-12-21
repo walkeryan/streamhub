@@ -47,7 +47,7 @@ Once the template is listed in Community Applications, search for **StreamHub** 
 
 ```bash
 docker run -d --name streamhub \
-  -p 8787:8787 \
+  -p 8787:8787 -p 8788:8788 \
   -v /mnt/user/appdata/streamhub:/config \
   --tmpfs /transcode \
   -e PUID=99 -e PGID=100 -e TZ=America/New_York \
