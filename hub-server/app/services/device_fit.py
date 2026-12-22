@@ -104,7 +104,7 @@ KEPT = ("ac3", "eac3")  # copied untouched into the stream: E-AC-3 keeps its Dol
 
 def converted_sound(tracks: list[dict[str, Any]], plays: list[str] | None) -> list[str]:
     """How each of a file's audio tracks goes into a TV's converted stream, in the file's order: ``copy``
-    (Dolby Digital or Dolby Digital Plus the TV plays, untouched), ``<codec>/<channels>`` (surround encoded
+    (surround Dolby Digital or Dolby Digital Plus the TV plays, untouched), ``<codec>/<channels>`` (surround encoded
     to E-AC-3, AC-3 or AAC, whichever the TV plays first), or ``""`` (stereo AAC, as a browser gets).
 
     Empty when every track is stereo AAC, and always for a TV that did not say what it plays: such a TV
@@ -117,7 +117,10 @@ def converted_sound(tracks: list[dict[str, Any]], plays: list[str] | None) -> li
         codec = _audio(track.get("codec"))
         raw = track.get("channels")
         channels = raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
-        if codec in KEPT and codec in ok:
+        if codec in KEPT and codec in ok and channels > 2:
+            # Surround (and E-AC-3's Atmos) is worth keeping untouched. A stereo Dolby track is not: a
+            # TV asks for this form after refusing the file, and one that refused it over its stereo
+            # Dolby sound got the same sound back and played the picture silent. Stereo AAC plays everywhere.
             out.append("copy")
         elif channels > 2:
             encoder = next((c for c in SURROUND if c in ok), "aac")
