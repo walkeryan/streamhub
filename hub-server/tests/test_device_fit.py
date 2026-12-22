@@ -104,11 +104,11 @@ def test_converted_sound_keeps_dolby_and_surround_the_tv_plays() -> None:
         {"codec": "dts", "channels": 8},  # 7.1 becomes 5.1
         {"codec": "aac", "channels": 2},
         {"codec": "truehd", "channels": 6},
-        {"codec": "ac3", "channels": 2},
+        {"codec": "ac3", "channels": 2},  # stereo Dolby is not kept: stereo AAC
     ]
-    assert converted_sound(tracks, ["aac", "ac3", "eac3"]) == ["copy", "eac3/6", "", "eac3/6", "copy"]
+    assert converted_sound(tracks, ["aac", "ac3", "eac3"]) == ["copy", "eac3/6", "", "eac3/6", ""]
     # Only AC-3: E-AC-3 is encoded as AC-3; no Dolby at all: 5.1 AAC, which every Android TV decodes.
-    assert converted_sound(tracks, ["AAC", "ac3"]) == ["ac3/6", "ac3/6", "", "ac3/6", "copy"]
+    assert converted_sound(tracks, ["AAC", "ac3"]) == ["ac3/6", "ac3/6", "", "ac3/6", ""]
     assert converted_sound(tracks, ["aac"]) == ["aac/6", "aac/6", "", "aac/6", ""]
     # Four channels stay four.
     assert converted_sound([{"codec": "flac", "channels": 4}], ["aac"]) == ["aac/4"]
@@ -118,5 +118,8 @@ def test_converted_sound_is_stereo_as_before_when_nothing_would_change() -> None
     tracks = [{"codec": "dts", "channels": 6}]
     assert converted_sound(tracks, None) == [] and converted_sound(tracks, []) == []  # the TV did not say
     assert converted_sound([{"codec": "aac", "channels": 2}, {"codec": "mp3", "channels": 1}], ["eac3"]) == []
+    # A series whose two tracks were stereo Dolby Digital Plus played silent on a TV that had refused the
+    # file itself: the converted stream carried the same sound. Both are stereo AAC now.
+    assert converted_sound([{"codec": "eac3", "channels": 2}, {"codec": "eac3", "channels": 2}], ["aac", "eac3"]) == []
     # An unknown or malformed channel count is treated as stereo.
     assert converted_sound([{"codec": "dts", "channels": True}, {"codec": "dts"}], ["eac3"]) == []
