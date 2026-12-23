@@ -404,6 +404,7 @@ class MainActivity : ComponentActivity() {
             ),
             ShellBridge.NAME,
         )
+        tokenBroker.onUnresponsive = { webView.post(::restartStuckPage) }
         tokenBroker.attach { id, rejected ->
             if (pageDown) false
             else if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
@@ -530,6 +531,22 @@ class MainActivity : ComponentActivity() {
         webView.isFocusable = web
         composeView.descendantFocusability = if (web) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
         if (web) webView.requestFocus() else composeView.requestFocus()
+    }
+
+    /**
+     * The page is loaded but answers nothing (WebTokenBroker.onUnresponsive): start it again, at most
+     * once in two minutes and only while this screen is in front (behind the player a page may be
+     * paused, which is not a fault). A page whose process hangs cannot be reloaded, so the process is
+     * ended where Android allows it; the shell then comes back with a new page (onRendererGone).
+     */
+    private fun restartStuckPage() {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (pageRestartedAt != 0L && now - pageRestartedAt < PAGE_RESTART_EVERY_MS) return
+        pageRestartedAt = now
+        dropTokenAsks()
+        val ended = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && runCatching { webView.webViewRenderProcess?.terminate() == true }.getOrDefault(false)
+        if (!ended) vm.session.value?.let(controller::reload)
     }
 
     /** The page failed: token questions that waited for it, and any it was asked, end unanswered now. */
@@ -677,6 +694,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        tokenBroker.onUnresponsive = null
         tokenBroker.detach()
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
@@ -781,6 +799,9 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val WARM_AFTER_START_MS = 4_000L
+        const val PAGE_RESTART_EVERY_MS = 120_000L
+        /** Outlives the activity: ending the page's process recreates it, and the wait must hold across that. */
+        private var pageRestartedAt = 0L
         /** The player's final progress report is on its way when it closes; Watch Next is read after it. */
         const val WATCH_NEXT_AFTER_PLAYER_MS = 2_500L
         /** View.setPreferKeepClearRects exists from Android 13 (API 33). */

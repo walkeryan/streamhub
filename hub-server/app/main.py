@@ -198,8 +198,12 @@ def create_app(
     app.add_middleware(NamedProxyMiddleware, proxies=NamedProxies(settings.forwarded_allow_ips))
 
     @app.exception_handler(ServiceError)
-    async def service_error(_req: Request, exc: ServiceError) -> JSONResponse:
+    async def service_error(req: Request, exc: ServiceError) -> JSONResponse:
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None
+        if exc.status == 401:
+            # The access log shows only "401": why (expired, stale, revoked) is what tells a client that
+            # renews as it should from one that is stuck. The path has no secrets worth more than the code.
+            log.info("refused 401 %s on %s %s", exc.code, req.method, req.url.path.split("/stream/")[0])
         if exc.status == 429 and hasattr(exc, "retry_after"):
             headers = {"Retry-After": str(exc.retry_after)}
         if isinstance(exc, PermissionDenied):

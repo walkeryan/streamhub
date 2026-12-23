@@ -84,6 +84,46 @@ class WebSessionTokensTest {
         assertNull(broker.request(null))
     }
 
+    @Test fun aPageThatTakesQuestionsAndAnswersNoneIsReportedOnce() = runBlocking {
+        // A TV came back from sleep with its page frozen: every native screen was refused for three
+        // minutes, until the app was reopened. Two questions unanswered in a row is a page to restart.
+        val broker = WebTokenBroker(timeoutMs = 30)
+        var reported = 0
+        broker.onUnresponsive = { reported++ }
+        broker.attach { _, _ -> true }  // taken, never answered
+        assertEquals(PageAnswer.Silent, broker.ask(null))
+        assertEquals("one slow answer is not a dead page", 0, reported)
+        assertEquals(PageAnswer.Silent, broker.ask(null))
+        assertEquals(1, reported)
+        assertEquals(PageAnswer.Silent, broker.ask(null))
+        assertEquals("counted afresh after a report", 1, reported)
+    }
+
+    @Test fun anAnswerOrNoPageAtAllIsNotAnUnresponsivePage() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 30)
+        var reported = 0
+        broker.onUnresponsive = { reported++ }
+        var answers = false
+        broker.attach { id, _ -> if (answers) broker.deliver(id, "null"); true }
+        assertEquals(PageAnswer.Silent, broker.ask(null))
+        answers = true
+        assertEquals(PageAnswer.Answered(null), broker.ask(null))
+        answers = false
+        assertEquals(PageAnswer.Silent, broker.ask(null))
+        assertEquals("an answer in between starts the count again", 0, reported)
+        // A page that is known to be down takes no question: that is silence, not a hang.
+        broker.attach { _, _ -> false }
+        repeat(3) { assertEquals(PageAnswer.Silent, broker.ask(null)) }
+        assertEquals(0, reported)
+    }
+
+    @Test fun theRefusedTokenHandedBackIsNoAnswer() {
+        val token = WebToken("token-A1-xyz", sam)
+        assertTrue(pageCouldNotRenew(token, "token-A1-xyz"))
+        assertFalse(pageCouldNotRenew(token, "token-A0-xyz"))
+        assertFalse("nothing was refused", pageCouldNotRenew(token, null))
+    }
+
     @Test fun aMalformedAnswerIsNoToken() = runBlocking {
         val broker = WebTokenBroker(timeoutMs = 5_000)
         broker.attach { id, _ -> CoroutineScope(Dispatchers.Default).launch { broker.deliver(id, """{"access":"has space in it","profile":{"id":"p1","name":"Sam"}}""") }; true }
