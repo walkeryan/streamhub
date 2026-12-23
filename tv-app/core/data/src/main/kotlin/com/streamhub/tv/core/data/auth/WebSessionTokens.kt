@@ -94,6 +94,13 @@ sealed interface PageAnswer {
 }
 
 /**
+ * The page answered a token request with the very token the server had just refused: it could not
+ * renew it (its own request failed, or it is not running properly). That is no answer; the TV's own
+ * credential is tried instead, as when the page says nothing.
+ */
+fun pageCouldNotRenew(answer: WebToken, rejected: String?): Boolean = rejected != null && answer.access == rejected
+
+/**
  * Native → web token requests. The shell [attach]es a channel that asks the page (it calls
  * `window.streamhubShell.token(id, rejected)`); the page answers through the bridge with the same
  * id, which [deliver] matches to the waiting request. Ids are random and single-use, so only an
@@ -105,6 +112,13 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
 
     private val pending = ConcurrentHashMap<String, CompletableDeferred<PageAnswer>>()
     @Volatile private var channel: ((id: String, rejected: String?) -> Boolean)? = null
+    /**
+     * Told when the page took [UNRESPONSIVE_AFTER] questions in a row and answered none of them in time:
+     * it is loaded but not running (Android freezes a hidden page's process, and one that does not
+     * thaw leaves every native screen refused). The shell restarts the page. Called on the asker's thread.
+     */
+    @Volatile var onUnresponsive: (() -> Unit)? = null
+    private val unanswered = java.util.concurrent.atomic.AtomicInteger(0)
     private val random = SecureRandom()
 
     /** [ask] sends the request to the page; false when there is no page to ask. */
@@ -122,14 +136,24 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
         val answer = CompletableDeferred<PageAnswer>()
         pending[id] = answer
         return try {
-            if (!ask(id, rejected)) PageAnswer.Silent else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent
+            if (!ask(id, rejected)) PageAnswer.Silent
+            else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent.also { timedOut() }
         } finally { pending.remove(id) }
     }
 
     /** The page's answer to request [id] (raw JSON from the bridge). False for an id nobody is waiting on. */
-    fun deliver(id: String, json: String?): Boolean = pending.remove(id)?.complete(PageAnswer.Answered(parseWebToken(json))) ?: false
+    fun deliver(id: String, json: String?): Boolean {
+        unanswered.set(0)  // any answer, even a late one, says the page runs
+        return pending.remove(id)?.complete(PageAnswer.Answered(parseWebToken(json))) ?: false
+    }
 
-    private companion object { const val TIMEOUT_MS = 15_000L }
+    private fun timedOut() {
+        if (unanswered.incrementAndGet() < UNRESPONSIVE_AFTER) return
+        unanswered.set(0)
+        onUnresponsive?.invoke()
+    }
+
+    private companion object { const val TIMEOUT_MS = 15_000L; const val UNRESPONSIVE_AFTER = 2 }
 }
 
 /**
@@ -148,6 +172,7 @@ class WebSessionTokens @Inject constructor(
         // A page that answered "no session" is signed out, and the shell follows it; only silence falls back.
         if (answer is PageAnswer.Silent) return native.accessToken(rejected)
         val token = (answer as PageAnswer.Answered).token ?: return null
+        if (pageCouldNotRenew(token, rejected)) return native.accessToken(rejected)
         if (!store.adoptWebToken(token)) return null
         // Its failure changes nothing for the web app's answer: the next answer tries again.
         try { native.ensure() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
