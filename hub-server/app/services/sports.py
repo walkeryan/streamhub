@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from datetime import date as calendar_date
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, func, or_, select, true
@@ -398,6 +398,9 @@ _KICKOFF = re.compile(
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 # A broadcast station's call sign, as a line-up brackets it: "FOX 8 (WJW) CLEVELAND HD".
 _CALL_SIGN = re.compile(r"\(([KW][A-Z]{2,3})\)")
+# A description that stands in for one not written yet says nothing of its programme: "Teams TBA.",
+# "Regional coverage." It is the same on any two channels, whatever each of them shows.
+_NO_WORDS = re.compile(r"\b(?:tb[acd]|to be (?:announced|determined|confirmed|decided)|regional coverage)\b", re.I)
 # The nights the NFL names: Thursday, Sunday and Monday Night Football.
 _NIGHTS = {"tnf": 3, "snf": 6, "mnf": 0}
 _SUNDAY = 6
@@ -462,6 +465,25 @@ def _game_feed(channel: str, title: str, start: datetime, config: SlotConfig) ->
     hour = int(clock["hour"]) % 12 + (12 if clock["half"].lower() == "p" else 0)
     kickoff = datetime.combine(day, time(hour, int(clock["minute"] or 0)), config.zone).astimezone(UTC)
     return _GameFeed(league, game, (kickoff, kickoff + config.duration))
+
+
+class _Listing(NamedTuple):
+    """A guide row that is a sport listing inside the asked window, as far as it can be read alone."""
+
+    row: Any
+    game: _GameFeed | None  # a league feed's game
+    kind: str  # the sport
+    shown: str  # the title: the row's own, or the matchup its description opens with
+    home: str | None
+    away: str | None
+    hit: bool  # the search found it
+    replay: bool
+    begins: datetime
+    ends: datetime
+    verified_live: bool
+    matchup: bool
+    on: tuple[str, str, str]  # its station or, without a matchup, its broadcast: a key of the stations' union
+    league_game: bool  # a league's feed lists it, or it names the league
 
 
 def _event_id(*parts: str) -> str:
@@ -969,6 +991,17 @@ async def _grouped_events(
             if key != least:
                 stations[key] = least
 
+    # A first-run programme without a matchup that two stations of one source list with the same
+    # title, time and words is one broadcast: a network's pregame show on its stations in three
+    # cities, a network and its second channel. Different words (two games under one label), no
+    # words, words that only repeat the title or stand in for words ("Teams TBA."), and replays (one
+    # label and one stock line on two networks) leave each station its own event. So does a
+    # difference an event's id holds: the sport, or one row marked live and the other not. Only
+    # rows that make one event are tied, and the broadcast is named by the least of its stations, as
+    # a station alone is: an event keeps its id whatever other stations list beside it.
+    said: dict[tuple[str, str, str], tuple[str, str, str]] = {}  # a listing's words: a station that lists them
+    listings: list[_Listing] = []
+
     for row in rows[:SCAN_CAP]:
         config = configs.get(row[1], DEFAULT_SLOT_CONFIG)
         game = _game_feed(row[3], row[7], row[9], config)
@@ -1010,47 +1043,65 @@ async def _grouped_events(
         )
         if (status == "replay" and not replay) or (replay and not replays):
             continue
-        # Only explicit matchups with identical title and exact schedule are
-        # grouped across sources. Generic studio shows retain source/EPG identity.
-        # A matchup read from the description is as explicit as one in the title: the stations
-        # carrying the same game at the same time are one event.
+        # Only explicit matchups with identical title and exact schedule are grouped across
+        # sources. A matchup read from the description is as explicit as one in the title: the
+        # stations carrying the same game at the same time are one event. A programme without a
+        # matchup (a studio show, a game under its label alone) is its station's, or its broadcast's.
         matchup = home is not None or bool(_MATCHUP.search(row[7])) or shown != row[7]
+        on = station((row[1], "guide", row[11]))
+        if not matchup and not replay:
+            listed_as = "|".join((_same_title(row[7]), begins.isoformat(), ends.isoformat(), kind, str(verified_live)))
+            on = station((row[1], listed_as, "|".join(on)))
+            words = _same_title(row[13] or "")
+            if words and words != _same_title(row[7]) and not _NO_WORDS.search(words):
+                least, other = sorted((on, station(said.setdefault((row[1], listed_as, words), on))))
+                stations[other] = on = least
+        league_game = bool(game or _LEAGUE_NAMED.search(label))
+        listings.append(
+            _Listing(
+                row, game, kind, shown, home, away, hit, replay, begins, ends, verified_live, matchup, on, league_game
+            )
+        )
+
+    for item in listings:
+        row, game, on = item.row, item.game, station(item.on)
         event_id = _event_id(
-            _same_title(shown),
-            kind,
-            begins.isoformat(),
-            ends.isoformat(),
-            str(replay),
-            str(verified_live),
-            "matchup" if matchup else "|".join(station((row[1], "guide", row[11]))),
+            _same_title(item.shown),
+            item.kind,
+            item.begins.isoformat(),
+            item.ends.isoformat(),
+            str(item.replay),
+            str(item.verified_live),
+            # A broadcast's key ends in the name of its least station; a replay is its own station's.
+            "matchup" if item.matchup else "|".join(on) if item.replay else on[2],
         )
         event = grouped.setdefault(
             event_id,
             {
                 "id": event_id,
                 "kind": "event",
-                "title": shown,
-                "sport": kind,
+                "title": item.shown,
+                "sport": item.kind,
                 "league": game.league if game else None,
-                "home": home,
-                "away": away,
-                "start": begins,
-                "stop": ends,
-                "status": "upcoming" if begins > now else "current" if ends > now else "ended",
-                "replay": replay,
-                "live_evidence": verified_live,
-                "grouping_evidence": "matching_title_and_time" if matchup else "same_source_programme",
+                "home": item.home,
+                "away": item.away,
+                "start": item.begins,
+                "stop": item.ends,
+                "status": "upcoming" if item.begins > now else "current" if item.ends > now else "ended",
+                "replay": item.replay,
+                "live_evidence": item.verified_live,
+                "grouping_evidence": "matching_title_and_time" if item.matchup else "same_source_programme",
                 "feeds": [],
             },
         )
         entry = feed(row, ids.prog_id(row[6]), row[12])
         entry["_span"] = (row[9], row[10])
-        entry["_hit"] = hit
+        entry["_hit"] = item.hit
         entry["_block"] = game is not None  # a league feed: whatever it is listed as, its guide row is a long block
         event["feeds"].append(entry)
-        if _CLOCK_LEAD.match(shown):
+        if _CLOCK_LEAD.match(item.shown):
             slotted.add(event_id)
-        if game or _LEAGUE_NAMED.search(label):
+        if item.league_game:
             league_games.add(event_id)
 
     folded = term.casefold()

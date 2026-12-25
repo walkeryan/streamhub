@@ -10,7 +10,7 @@ import pytest
 
 from app.infra.models import Programme
 from app.services import sports
-from app.services.sports import sports_events, sports_on_now
+from app.services.sports import feed_alternates, sports_events, sports_on_now
 from tests.conftest import Api
 from tests.test_channel_presentation import add_lineup, stamp
 
@@ -437,20 +437,114 @@ async def test_a_search_is_cut_short_where_the_page_without_one_is(api: Api, mon
     assert await page(q="final 5") == ([], True)
 
 
+STATIONS = [
+    ("whbr.one", "Locals", "HARBOR (WHBR)"),
+    ("whbr.two", "Locals", "HARBOR 21 (WHBR) PORT LINDEN HD"),
+    ("wrdg", "Locals", "HARBOR 3 (WRDG) RIDGEWAY HD"),
+    ("ridge", "Sports", "RIDGE SPORTS HD"),
+    ("ridge.usa", "Sports", "RIDGE SPORTS USA HD"),
+]
+PANEL = "The panel looks ahead to tonight's NFL game."
+
+
+async def tiles(api: Api, *rows: dict[str, Any], **kw: Any) -> list[list[str]]:
+    """The channels of each event the stations' ``rows`` make."""
+    await add_listings(api, await add_lineup(api, STATIONS), *rows)
+    return sorted(names(e) for e in await events(api, **kw))
+
+
 async def test_one_station_under_two_names_lists_a_programme_once(api: Api) -> None:
-    source = await add_lineup(
+    show = ("Live: League Pregame", at(26, 0, 30), at(26, 1))
+    listed = await tiles(
         api,
-        [
-            ("whbr.one", "Locals", "HARBOR (WHBR)"),
-            ("whbr.two", "Locals", "HARBOR 21 (WHBR) PORT LINDEN HD"),
-            ("wrdg", "Locals", "HARBOR 3 (WRDG) RIDGEWAY HD"),
-        ],
+        listing("whbr.one", *show, PANEL),
+        listing("whbr.two", *show, PANEL),
+        listing("wrdg", *show, "Ridgeway's own hour before tonight's NFL game."),
+        status="upcoming",
     )
-    show = ("Live: League Pregame", at(26, 0, 30), at(26, 1), "The panel looks ahead to tonight's NFL game.")
-    await add_listings(api, source, *(listing(epg, *show) for epg in ("whbr.one", "whbr.two", "wrdg")))
-    listed = await events(api, status="upcoming")
-    # One station is one tile with both of its channels; another station of the network is its own.
-    assert sorted(names(e) for e in listed) == [
-        ["HARBOR (WHBR)", "HARBOR 21 (WHBR) PORT LINDEN HD"],
-        ["HARBOR 3 (WRDG) RIDGEWAY HD"],
+    # One station is one tile with both of its channels; a station that says something else of its
+    # programme is its own.
+    assert listed == [["HARBOR (WHBR)", "HARBOR 21 (WHBR) PORT LINDEN HD"], ["HARBOR 3 (WRDG) RIDGEWAY HD"]]
+
+
+async def test_one_broadcast_on_a_networks_stations_is_one_event(api: Api) -> None:
+    show = ("Live: League Pregame", at(26, 0, 30), at(26, 1))
+    bowl = ("Live: College Football", at(25, 18), at(25, 21, 30), "Bowl season goes on at Linden Field.")
+    source = await add_lineup(api, STATIONS)
+    await add_listings(
+        api,
+        source,
+        # A station's second guide channel has no words of its own and stays with its station.
+        listing("whbr.one", *show, PANEL),
+        listing("whbr.two", *show),
+        # A network and its second channel.
+        *(listing(epg, *bowl) for epg in ("ridge", "ridge.usa")),
+    )
+    (alone,) = await events(api, status="upcoming")
+    # The same title, time and words in a second city: one event, with the id it had.
+    await add_listings(api, source, listing("wrdg", *show, PANEL))
+    (pregame,) = await events(api, status="upcoming")
+    assert (pregame["id"], len(alone["feeds"])) == (alone["id"], 2)
+    assert names(pregame) == ["HARBOR (WHBR)", "HARBOR 21 (WHBR) PORT LINDEN HD", "HARBOR 3 (WRDG) RIDGEWAY HD"]
+    assert pregame["grouping_evidence"] == "same_source_programme"
+    (game,) = await events(api, status="current")
+    assert names(game) == ["RIDGE SPORTS HD", "RIDGE SPORTS USA HD"]
+    # A player whose picture stops on one of them is offered the other.
+    found = await feed_alternates(api.c.channels, api.profile_id, game["feeds"][0]["channel_id"], now=NOW)
+    assert [a["channel_name"] for a in found["alternates"]] == ["RIDGE SPORTS USA HD"]
+
+
+async def test_stations_that_do_not_say_the_same_of_a_programme_stay_apart(api: Api) -> None:
+    slot = (at(26, 0), at(26, 2, 30))
+    apart = [["HARBOR 3 (WRDG) RIDGEWAY HD"], ["RIDGE SPORTS HD"]]
+    listed = await tiles(
+        api,
+        # Two games under one label.
+        listing("ridge", "Live: NHL Hockey", *slot, "From Harbor Garden in Port Linden."),
+        listing("wrdg", "Live: NHL Hockey", *slot, "From Ridgeway Center in Ridgeway."),
+        # No words, and words that only repeat the title.
+        listing("ridge", "Live: NBA Basketball", *slot),
+        listing("wrdg", "Live: NBA Basketball", *slot),
+        listing("ridge", "Football: League Live", *slot, "Football: League Live"),
+        listing("wrdg", "Football: League Live", *slot, "Football: League Live"),
+        # A replay's stock line is the same on any network.
+        *(
+            listing(epg, "College Football", *slot, "All the action from college football.", kind="replay")
+            for epg in ("ridge", "wrdg")
+        ),
+        # So is a line that stands in for words not written yet: each channel has its own game.
+        *(
+            listing(epg, title, *slot, words)
+            for epg in ("ridge", "wrdg")
+            for title, words in (
+                ("Live: College Basketball", "Teams TBA."),
+                ("Live: NFL Football", "Regional coverage."),
+                ("Live: MLB Baseball", "Matchup to be announced."),
+            )
+        ),
+    )
+    assert listed == sorted(apart * 7)
+    # A player whose picture stops is not sent to the other channel's game.
+    on_now = await events(api, now=at(26, 1))
+    (ridge,) = [e for e in on_now if e["title"] == "Live: NFL Football" and names(e) == ["RIDGE SPORTS HD"]]
+    found = await feed_alternates(api.c.channels, api.profile_id, ridge["feeds"][0]["channel_id"], now=at(26, 1))
+    assert found["alternates"] == []
+
+
+async def test_a_station_keeps_its_events_id_beside_one_that_lists_it_another_way(api: Api) -> None:
+    source = await add_lineup(api, STATIONS)
+    show = ("League Pregame", at(25, 18), at(25, 19), PANEL)
+    await add_listings(api, source, listing("wrdg", *show, kind="live"))
+    (alone,) = await events(api)
+    # Two more stations list the same programme with the same words, one not marked live and one
+    # filed under another sport. An event's id holds both, so neither is the first station's event,
+    # and that event is the one it was: in the whole list and among what is live.
+    await add_listings(api, source, listing("ridge", *show), listing("whbr.one", *show, kind="live", category="Golf"))
+    listed = await events(api)
+    assert sorted((e["sport"], e["live_evidence"], names(e)) for e in listed) == [
+        ("Golf", True, ["HARBOR (WHBR)"]),
+        ("Sports", False, ["RIDGE SPORTS HD"]),
+        ("Sports", True, ["HARBOR 3 (WRDG) RIDGEWAY HD"]),
     ]
+    assert alone in listed
+    assert alone in await events(api, status="live", days=1)
