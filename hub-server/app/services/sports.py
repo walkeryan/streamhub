@@ -396,6 +396,8 @@ _KICKOFF = re.compile(
     re.I,
 )
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+# A broadcast station's call sign, as a line-up brackets it: "FOX 8 (WJW) CLEVELAND HD".
+_CALL_SIGN = re.compile(r"\(([KW][A-Z]{2,3})\)")
 # The nights the NFL names: Thursday, Sunday and Monday Night Football.
 _NIGHTS = {"tnf": 3, "snf": 6, "mnf": 0}
 _SUNDAY = 6
@@ -619,27 +621,56 @@ def _same_team(first: str, second: str, nickname: bool) -> bool:
     return short == long or (nickname and long.endswith(f" {short}"))
 
 
+# "NCAA Women's Basketball: A vs B", "Basketball (W): A at B": whose game a matchup title says it is.
+_WOMEN = re.compile(r"\(w\)|\bwomen(?:\b|[`'\u2019]?s\b)|\bgirls\b", re.I)
+_MEN = re.compile(r"\(m\)|\bmen(?:\b|[`'\u2019]?s\b)|\bboys\b", re.I)
+_LEAD_NOISE = re.compile(r"[^\w\s]|\b(?:live|new)\b", re.I)
+
+
+def _wording(title: str) -> tuple[str, bool, str | None]:
+    """What a matchup title says besides its two sides: the words before them ("ncaa basketball"),
+    whether the first side is the visitor ("A at B") and whose game it is ("w", "m" or unsaid)."""
+    versus = _VERSUS.split(title)
+    before = (versus if len(versus) == 2 else _AT.split(title))[0]
+    lead = _LEAD.match(before + " ")
+    said = _same_title(_LEAD_NOISE.sub(" ", lead.group(0))) if lead else ""
+    return said, len(versus) != 2, "w" if _WOMEN.search(title) else "m" if _MEN.search(title) else None
+
+
 def _plain_matchup(event: dict[str, Any]) -> bool:
     """A title that is its two sides and nothing else: "Rams at Seahawks", not "Football: Week 16 Rams vs. Seahawks"."""
     title, sides = event["title"].strip(), split_matchup(event["title"])
     return bool(sides) and title.startswith(sides[0]) and title.endswith(sides[1])
 
 
-def _merge_same_games(grouped: dict[str, dict[str, Any]], league_games: set[str], now: datetime) -> None:
+def _merge_same_games(
+    grouped: dict[str, dict[str, Any]], league_games: set[str], slotted: set[str], now: datetime
+) -> None:
     """One game listed in two wordings becomes one event with every channel that carries it.
 
     A league's game feed says "Rams at Seahawks" and the networks' guide "Los Angeles Rams at Seattle
-    Seahawks": the same sport, the same two sides (in either order: "A vs B" does not say who is at
-    home), starts within the hour, neither a replay. ``league_games`` are the events a listing says
-    are a league's, where a nickname alone names a team. The event keeps its plainest, most carried
-    wording, the earliest start and the latest stop, and the league and live evidence any of its
-    listings gives. Nothing else is merged: a listing without two sides stays as it is.
+    Seahawks": the same sport, the same two sides, starts within the hour, neither a replay.
+    ``league_games`` are the events a listing says are a league's. There a nickname alone names a
+    team and the sides may come in either order: two of a league's teams play each other once a day.
+
+    No league vouches for the rest, and two schools meet twice in an evening: the men at one, the
+    women at the other. Those listings are one game only when they name the same teams in full, do
+    not put different words before them ("NCAA Men's Basketball", "NCAA Women's Basketball"), do not
+    say they are different teams' games, and do not swap the sides in one wording ("A vs B" and
+    "B vs A" are two games; "A at B" and "B vs A" are one).
+
+    The event keeps its plainest, most carried wording, the earliest start and the latest stop, and
+    the league and live evidence any of its listings gives. Its id is the id of the listing that
+    ends last, so the event keeps it while its other listings end. It is an event channel's
+    (``slotted``) only when all of its listings are. Nothing else is merged: a listing without two
+    sides stays as it is.
     """
     games = sorted(
         (e for e in grouped.values() if e["kind"] == "event" and not e["replay"] and e["home"] and e["away"]),
         key=lambda e: (e["sport"], e["start"], e["id"]),
     )
     sides = {e["id"]: (normalise_name(e["home"]), normalise_name(e["away"])) for e in games}
+    wording = {e["id"]: _wording(e["title"]) for e in games}
     joined = {e["id"]: e["id"] for e in games}
 
     def head(key: str) -> str:
@@ -648,11 +679,20 @@ def _merge_same_games(grouped: dict[str, dict[str, Any]], league_games: set[str]
         return key
 
     def same(first: dict[str, Any], second: dict[str, Any]) -> bool:
-        nickname = first["id"] in league_games or second["id"] in league_games
+        league = first["id"] in league_games or second["id"] in league_games
         (a, b), (c, d) = sides[first["id"]], sides[second["id"]]
-        return (_same_team(a, c, nickname) and _same_team(b, d, nickname)) or (
-            _same_team(a, d, nickname) and _same_team(b, c, nickname)
+        straight = _same_team(a, c, league) and _same_team(b, d, league)
+        swapped = _same_team(a, d, league) and _same_team(b, c, league)
+        if league or not (straight or swapped):
+            return straight or swapped
+        (said, visitor_first, whose), (other_said, other_visitor_first, other_whose) = (
+            wording[first["id"]],
+            wording[second["id"]],
         )
+        if whose != other_whose or (said and other_said and said != other_said):
+            return False
+        # Home and away swapped in one wording is the return fixture, or the other team's game.
+        return straight or visitor_first != other_visitor_first
 
     for index, event in enumerate(games):
         for later in range(index + 1, len(games)):
@@ -668,6 +708,8 @@ def _merge_same_games(grouped: dict[str, dict[str, Any]], league_games: set[str]
         if len(cluster) < 2:
             continue
         kept = max(cluster, key=lambda e: (_plain_matchup(e), len(e["feeds"])))
+        lasting = max(cluster, key=lambda e: (e["stop"], e["id"]))["id"]
+        event_channels_only = all(e["id"] in slotted for e in cluster)
         kept["start"] = min(e["start"] for e in cluster)
         kept["stop"] = max(e["stop"] for e in cluster)
         kept["status"] = "upcoming" if kept["start"] > now else "current" if kept["stop"] > now else "ended"
@@ -678,22 +720,36 @@ def _merge_same_games(grouped: dict[str, dict[str, Any]], league_games: set[str]
         kept["grouping_evidence"] = "matching_teams_and_time"
         kept["feeds"] = [f for e in cluster for f in e["feeds"]]
         for event in cluster:
-            if event is not kept:
-                del grouped[event["id"]]
+            del grouped[event["id"]]
+            slotted.discard(event["id"])
+        kept["id"] = lasting
+        grouped[lasting] = kept
+        if event_channels_only:
+            slotted.add(lasting)
 
 
 def _event_feeds(event: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
-    """An event's channels, lowest number first, each once.
+    """An event's channels, each once, lowest number first.
 
-    A game whose guide block changes during it is listed twice by its channel: the block on now is
-    the one to play, else the first. ``programme_start`` is the feed's own guide start where that
-    is not the event's.
+    A screen records an event's first feed, and the recorder records that feed's guide row. A league
+    feed's row is a half-day block, not the game, so a channel whose own programme is the game comes
+    before every league feed, whatever their numbers. A channel that lists the game in two guide
+    blocks keeps the one that covers most of it; of two that cover as much, the one on now, then
+    the earlier. ``programme_start`` is the feed's own guide start where that is not the event's.
     """
+
+    def covered(entry: dict[str, Any]) -> timedelta:
+        return min(entry["_span"][1], event["stop"]) - max(entry["_span"][0], event["start"])
+
     chosen: dict[str, dict[str, Any]] = {}
-    for entry in sorted(event["feeds"], key=lambda f: (not f["_span"][0] <= now < f["_span"][1], f["_span"][0])):
+    for entry in sorted(
+        event["feeds"],
+        key=lambda f: (-covered(f).total_seconds(), not f["_span"][0] <= now < f["_span"][1], f["_span"][0]),
+    ):
         chosen.setdefault(entry["channel_id"], entry)
-    feeds = sorted(chosen.values(), key=lambda f: (f["channel_number"], f["channel_id"]))
+    feeds = sorted(chosen.values(), key=lambda f: (f["_block"], f["channel_number"], f["channel_id"]))
     for entry in feeds:
+        del entry["_block"]
         own = entry.pop("_span")[0]
         if own != event["start"]:
             entry["programme_start"] = own
@@ -796,6 +852,8 @@ async def _grouped_events(
             or_(
                 func.lower(Programme.title).like(f"%{like}%", escape="\\"),
                 func.lower(func.coalesce(Programme.description, "")).like(f"%{like}%", escape="\\"),
+                # A league feed's titles never name the league: its channel does ("NFL Game 07").
+                game_feed & func.lower(ch.c.name).like(f"%{like}%", escape="\\"),
             )
         )
     if status in ("current", "live"):
@@ -840,9 +898,10 @@ async def _grouped_events(
             "language_verified": False,
         }
 
-    # Channels that share a guide channel, or one network's name ("NETWORK HD" and "NETWORK ᴴᴰ"), show
-    # the same listings: an identical one on two of them is one event. A station is named by the
-    # least of its keys, whatever order its rows come in, so its events keep their ids between reads.
+    # Channels that share a guide channel, one network's name ("NETWORK HD" and "NETWORK ᴴᴰ") or one
+    # station's call sign ("FOX (WPGH)" and "FOX 53 (WPGH) PITTSBURGH HD") show the same listings: an
+    # identical one on two of them is one event. A station is named by the least of its keys,
+    # whatever order its rows come in, so its events keep their ids between reads.
     stations: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
     def station(key: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -851,11 +910,14 @@ async def _grouped_events(
         return key
 
     for row in rows[:SCAN_CAP]:
-        least, other = sorted(
-            (station((row[1], "guide", row[11])), station((row[1], "name", _same_title(network_name(row[3])))))
-        )
-        if least != other:
-            stations[other] = least
+        keys = [station((row[1], "guide", row[11])), station((row[1], "name", _same_title(network_name(row[3]))))]
+        sign = _CALL_SIGN.search(row[3])
+        if sign:
+            keys.append(station((row[1], "sign", sign[1])))
+        least = min(keys)
+        for key in keys:
+            if key != least:
+                stations[key] = least
 
     for row in rows[:SCAN_CAP]:
         config = configs.get(row[1], DEFAULT_SLOT_CONFIG)
@@ -871,7 +933,7 @@ async def _grouped_events(
         scheduled.add(row[0])
         title = game.title if game else row[7]
         shown, home, away = listing_matchup(title, row[8], row[13])
-        if term and term.casefold() not in f"{row[7]} {shown}".casefold():
+        if term and term.casefold() not in f"{row[7]} {shown} {row[3] if game else ''}".casefold():
             continue
         label = f"{row[7]} {row[8] or ''}"
         replay = _is_replay(row[7], row[8], row[13], row[14])
@@ -931,6 +993,7 @@ async def _grouped_events(
         )
         entry = feed(row, ids.prog_id(row[6]), row[12])
         entry["_span"] = (row[9], row[10])
+        entry["_block"] = advertised is not None  # listed at its kickoff, recorded as its guide block
         event["feeds"].append(entry)
         if _CLOCK_LEAD.match(shown):
             slotted.add(event_id)
@@ -988,11 +1051,12 @@ async def _grouped_events(
         )
         entry = feed(slot_row, slot_programme_id(slot_row[0], window[0] if dated else None), slot_row[6])
         entry["_span"] = window
+        entry["_block"] = False
         event["feeds"].append(entry)
         if _LEAGUE_NAMED.search(f"{slot.network} {slot.sport or ''}"):
             league_games.add(event_id)
 
-    _merge_same_games(grouped, league_games, now)
+    _merge_same_games(grouped, league_games, slotted, now)
 
     def prominence(event: dict[str, Any]) -> tuple[int, int]:
         # A busy afternoon has more live listings than a page holds, and an event channel's name can

@@ -120,10 +120,11 @@ async def test_a_game_feed_on_two_channels_and_the_networks_is_one_event(api: Ap
     source = await add_lineup(
         api,
         [
-            ("harbor", "Locals", "HARBOR 21 (WHBR) HD"),
-            ("ridge", "Locals", "RIDGE 3 (WRDG) HD"),
+            # As a provider numbers them: the league's feeds before the local stations.
             ("uhd", "League", "NFL Game 4K"),
             ("feed", "League", "NFL Game 15"),
+            ("harbor", "Locals", "HARBOR 21 (WHBR) HD"),
+            ("ridge", "Locals", "RIDGE 3 (WRDG) HD"),
             ("event", "Events", "Event Channel 033"),
         ],
         config=EASTERN,
@@ -152,9 +153,15 @@ async def test_a_game_feed_on_two_channels_and_the_networks_is_one_event(api: Ap
     )
     # From the first listing's start to the last one's end.
     assert (game["start"], game["stop"]) == (at(28, 1, 15), at(28, 1, 20) + GAME)
+    # A screen records the first feed, and a league feed's guide row is a half-day block: the
+    # stations, whose own programme is the game, come first whatever their numbers.
     assert names(game) == ["HARBOR 21 (WHBR) HD", "RIDGE 3 (WRDG) HD", "NFL Game 4K", "NFL Game 15"]
+    assert [f["channel_number"] for f in game["feeds"]] == [3, 4, 1, 2]
     # A feed that starts with the event needs no start of its own; a league feed's block began hours before.
     assert [f.get("programme_start") for f in game["feeds"]] == [None, None, at(27, 18), at(27, 18)]
+    # The stations' listing ends before the league's window does: what is left is the same event.
+    (late,) = await events(api, now=at(28, 4, 40), sport="American football", status="active")
+    assert (late["id"], names(late)) == (game["id"], ["NFL Game 4K", "NFL Game 15"])
     # "Football" is not the NFL's word: the event channel's listing stays its own.
     (other,) = await events(api, sport="Football", status="upcoming")
     assert (other["title"], names(other)) == ("Football: Otters vs. Pelicans", ["Event Channel 033"])
@@ -283,8 +290,80 @@ async def test_a_game_across_two_guide_blocks_lists_its_channel_once(api: Api) -
         listing("feed", "1pm Kestrels at Badgers", change - timedelta(hours=12), change),
         listing("feed", "1pm Kestrels at Badgers", change, change + timedelta(hours=12)),
     )
-    for now, block in ((at(27, 17), change - timedelta(hours=12)), (at(27, 19), change)):
+    for now in (at(27, 17), at(27, 18, 5), at(27, 19)):
         (game,) = await events(api, now=now, date="2026-12-27", days=1, status="active")
         assert (game["start"], game["stop"], names(game)) == (at(27, 18), at(27, 18) + GAME, ["NFL Game 07"])
-        # The block on the air is the programme to play or record; before the game, the first.
-        assert game["feeds"][0]["programme_start"] == block
+        # The programme to record is the block that covers most of the game, not the one that ends
+        # in its first quarter: before the game, and while that block is still on the air.
+        assert game["feeds"][0]["programme_start"] == change
+
+
+async def test_two_schools_two_games_stay_two_events(api: Api) -> None:
+    channels = [(f"plus{n}", "Events", f"Event Channel {n:03d}") for n in range(1, 9)]
+    source = await add_lineup(api, [*channels, ("court", "Sports", "CENTRE COURT")])
+    tip, later = at(26, 0), at(26, 0, 30)
+
+    def game(epg: str, title: str, start: datetime = tip) -> dict[str, Any]:
+        return listing(epg, title, start, start + timedelta(hours=2), category="Basketball")
+
+    await add_listings(
+        api,
+        source,
+        # The men at one school and the women at the other, on the same evening.
+        game("plus1", "NCAA Men's Basketball: Harbor State vs. Linden Tech"),
+        game("plus2", "NCAA Women's Basketball: Linden Tech vs. Harbor State"),
+        # One wording, the sides swapped: the return fixture, or the other team's game.
+        game("plus3", "Event Channel: Oakdale vs. Riverton"),
+        game("plus4", "Event Channel: Riverton vs. Oakdale", later),
+        game("plus5", "Basketball (M): Northfield at Lakeside"),
+        game("plus6", "Basketball (W): Lakeside at Northfield"),
+        # One game in two wordings: the visitor first on one channel, the home side first on the other.
+        game("plus7", "Kestrel College at Badger University"),
+        game("court", "College Basketball: Badger University vs. Kestrel College", later),
+    )
+    listed = await events(api, sport="Basketball", status="upcoming")
+    assert sorted((e["title"], names(e)) for e in listed) == [
+        ("Basketball (M): Northfield at Lakeside", ["Event Channel 005"]),
+        ("Basketball (W): Lakeside at Northfield", ["Event Channel 006"]),
+        ("Event Channel: Oakdale vs. Riverton", ["Event Channel 003"]),
+        ("Event Channel: Riverton vs. Oakdale", ["Event Channel 004"]),
+        ("Kestrel College at Badger University", ["Event Channel 007", "CENTRE COURT"]),
+        ("NCAA Men's Basketball: Harbor State vs. Linden Tech", ["Event Channel 001"]),
+        ("NCAA Women's Basketball: Linden Tech vs. Harbor State", ["Event Channel 002"]),
+    ]
+
+
+async def test_a_search_finds_a_leagues_game_by_the_league(api: Api) -> None:
+    source = await add_lineup(
+        api, [("feed", "League", "NFL Game 02"), ("empty", "League", "NFL Game 03")], config=EASTERN
+    )
+    # Neither the title nor the description of a league feed says whose league it is: its channel does.
+    blocks = (REFRESHED, at(26, 6))
+    await add_listings(
+        api,
+        source,
+        listing("feed", "12/25 1pm Otters at Pelicans", *blocks, "Game feed 02", category=None),
+        listing("empty", "No event scheduled", *blocks, "Game feed 03", category=None),
+    )
+    for q in ("nfl", "NFL Game", "pelicans"):
+        assert [(e["title"], e["league"]) for e in await events(api, q=q)] == [("Otters at Pelicans", "NFL")]
+    assert await events(api, q="nba") == []
+
+
+async def test_one_station_under_two_names_lists_a_programme_once(api: Api) -> None:
+    source = await add_lineup(
+        api,
+        [
+            ("whbr.one", "Locals", "HARBOR (WHBR)"),
+            ("whbr.two", "Locals", "HARBOR 21 (WHBR) PORT LINDEN HD"),
+            ("wrdg", "Locals", "HARBOR 3 (WRDG) RIDGEWAY HD"),
+        ],
+    )
+    show = ("Live: League Pregame", at(26, 0, 30), at(26, 1), "The panel looks ahead to tonight's NFL game.")
+    await add_listings(api, source, *(listing(epg, *show) for epg in ("whbr.one", "whbr.two", "wrdg")))
+    listed = await events(api, status="upcoming")
+    # One station is one tile with both of its channels; another station of the network is its own.
+    assert sorted(names(e) for e in listed) == [
+        ["HARBOR (WHBR)", "HARBOR 21 (WHBR) PORT LINDEN HD"],
+        ["HARBOR 3 (WRDG) RIDGEWAY HD"],
+    ]
