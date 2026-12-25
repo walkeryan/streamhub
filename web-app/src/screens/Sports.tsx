@@ -248,8 +248,8 @@ function SportsScreen() {
     <div className="sports-bar">
       <FocusGroup focusKey="sports:sports" className={cn('chip-scroll sports-chips', !phone && 'px-chips')} role="group" label="Sport">
         <Chip focusKey="sports:sport:all" pressed={!sport} onEnter={() => setSport('')} testId="sports-chip">All{data ? ` · ${total}` : ''}</Chip>
-        {counts.map((entry) => <Chip key={entry.name} focusKey={`sports:sport:${entry.name}`} pressed={sport === entry.name} onEnter={() => setSport(entry.name)} testId="sports-chip">{entry.name} · {entry.count}</Chip>)}
-        {sport && data && !counts.some((entry) => entry.name === sport) && <Chip focusKey="sports:sport:saved" pressed onEnter={() => setSport('')} testId="sports-chip">{sport} · 0</Chip>}
+        {counts.map((entry) => <Chip key={entry.name} focusKey={`sports:sport:${entry.name}`} pressed={sport === entry.name} onEnter={() => setSport(entry.name)} testId="sports-chip">{sportLabel(entry.name)} · {entry.count}</Chip>)}
+        {sport && data && !counts.some((entry) => entry.name === sport) && <Chip focusKey="sports:sport:saved" pressed onEnter={() => setSport('')} testId="sports-chip">{sportLabel(sport)} · 0</Chip>}
       </FocusGroup>
       <FocusGroup focusKey="sports:days" className={cn('sports-days', !phone && 'px-chips')} role="group" label="Day">
         <Chip focusKey="sports:day:today" pressed={date === today} onEnter={() => setDate(today)}>Today</Chip>

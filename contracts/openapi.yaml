@@ -2430,7 +2430,7 @@ components:
         source_id: {type: string}
         source_name: {type: string}
         programme_id: {type: string, description: "Programme.id of this event on this channel."}
-        programme_start: {type: string, format: date-time, nullable: true, description: "Original guide start when a feed advertises a kickoff inside its guide block. Use this or the event start for DVR requests."}
+        programme_start: {type: string, format: date-time, nullable: true, description: "This feed's own guide start when it is not the event's: a league feed advertises a kickoff inside a long guide block, and the channels carrying one game can start their listings at different times. Use this, or the event start when it is null, for DVR requests."}
         language: {type: string, nullable: true}
         language_verified: {type: boolean}
     SportsEvent:
@@ -2441,16 +2441,16 @@ components:
         kind: {type: string, enum: [event, channel], default: event, description: "event = a guide programme classified as sport, or a dated event slot. channel = a game channel: an event slot whose name carries no date. It is listed with today's events and makes no claim about when it plays: status is unscheduled, start and stop are the bounds of the listed days."}
         title: {type: string, description: "The event without provider decoration: for an event slot the text after its sport (\"Away at Home\"), for a guide programme its title."}
         sport: {type: string, description: "The classifier's sport for a guide programme; for an event slot the sport its name gives (\"Field Hockey\", \"Men's Soccer\")."}
-        league: {type: string, nullable: true, description: "Network or league label of an event slot (\"NETWORK\" of \"(NETWORK 001) | …\"); null for a guide programme."}
+        league: {type: string, nullable: true, description: "The league of a league's game feed (\"NFL\" of the channel \"NFL Game 07\"), or the network or league label of an event slot (\"NETWORK\" of \"(NETWORK 001) | …\"); null for any other guide programme."}
         home: {type: string, nullable: true, description: "With away: the two sides when the title is exactly \"A at B\" / \"A @ B\" (B is home) or \"A vs B\" / \"A v B\" (A is home). Null otherwise: nothing is guessed."}
         away: {type: string, nullable: true}
         start: {type: string, format: date-time}
-        stop: {type: string, format: date-time, description: "For an event slot: start plus the source's event_duration_minutes (default 210)."}
+        stop: {type: string, format: date-time, description: "For an event slot, and for a league feed's game after its advertised kickoff: that start plus the source's event_duration_minutes (default 210)."}
         status: {type: string, enum: [current, upcoming, ended, unscheduled], description: "current = airing now by a real guide programme or a dated event slot inside its window. An event slot whose window has passed is not listed at all. unscheduled only with kind channel."}
         replay: {type: boolean}
-        live_evidence: {type: boolean, description: "The guide labels the programme live, or a dated event slot is inside its window."}
-        grouping_evidence: {type: string}
-        feeds: {type: array, items: {$ref: '#/components/schemas/SportsEventFeed'}, description: "Channels carrying the event, lowest channel number first. Two event slots with the same title, sport and start are one event."}
+        live_evidence: {type: boolean, description: "The guide labels the programme live, a league feed's title gives the kickoff, or a dated event slot is inside its window."}
+        grouping_evidence: {type: string, description: "Why the feeds are one event. matching_title_and_time: they list the same matchup at the same time. matching_teams_and_time: listings worded differently (a league feed's \"Rams at Seahawks\", a network's \"Los Angeles Rams at Seattle Seahawks\") name the same two sides of one sport and start within the hour. Outside the leagues that have game feeds the names must match in full, and listings that say they are different games (men's and women's, or home and away swapped in one wording) stay apart. same_source_programme: one programme without a matchup, on the channels of one source that share a guide channel, a network's name or a station's call sign."}
+        feeds: {type: array, items: {$ref: '#/components/schemas/SportsEventFeed'}, description: "Channels carrying the event, each once, lowest channel number first; a league's game feeds, whose guide row is a long block and not the game, come after the channels whose own programme is the game. The first feed is the one to record. Two event slots with the same title, sport and start are one event, and so is one game however its channels word it (see grouping_evidence)."}
         matchup: {$ref: '#/components/schemas/SportsMatchup', nullable: true, description: "A dated American football game with both sides known: the teams as a public scoreboard knows them (or the guide's names when no game matches), the clock, the win probability and generated art. Null for everything else, and whenever the facts are not known in time. Never a score."}
     SportsMatchup:
       type: object
@@ -2547,6 +2547,9 @@ components:
         truncated: {type: boolean}
         sports:
           type: array
+          description: >-
+            Every sport that has events under the other filters (date, days, status, language, q), with its count.
+            The sport filter does not narrow this list: a screen's sport chips are these, whichever one is picked.
           items:
             type: object
             required: [name, count]

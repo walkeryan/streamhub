@@ -6,7 +6,7 @@ const EVENTS: StubEvent[] = [
   { id: 'current', title: 'Blue Club vs Gold Club', sport: 'Soccer', startMin: -10, home: 'Blue Club', away: 'Gold Club', feeds: [{ id: 'A', number: 11, language: 'eng' }, { id: 'B', number: 12, quality: 'HD', language: 'fra' }] },
   // On the air by its guide entry, which does not call it live: no LIVE badge is claimed for it.
   { id: 'studio', title: 'Championship Review', sport: 'Tennis', startMin: -20, lengthMin: 80, live: false, feeds: [{ id: 'D', number: 14 }] },
-  { id: 'upcoming', title: 'Upcoming matchup from guide', sport: 'Football', startMin: 120, feeds: [{ id: 'C', number: 13 }] },
+  { id: 'upcoming', title: 'Upcoming matchup from guide', sport: 'American football', startMin: 120, feeds: [{ id: 'C', number: 13 }] },
   { id: 'ended', title: 'Earlier guide event', sport: 'Soccer', startMin: -120, lengthMin: 60, feeds: [{ id: 'E' }] },
 ]
 
@@ -109,7 +109,9 @@ test('sport chips keep every sport and its count while one is chosen', async ({ 
   await signIn(page)
   await page.goto('/sports')
   const chips = page.getByTestId('sports-chip')
+  // A chip reads as its row does: the hub's "American football" is "Football" on both.
   await expect(chips).toHaveText(['All · 3', 'Football · 1', 'Soccer · 1', 'Tennis · 1'])
+  await expect(page.getByTestId('sports-row').filter({ hasText: 'Upcoming matchup from guide' })).toHaveAttribute('aria-label', 'Football')
   await page.getByRole('button', { name: 'Tennis · 1', exact: true }).click()
   await expect(page.getByTestId('sports-listing')).toHaveCount(1)
   await expect(chips).toHaveText(['All · 3', 'Football · 1', 'Soccer · 1', 'Tennis · 1'])
