@@ -1,5 +1,5 @@
 /* Sports on a TV (Sports.tsx): the screen kit's top line (title, tools, clock), a hero for the game in focus,
-   the sport and day pills, then rows of wide game cards. The phone keeps its own layout. */
+   the sport button and the day pills, then rows of wide game cards. The phone keeps its own layout. */
 .px-sports { position: relative; gap: 0.9rem; }
 .px-sports > :not(.px-ambient) { position: relative; z-index: 1; }
 /* (a long search in the summary truncates rather than pushing the screen sideways) */
@@ -12,8 +12,7 @@
 
 @media (min-width: 721px) {
   .px-sports { --sports-tile-w: 17.5rem; }
-  .px-sports .sports-bar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.4rem; }
-  .px-sports .sports-chips.px-chips { flex-wrap: nowrap; }
+  .px-sports .sports-bar { gap: 0.6rem 1.4rem; }
   .px-sports .sports-section { gap: 0.15rem; }
   .px-sports .sports-section > .ds-section-head h2, .px-sports .sports-section > .ds-section-head h3 { font-size: 1.05rem; font-weight: 750; letter-spacing: -0.005em; }
   .px-sports .sports-tiles { padding-top: 0.55rem; padding-bottom: 0.8rem; }

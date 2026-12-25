@@ -12,7 +12,8 @@ import { LiveAlternatives } from '../player/LiveAlternatives'
 import { Button, Chip, ErrorState, GlassIconButton, HRow, Icon, Modal, SectionHeader, SkeletonRow } from '../ds'
 import { LogoBlock } from '../components/ui'
 import { LanguageFilter } from '../components/LanguageFilter'
-import { FocusGroup, Focusable, FocusableInput } from '../nav/Focusable'
+import { Popover } from '../components/ChipMenu'
+import { FocusGroup, Focusable, FocusableInput, type FocusableHandle } from '../nav/Focusable'
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial'
 import { useGo, useRestoreFocus } from '../nav/back'
 import { useHistoryState } from '../nav/historyState'
@@ -54,13 +55,21 @@ const filterSchema = z.object({ language: z.string().max(256), sport: z.string()
 const SPORT_LABELS: Record<string, string> = { 'American football': 'Football', Football: 'Other football', 'Combat sports': 'Boxing & UFC', Motorsport: 'Racing', Sports: 'More sports' }
 const sportLabel = (sport: string) => SPORT_LABELS[sport] ?? sport
 const hueOf = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360
+/** A listing that names its two sides is a game; one that names neither ("College Football", "NFL Tonight") is only a label. */
+const sided = (event: Event) => !!event.home && !!event.away
 /** A row's order: games we know the sides of first, each day in time order. */
 // A sport's row leads with its live games in the hub's order (networks' games first), then what is to come.
+// Live or to come, a game with two sides is ahead of a label: the next real game is never pushed off the screen by one.
 const rowOrder = (now: number) => (a: Event, b: Event) => {
   const live = Number(!isLive(a, now)) - Number(!isLive(b, now))
-  if (live || isLive(a, now)) return live
-  return dayOf(a.start).localeCompare(dayOf(b.start)) || Number(!a.matchup) - Number(!b.matchup) || Date.parse(a.start) - Date.parse(b.start)
+  const label = Number(!sided(a)) - Number(!sided(b))
+  if (live || isLive(a, now)) return live || label
+  return dayOf(a.start).localeCompare(dayOf(b.start)) || label || Number(!a.matchup) - Number(!b.matchup) || Date.parse(a.start) - Date.parse(b.start)
 }
+/** The Replays row: what is on now, then what is to come, in time order. */
+const replayOrder = (now: number) => (a: Event, b: Event) => Number(!isLive(a, now)) - Number(!isLive(b, now)) || Date.parse(a.start) - Date.parse(b.start)
+/** This screen is live sport: a replay an older server still sends among the games is left out (replays have their own row). */
+const liveSport = (page: EventsPage | undefined) => (page?.events ?? []).filter((event) => !event.replay)
 const validateFilters = (raw: unknown) => { const parsed = filterSchema.safeParse(raw); return parsed.success ? parsed.data : null }
 
 export function Sports() {
@@ -69,7 +78,7 @@ export function Sports() {
 }
 
 /**
- * Live games first, then what is coming, then the always-on networks. One press plays: a live game
+ * Live games first, then what is coming, then replays in a row of their own, then the always-on networks. One press plays: a live game
  * on one channel starts at once, one on several asks which, and a game still to come offers its
  * time and, where this profile may record, the recorder.
  */
@@ -113,7 +122,7 @@ function SportsScreen() {
     // Today's page runs into tomorrow, so an evening visit still has something to come.
     queryFn: ({ signal }) => unwrap<EventsPage>(api.GET('/sports/events', { signal, params: { query: {
       date, timezone: ZONE, days: date === today ? 2 : 1, status: 'active', language: languages,
-      sport: sport || undefined, q: term || undefined, limit: PAGE, offset: page * PAGE,
+      sport: sport || undefined, replays: false, q: term || undefined, limit: PAGE, offset: page * PAGE,
     } } })),
     staleTime: 15_000, refetchInterval: 30_000,
   })
@@ -132,7 +141,7 @@ function SportsScreen() {
     queryKey: ['sports', profile?.id, 'live-row', `${profile?.id}|${languages}|${date}`],
     enabled: saved.ready && !!profile && rowsView && date === today,
     queryFn: ({ signal }) => unwrap<EventsPage>(api.GET('/sports/events', { signal, params: { query: {
-      date, timezone: ZONE, days: 1, status: 'live', language: languages, limit: ROW, offset: 0,
+      date, timezone: ZONE, days: 1, status: 'live', language: languages, replays: false, limit: ROW, offset: 0,
     } } })),
     staleTime: 15_000, refetchInterval: 30_000,
   })
@@ -141,31 +150,44 @@ function SportsScreen() {
     queryKey: ['sports', profile?.id, 'row', `${profile?.id}|${languages}|${date}`, name],
     enabled: saved.ready && !!profile,
     queryFn: ({ signal }: { signal: AbortSignal }) => unwrap<EventsPage>(api.GET('/sports/events', { signal, params: { query: {
-      date, timezone: ZONE, days: date === today ? 2 : 1, status: 'active', language: languages, sport: name, limit: ROW, offset: 0,
+      date, timezone: ZONE, days: date === today ? 2 : 1, status: 'active', language: languages, sport: name, replays: false, limit: ROW, offset: 0,
     } } })),
     staleTime: 30_000, refetchInterval: 60_000,
   })) })
+  // Replays are asked for apart, for the same day, language, sport and search, and shown in one row under the games.
+  const replayRow = useQuery({
+    queryKey: ['sports', profile?.id, 'replays', filter],
+    enabled: saved.ready && !!profile,
+    queryFn: ({ signal }) => unwrap<EventsPage>(api.GET('/sports/events', { signal, params: { query: {
+      date, timezone: ZONE, days: date === today ? 2 : 1, status: 'replay', language: languages,
+      sport: sport || undefined, q: term || undefined, limit: ROW, offset: 0,
+    } } })),
+    staleTime: 15_000, refetchInterval: 30_000,
+  })
   const recordings = useRecordings(useCan('recordings'), false)
   const recordable = !!recordings.data?.enabled && recordings.data.can_schedule !== false
   const data = q.data
-  const events = data?.events ?? []
+  const events = liveSport(data)
   const onAir = date === today ? events.filter((event) => isLive(event, now)) : []
   const confirmed = (event: Event) => !!event.live_evidence && !event.replay && isLive(event, now)
   const live = onAir.filter(confirmed)
   const unconfirmed = onAir.filter(event => !confirmed(event))
   // Until its own answer comes, Live now shows what the day's page already knows to be live.
-  const liveTiles = liveRow.data ? liveRow.data.events.filter(confirmed) : live
+  const liveTiles = liveRow.data ? liveSport(liveRow.data).filter(confirmed) : live
   // Another day's page still overlaps a late game of the evening before; that game belongs to its own day.
   const ahead = events.filter((event) => isAhead(event, now) && dayOf(event.start) >= date)
   const gameChannels = date === today ? events.filter((event) => event.kind === 'channel') : []
   const days = [...new Set(ahead.map((event) => dayOf(event.start)))].sort()
   const sportRows = rowSports.map((name, index) => {
     const result = rows[index]?.data
-    const games = (result?.events ?? []).filter(event =>
+    const games = liveSport(result).filter(event =>
       date === today && isLive(event, now) || isAhead(event, now) && dayOf(event.start) >= date
     ).sort(rowOrder(now))
     return { name, games, total: result?.total ?? 0 }
   })
+  const replays = (replayRow.data?.events ?? []).filter(event =>
+    event.replay && (date === today && isLive(event, now) || isAhead(event, now) && dayOf(event.start) >= date)
+  ).sort(replayOrder(now))
   const firstLive = rowsView ? liveTiles[0] : live[0]
   const firstRow = sportRows.find(row => row.games.length)
   const firstOther = !rowsView ? ahead[0] : undefined
@@ -173,14 +195,14 @@ function SportsScreen() {
     : unconfirmed[0] ? `${cardKey(unconfirmed[0])}:airing`
     : firstRow ? `${cardKey(firstRow.games[0]!)}:${firstRow.name}`
     : firstOther ? cardKey(firstOther)
-    : gameChannels[0] ? cardKey(gameChannels[0]) : 'sports:sport:all'
+    : gameChannels[0] ? cardKey(gameChannels[0]) : 'sports:sport'
   const shownGame = useSettled(focusedGame)
   // Before anything is focused (or once the focused game has gone), the hero shows the first game on the screen.
   const heroFallback = firstLive ?? unconfirmed[0] ?? firstRow?.games[0] ?? firstOther ?? null
   const waitingForFirstRow = rowsView && !firstLive && !unconfirmed.length && !firstRow && rows.some(row => row.isPending)
   useEffect(() => {
     if (!saved.ready || data || interacted) return
-    const frame = requestAnimationFrame(() => setFocus('sports:sport:all'))
+    const frame = requestAnimationFrame(() => setFocus('sports:sport'))
     return () => cancelAnimationFrame(frame)
   }, [saved.ready, data, interacted])
   useRestoreFocus(saved.ready && !!data && !waitingForFirstRow && !interacted, fallback)
@@ -246,11 +268,7 @@ function SportsScreen() {
         : q.isPending ? <HeroSkeleton /> : null}
     </div>}
     <div className="sports-bar">
-      <FocusGroup focusKey="sports:sports" className={cn('chip-scroll sports-chips', !phone && 'px-chips')} role="group" label="Sport">
-        <Chip focusKey="sports:sport:all" pressed={!sport} onEnter={() => setSport('')} testId="sports-chip">All{data ? ` · ${total}` : ''}</Chip>
-        {counts.map((entry) => <Chip key={entry.name} focusKey={`sports:sport:${entry.name}`} pressed={sport === entry.name} onEnter={() => setSport(entry.name)} testId="sports-chip">{sportLabel(entry.name)} · {entry.count}</Chip>)}
-        {sport && data && !counts.some((entry) => entry.name === sport) && <Chip focusKey="sports:sport:saved" pressed onEnter={() => setSport('')} testId="sports-chip">{sportLabel(sport)} · 0</Chip>}
-      </FocusGroup>
+      <SportMenu sport={sport} counts={counts} total={total} counted={!!data} onChange={setSport} />
       <FocusGroup focusKey="sports:days" className={cn('sports-days', !phone && 'px-chips')} role="group" label="Day">
         <Chip focusKey="sports:day:today" pressed={date === today} onEnter={() => setDate(today)}>Today</Chip>
         <Chip focusKey="sports:day:tomorrow" pressed={date === moveDay(today, 1)} onEnter={() => setDate(moveDay(today, 1))}>Tomorrow</Chip>
@@ -351,6 +369,12 @@ function SportsScreen() {
       </FocusGroup>}
       {data.truncated && <p className="label" role="status">This is a partial list. Pick a sport or search to narrow it.</p>}
     </>}
+    {replays.length > 0 && <section className="sports-section" aria-label="Replays" data-testid="sports-replays">
+      <SectionHeader title="Replays" />
+      <HRow focusKey="sports:replays" className="sports-tiles" label="Replays">
+        {replays.map(event => <GameTile key={event.id} event={event} now={now} today={today} recordings={recordings.data?.recordings} onOpen={open} onFocus={setFocusedGame} row="replays" />)}
+      </HRow>
+    </section>}
     {(gameChannels.length > 0 || !!networks.data?.channels.length) && <section className="sports-section" aria-label="Sports channels" data-testid="sports-channels">
       <SectionHeader title="Sports channels" />
       <HRow focusKey="sports:channels" className="sports-tiles sports-chan-row" label="Sports channels">
@@ -405,6 +429,43 @@ function SportsScreen() {
     {sheet && <EventSheet event={sheet} today={today} now={now} recordable={recordable} recordings={recordings.data?.recordings} onClose={() => setSheet(null)}
       onWatch={() => { const event = sheet; setSheet(null); if (event.feeds.length === 1) void watch(event.feeds[0]!.channel_id); else setPicker(event) }} />}
   </div>
+}
+
+/**
+ * The sport filter: one button that names the sport in force and its count, and opens the list of every sport
+ * (under the button; the bottom sheet on a phone). Opening chooses nothing: Back leaves the sport as it was.
+ */
+function SportMenu({ sport, counts, total, counted, onChange }: {
+  sport: string; counts: { name: string; count: number }[]; total: number
+  /** Whether the day's counts have arrived: until then the button names the sport alone. */
+  counted: boolean
+  onChange: (sport: string) => void
+}) {
+  const phone = usePhone()
+  const [open, setOpen] = useState(false)
+  const button = useRef<FocusableHandle>(null)
+  // A saved sport with no games on this day is still the choice: it is listed with its 0, and All sports clears it.
+  const entries = [{ id: '', label: 'All sports', count: total }, ...counts.map((entry) => ({ id: entry.name, label: sportLabel(entry.name), count: entry.count })),
+    ...(sport && !counts.some((entry) => entry.name === sport) ? [{ id: sport, label: sportLabel(sport), count: 0 }] : [])]
+  const chosen = entries.find((entry) => entry.id === sport)!
+  const close = () => setOpen(false)
+  const first = `sports:sport:option:${chosen.id}`
+  const list = <FocusGroup focusKey="sports:sport:options" boundary className="chip-menu-list" role="menu" label="Sport">
+    {entries.map((entry) => <Focusable key={entry.id} focusKey={`sports:sport:option:${entry.id}`} className="chip-menu-item fx-none" role="menuitemradio" aria={{ checked: entry.id === sport }} data-testid="sports-sport-option"
+      label={counted ? `${entry.label} (${entry.count})` : entry.label} onEnter={() => { onChange(entry.id); close() }}>
+      <Icon name="check" size={16} />
+      <span className="truncate">{entry.label}</span>
+      {counted && <span className="label">{entry.count}</span>}
+    </Focusable>)}
+  </FocusGroup>
+  return <FocusGroup focusKey="sports:sports" className={cn('sports-chips', !phone && 'px-chips')} role="group" label="Sport">
+    <Focusable ref={button} focusKey="sports:sport" className="chip fx-flat sports-sport" aria-pressed={!!sport} label={counted ? `Sport: ${chosen.label} (${chosen.count})` : `Sport: ${chosen.label}`} data-testid="sports-sport"
+      aria={{ haspopup: phone ? 'dialog' : 'menu', expanded: open }} onEnter={() => setOpen(true)}>
+      <span className="truncate">{chosen.label}{counted ? ` · ${chosen.count}` : ''}</span><Icon name="down" size={14} />
+    </Focusable>
+    {phone ? <Modal open={open} onClose={close} title="Sport" firstFocusKey={first} variant="sheet" testId="sports-sport-list">{list}</Modal>
+      : open && <Popover anchor={button} firstFocusKey={first} onClose={close} className="sports-sport-list">{list}</Popover>}
+  </FocusGroup>
 }
 
 /** A game as a 16:9 tile: the matchup card when both sides are known, else its title over the sport's tint. */

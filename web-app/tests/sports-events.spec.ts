@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { signIn, navTo } from './helpers'
-import { fits, listing, stubSports, type StubEvent } from './sports-helpers'
+import { fits, listing, pickSport, sportOptions, stubSports, type StubEvent } from './sports-helpers'
 
 const EVENTS: StubEvent[] = [
   { id: 'current', title: 'Blue Club vs Gold Club', sport: 'Soccer', startMin: -10, home: 'Blue Club', away: 'Gold Club', feeds: [{ id: 'A', number: 11, language: 'eng' }, { id: 'B', number: 12, quality: 'HD', language: 'fra' }] },
@@ -105,21 +105,28 @@ test('the day switch asks for that day in the viewer’s zone and never lists a 
   expect(await fits(page)).toBe(true)
 })
 
-test('sport chips keep every sport and its count while one is chosen', async ({ page }) => {
+test('the sport list keeps every sport and its count while one is chosen', async ({ page }) => {
   await signIn(page)
   await page.goto('/sports')
-  const chips = page.getByTestId('sports-chip')
-  // A chip reads as its row does: the hub's "American football" is "Football" on both.
-  await expect(chips).toHaveText(['All · 3', 'Football · 1', 'Soccer · 1', 'Tennis · 1'])
+  const sport = page.getByTestId('sports-sport')
+  await expect(sport).toHaveText('All sports · 3')
+  await expect(sport).toHaveAttribute('aria-pressed', 'false')
+  await sport.click()
+  // An entry reads as its row does: the hub's "American football" is "Football" on both.
+  expect(await sportOptions(page)).toEqual(['All sports (3)', 'Football (1)', 'Soccer (1)', 'Tennis (1)'])
+  await page.keyboard.press('Escape')
   await expect(page.getByTestId('sports-row').filter({ hasText: 'Upcoming matchup from guide' })).toHaveAttribute('aria-label', 'Football')
-  await page.getByRole('button', { name: 'Tennis · 1', exact: true }).click()
+  await pickSport(page, 'Tennis')
   await expect(page.getByTestId('sports-listing')).toHaveCount(1)
-  await expect(chips).toHaveText(['All · 3', 'Football · 1', 'Soccer · 1', 'Tennis · 1'])
-  await expect(page.getByRole('button', { name: 'Tennis · 1', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(sport).toHaveText('Tennis · 1')
+  await expect(sport).toHaveAttribute('aria-pressed', 'true')
+  await sport.click()
+  expect(await sportOptions(page)).toEqual(['All sports (3)', 'Football (1)', 'Soccer (1)', 'Tennis (1)'])
+  await expect(page.getByRole('menuitemradio', { name: 'Tennis (1)', exact: true })).toHaveAttribute('aria-checked', 'true')
   // Nothing live in that sport: the screen says so and names what is next.
-  await page.getByRole('button', { name: 'Football · 1', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'Football (1)', exact: true }).click()
   await expect(page.getByTestId('sports-live')).toContainText(/No confirmed live games right now\. Next: Upcoming matchup from guide (tomorrow )?at \d/)
-  await page.getByRole('button', { name: 'All · 3', exact: true }).click()
+  await pickSport(page, 'All sports')
   await expect(page.getByTestId('sports-row').getByTestId('sports-listing')).toHaveCount(3)
 })
 

@@ -58,7 +58,8 @@ fun mediaRatingBody(id: String, vote: String?): kotlinx.serialization.json.JsonO
     put("vote", vote?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
 }
 @Serializable data class AdultUnlock(val pin: String)
-@Serializable data class NativeSportsFilters(val language: String? = null, val sport: String? = null, val date: String? = null, val status: String = "all", val query: String = "")
+/** [status] "live" asks for live games alone and "replay" for the replays; [replays] false leaves every replay out of the answer and its counts. */
+@Serializable data class NativeSportsFilters(val language: String? = null, val sport: String? = null, val date: String? = null, val status: String = "all", val query: String = "", val replays: Boolean = true)
 @Serializable data class SportsListing(
     val id: String, val sport: String, val title: String,
     @SerialName("channel_id") val channelId: String,
@@ -160,7 +161,8 @@ object SportsKinds {
 /**
  * Query for GET /sports/events as the Sports screen asks it: everything that is not over
  * (`status=active`: live, upcoming and game channels) for [days] calendar days from [date] in the
- * viewer's own [timezone].
+ * viewer's own [timezone]. The screen is of live sport: its lists and counts ask with `replays=false`,
+ * and its Replays row asks for those alone (`status=replay`).
  */
 fun sportsEventParameters(filters: NativeSportsFilters, date: String, days: Int, timezone: String, offset: Int, limit: Int = 100): Map<String, String> = buildMap {
     filters.language?.let { put("language", it) }
@@ -170,7 +172,8 @@ fun sportsEventParameters(filters: NativeSportsFilters, date: String, days: Int,
     put("timezone", timezone)
     put("days", days.coerceIn(1, 7).toString())
     // Live now asks for live games alone ([NativeSportsFilters.status] "live"): a busy afternoon has more live listings than a page.
-    put("status", if (filters.status == "live") "live" else "active")
+    put("status", if (filters.status == "live" || filters.status == "replay") filters.status else "active")
+    if (!filters.replays) put("replays", "false")
     put("offset", offset.coerceAtLeast(0).toString()); put("limit", limit.coerceIn(1, 100).toString())
 }
 @Serializable data class SportsEventCoverage(

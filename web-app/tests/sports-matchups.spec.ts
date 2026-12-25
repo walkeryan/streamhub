@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { asOwner, fits, listing } from './sports-helpers'
+import { asOwner, fits, listing, pickSport } from './sports-helpers'
 
 // The fixture's football games with team facts (src/mocks/sports.ts, every team made up), listed when
 // sessionStorage['mock.sports'] is 'matchups': Lakeview at No. 12 Brookfield with art and live odds,
@@ -68,7 +68,7 @@ test('without odds there is no bar, and without art the two colours stand in', a
 
 test('a replay shows no clock, no score and no odds', async ({ page }) => {
   await open(page)
-  const game = page.getByTestId('sports-also-on').getByTestId('sports-listing').filter({ hasText: 'Southgate' })
+  const game = page.getByTestId('sports-replays').getByTestId('sports-listing').filter({ hasText: 'Southgate' })
   await expect(game).toContainText('Replay')
   await expect(game).not.toContainText('LIVE')
   await expect(game.getByTestId('matchup-home').getByTestId('matchup-name')).toHaveText('Southgate')
@@ -119,7 +119,7 @@ test('a game to come shows its art or colours and each side ranking before its n
   await page.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
   // A sport chosen: the list, with each side's ranking before its name.
-  await page.getByRole('button', { name: /^College Football · / }).click()
+  await pickSport(page, 'College Football')
   const row = page.getByTestId('sports-upcoming').getByTestId('sports-listing').filter({ hasText: 'Eastgate Elks' })
   await expect(row).toContainText('#8Eastgate Elks at #21Westbrook Wolves')
 })

@@ -36,4 +36,18 @@ class CatalogFiltersTest {
         assertEquals(85, page.coverage.scheduledChannels)
         assertEquals(1, page.items.size)
     }
+    @Test fun sportsEventsAskForLiveSportWithoutReplaysAndForTheReplaysApart() {
+        val games = sportsEventParameters(NativeSportsFilters(language = "eng", sport = "Tennis", query = " open ", replays = false), "2026-12-25", 2, "America/New_York", 0, 100)
+        assertEquals("false", games["replays"])
+        assertEquals("active", games["status"])
+        assertEquals(listOf("eng", "Tennis", "open", "2026-12-25", "2"), listOf("language", "sport", "q", "date", "days").map { games[it] })
+        assertEquals("live", sportsEventParameters(NativeSportsFilters(status = "live", replays = false), "2026-12-25", 1, "UTC", 0, 40)["status"])
+        // The Replays row: the same day, language, sport and search, with the replays alone. The server's default lists them.
+        val replays = sportsEventParameters(NativeSportsFilters(language = "eng", sport = "Tennis", query = "open", status = "replay"), "2026-12-25", 2, "America/New_York", 0, 40)
+        assertEquals("replay", replays["status"])
+        assertFalse("replays" in replays)
+        assertEquals("40", replays["limit"])
+        assertEquals(games - setOf("replays", "status", "limit"), replays - setOf("status", "limit"))
+        assertFalse("replays" in sportsEventParameters(NativeSportsFilters(), "2026-12-25", 1, "UTC", 0))
+    }
 }
