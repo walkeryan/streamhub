@@ -37,7 +37,7 @@ from app.services.event_slots import (
     quality_hint,
     slot_programme_id,
 )
-from app.services.listing_cache import listing_cached
+from app.services.listing_cache import request_scope
 from app.services.sports_facts import normalise_name
 
 if TYPE_CHECKING:  # the channel service stamps these facts on its programmes
@@ -552,6 +552,12 @@ async def sports_events(
             )
         )
         counts[sport] = len(events)
+    elif sport is None and clock:
+        # The read above is the one that counts every sport: the requests that pick a sport next
+        # (a screen's row per sport) are given this count instead of reading the guide again.
+        channels._db.result_cache.put(
+            _counts_key(profile_id, start, stop, language, status, q, replays), dict(counts), SPORT_COUNTS_TTL
+        )
     limit, offset = max(1, min(100, limit)), max(0, offset)
     page = events[offset : offset + limit]
     if matchups is not None:
@@ -575,11 +581,28 @@ async def sports_events(
     }
 
 
-# Every sport is counted again for a request that picks one. A screen asks for a dozen of those at
-# once (a row per sport) and again every half minute: they share one read, and for this long the
-# requests after them its answer. A change to the guide or the line-up ends that at once; until then
-# another sport's chip may count a game that ended within these seconds.
-SPORT_COUNTS_TTL = 45.0
+# Every sport is counted again for a request that picks one. A screen asks for its page with no sport
+# picked again every half minute, and that page leaves the count it made. Its rows (one per sport)
+# are asked on their own timer and use that count; where there is none, they share a single read.
+# The count is kept for this long whatever is committed meanwhile (a playback report lands between
+# a screen's requests): until the next such page or the end of these seconds, another sport's count
+# may miss a change to the guide or the line-up, or hold a game that has ended.
+SPORT_COUNTS_TTL = 30.0
+
+
+def _counts_key(
+    profile_id: str,
+    start: datetime,
+    stop: datetime,
+    language: str | None,
+    status: str,
+    q: str | None,
+    replays: bool,
+) -> tuple[Any, ...]:
+    """Where every sport's count under these filters is kept, for this profile and what the request may see."""
+    # The search is matched without regard to case; nothing else about it is normalised.
+    params = (start.isoformat(), stop.isoformat(), language, status, (q or "").strip().lower(), replays)
+    return "sports-counts", profile_id, request_scope(), params
 
 
 async def _sport_counts(
@@ -597,11 +620,11 @@ async def _sport_counts(
 ) -> dict[str, int]:
     """How many events each sport has between ``start`` and ``stop`` with no sport picked.
 
-    With ``clock`` the answer may be one a request of the last seconds was given: these are a
-    screen's chip numbers. A caller that names its own moment gets that moment's count.
+    With ``clock`` the answer may be one a request of the last seconds was given or left behind:
+    these are a screen's counts. A caller that names its own moment gets that moment's count.
     """
 
-    async def count() -> dict[str, Any]:
+    async def count() -> dict[str, int]:
         listed, *_ = await _grouped_events(
             channels,
             profile_id,
@@ -614,16 +637,14 @@ async def _sport_counts(
             q=q,
             replays=replays,
         )
-        return {"counts": dict(Counter(event["sport"] for event in listed))}
+        return dict(Counter(event["sport"] for event in listed))
 
     if not clock:
-        return dict((await count())["counts"])
-    # The search is matched without regard to case; nothing else about it is normalised.
-    params = (start.isoformat(), stop.isoformat(), language, status, (q or "").strip().lower(), replays)
-    cached = await listing_cached(
-        channels._db, profile_id, "sports-counts", params, count, ttl=SPORT_COUNTS_TTL, tolerate_change=True
+        return await count()
+    counts: dict[str, int] = await channels._db.result_cache.get(
+        _counts_key(profile_id, start, stop, language, status, q, replays), count, SPORT_COUNTS_TTL
     )
-    return dict(cached["counts"])
+    return counts
 
 
 # The same game in two wordings starts within this much: a network's block opens before the kickoff
