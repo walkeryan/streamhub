@@ -993,7 +993,7 @@ async def _grouped_events(
         )
         entry = feed(row, ids.prog_id(row[6]), row[12])
         entry["_span"] = (row[9], row[10])
-        entry["_block"] = advertised is not None  # listed at its kickoff, recorded as its guide block
+        entry["_block"] = game is not None  # a league feed: whatever it is listed as, its guide row is a long block
         event["feeds"].append(entry)
         if _CLOCK_LEAD.match(shown):
             slotted.add(event_id)

@@ -45,7 +45,8 @@ private fun stamp(iso: String): String {
  * Record, as a side panel: this programme (with its tuner conflicts, another airing and a priority),
  * every new episode, every game of a team, or (advanced) every title with a word in it, and the window
  * those rules record. Opened on a guide programme or a sports event ([RecordTarget.game]). [watch] adds
- * what can be watched first (Join live, Start over, Resume) for a programme that is on.
+ * what can be watched first (Join live, Start over, Resume) for a programme that is on. [onNow] says
+ * whether it is, where the target's own start does not: a game to come whose guide block has begun.
  */
 @Composable
 internal fun RecordDrawer(
@@ -53,6 +54,7 @@ internal fun RecordDrawer(
     a: RecordActions,
     canRecord: Boolean,
     now: Long = System.currentTimeMillis(),
+    onNow: Boolean? = null,
     watch: (@Composable ColumnScope.(FocusRequester?) -> Unit)? = null,
 ) {
     val t = ui.target ?: return
@@ -74,7 +76,7 @@ internal fun RecordDrawer(
     val busy = ui.busy
     val conflict = ui.plan?.let(::conflictLine)
     // The first row: what is on is watched first; else stop or record.
-    val watchFirst = watch != null && start <= now && stop > now
+    val watchFirst = watch != null && (onNow ?: (start <= now && stop > now))
     SideDrawer(t.title, a.onClose, first, subtitle = facts, tag = "record", width = 360.dp, leftCloses = false) {
         ui.error?.let { DrawerNote(it, Danger, Modifier.testTag("record:error")) }
         if (watch != null) watch(if (watchFirst) first else null)

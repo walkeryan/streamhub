@@ -198,6 +198,8 @@ internal fun SportsContent(
         val sheetEvent = sheet
         if (record.target != null && sheetEvent != null) RecordDrawer(
             record, recordActions.copyWith(onClose = { recordActions.onClose(); sheet = null; restore() }), state.canRecord, now,
+            // The game's own start, not its feed's: a league feed's guide block begins hours before the kickoff.
+            onNow = isLive(sheetEvent, now) || sheetEvent.kind == SportsKinds.CHANNEL,
             watch = { first -> SheetWatch(sheetEvent, now, state.today, record.entries, first, onWatch = {
                 recordActions.onClose(); sheet = null
                 if (sheetEvent.feeds.size == 1) onWatch(sheetEvent.feeds[0].channelId) else onPick(sheetEvent)

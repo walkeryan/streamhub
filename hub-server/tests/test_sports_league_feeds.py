@@ -243,7 +243,12 @@ async def test_one_network_on_two_channels_lists_a_programme_once(api: Api) -> N
 async def test_a_feed_title_without_a_readable_day_is_still_the_leagues_game(api: Api) -> None:
     source = await add_lineup(
         api,
-        [("ice", "League", "NHL Game 03"), ("court", "League", "NBA Game 02"), ("late", "League", "NBA Game HD")],
+        [
+            ("ice", "League", "NHL Game 03"),
+            ("court", "League", "NBA Game 02"),
+            ("late", "League", "NBA Game HD"),
+            ("rink", "Locals", "HARBOR 21 (WHBR) HD"),
+        ],
         config=EASTERN,
     )
     block = (at(25, 18), at(26, 6))
@@ -251,6 +256,9 @@ async def test_a_feed_title_without_a_readable_day_is_still_the_leagues_game(api
         api,
         source,
         listing("ice", "Otters at Pelicans", *block),
+        listing(
+            "rink", "Harbor City Otters at Port Linden Pelicans", at(25, 18, 30), at(25, 21, 30), category="NHL Hockey"
+        ),
         # A league that plays every day means tonight; the NFL's night marks are not its own.
         listing("court", "7pm Herons at Lynx", *block),
         listing("late", "SNF 8pm Ravens at Stags", *block),
@@ -261,6 +269,8 @@ async def test_a_feed_title_without_a_readable_day_is_still_the_leagues_game(api
         "Herons at Lynx": ("Basketball", "NBA", at(26, 0), at(26, 0) + GAME),
         "SNF 8pm Ravens at Stags": ("Basketball", "NBA", *block),
     }
+    # With or without a kickoff, a league feed's guide row is a block: the station's own programme leads.
+    assert names(listed["Otters at Pelicans"]) == ["HARBOR 21 (WHBR) HD", "NHL Game 03"]
     # Only a kickoff the title gives is evidence of a live game.
     assert {title: e["live_evidence"] for title, e in listed.items()} == {
         "Otters at Pelicans": False,
