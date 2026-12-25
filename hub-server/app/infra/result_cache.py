@@ -77,6 +77,21 @@ def derived_only(obj: Any, derived: frozenset[str]) -> bool:
     return changed <= derived
 
 
+def _navigation_snapshot(statement: Any) -> bool:
+    """Whether a statement writes one channel-list snapshot (``chlist:``) and nothing else.
+
+    A channel listing and every live start store the list a player moves through, as one upsert.
+    Like the same row written through the ORM (``before_flush`` below), it is derived read state:
+    counting it would end every profile's cached listings each time anyone opened a channel.
+    """
+    from sqlalchemy.sql.elements import BindParameter
+
+    for field, value in (getattr(statement, "_values", None) or {}).items():
+        if getattr(field, "name", field) == "key":
+            return isinstance(value, BindParameter) and str(value.value or "").startswith("chlist:")
+    return False
+
+
 class CatalogRevisions:
     """Commit-scoped revisions. Profile updates never evict unrelated profiles."""
 
@@ -142,6 +157,8 @@ class CatalogRevisions:
                 return
             statement = state.statement
             table = statement.table.name
+            if table == "setting" and _navigation_snapshot(statement):
+                return
             if table not in self.PERSONAL:
                 mark(table, set())
                 return

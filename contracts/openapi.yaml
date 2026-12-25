@@ -3705,6 +3705,7 @@ paths:
         - {in: query, name: status, schema: {type: string, enum: [all, active, current, live, upcoming, replay], default: all}, description: "active = current, upcoming and game channels (everything but ended)"}
         - {in: query, name: language, schema: {type: string}}
         - {in: query, name: sport, schema: {type: string, maxLength: 80}, description: "A name from the page's sports list; an unknown one matches nothing."}
+        - {in: query, name: replays, schema: {type: boolean, default: true}, description: "false leaves out, and does not count, everything the guide marks or words as a replay: a screen of live sport lists those apart, with status replay."}
         - {in: query, name: q, schema: {type: string, maxLength: 200}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 40}}
         - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}

@@ -1,6 +1,10 @@
 package com.streamhub.tv.feature.browse
 
+import com.streamhub.tv.core.data.model.CatalogFacet
 import com.streamhub.tv.core.data.model.ChannelGroup
+import com.streamhub.tv.core.data.model.MatchupTeam
+import com.streamhub.tv.core.data.model.SportsEvent
+import com.streamhub.tv.core.data.model.SportsMatchup
 import com.streamhub.tv.core.data.model.RecordingPlan
 import com.streamhub.tv.core.data.model.DvrAiring
 import kotlinx.coroutines.Dispatchers
@@ -231,6 +235,102 @@ class LiveTvModelsTest {
         // The language saved is the profile's own; the live row asks for live games alone.
         assertTrue(live.eventCalls.any { it.first.status == "live" })
         assertTrue(live.eventCalls.all { it.first.language == "eng" })
+    }
+
+    @Test fun theScreenAsksForLiveSportWithoutReplaysAndForTheReplaysApart() = runTest(dispatcher) {
+        val now = System.currentTimeMillis()
+        val vm = SportsViewModel(live) { now }
+        advanceUntilIdle()
+        // The page, Live now and each sport's row leave the replays out; one request asks for them alone.
+        val (replays, games) = live.eventCalls.withIndex().partition { it.value.first.status == "replay" }
+        assertEquals(1, replays.size)
+        assertTrue(replays.single().value.first.replays)
+        assertEquals(Triple(2, 0, SportsViewModel.ROW), live.eventPages[replays.single().index])
+        assertTrue(games.size >= 6)
+        assertTrue(games.all { !it.value.first.replays })
+        val s = vm.state.value
+        assertEquals(5, s.sportTotal)
+        assertTrue((s.events + s.liveRow.orEmpty() + s.rows.flatMap { it.games }).none { it.replay })
+        // Those on now first, then those to come in time order.
+        assertEquals(listOf("r1", "r3", "r2"), sportsLayout(s, now).replays.map { it.id })
+        // A sport and a search: the replays are asked for with the same ones, and come again with the rest.
+        live.eventCalls.clear()
+        vm.setSport("Golf")
+        vm.search("Summit")
+        advanceUntilIdle()
+        val asked = live.eventCalls.map { it.first }
+        assertTrue(asked.filter { it.status != "replay" }.all { !it.replays && it.sport == "Golf" })
+        assertEquals("Summit", asked.last { it.status == "replay" }.query)
+        assertEquals("Golf", asked.last { it.status == "replay" }.sport)
+        assertEquals(asked.last { it.status != "replay" }.language, asked.last { it.status == "replay" }.language)
+        assertEquals(listOf("r2"), sportsLayout(vm.state.value, now).replays.map { it.id })
+        assertEquals(listOf("e3"), sportsLayout(vm.state.value, now).days.flatMap { it.second }.map { it.id })
+    }
+
+    @Test fun anOlderHubsReplaysAreKeptOutOfTheLiveSport() = runTest(dispatcher) {
+        live.oldHub = true
+        val now = System.currentTimeMillis()
+        val vm = SportsViewModel(live) { now }
+        advanceUntilIdle()
+        assertTrue(vm.state.value.events.any { it.replay })
+        val layout = sportsLayout(vm.state.value, now)
+        assertEquals(listOf("e1"), layout.live.map { it.id })
+        assertEquals(listOf("e2"), layout.alsoOn.map { it.id })
+        assertEquals(listOf("e1", "e4"), layout.rows.first { it.name == "American football" }.games.map { it.id })
+        assertTrue(layout.rows.flatMap { it.games }.none { it.replay })
+        assertEquals("e1", layout.first?.id)
+        assertEquals("e3", layout.next?.id)
+        assertEquals(listOf("r1", "r3", "r2"), layout.replays.map { it.id })
+        vm.setSport("Golf")
+        advanceUntilIdle()
+        assertEquals(listOf("e3"), sportsLayout(vm.state.value, now).days.flatMap { it.second }.map { it.id })
+    }
+
+    @Test fun aSportsRowListsLiveThenToComeWithNamedSidesBeforeLabels() {
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val h = 3_600_000L
+        fun iso(ms: Long) = java.time.Instant.ofEpochMilli(ms).toString()
+        fun game(id: String, from: Long, sides: Boolean, matchup: Boolean = false) = SportsEvent(
+            id, if (sides) "Miners at Herons" else "College Football", "American football", iso(now + from), iso(now + from + 3 * h), if (from <= 0) "live" else "upcoming",
+            liveEvidence = from <= 0, home = if (sides) "Herons" else null, away = if (sides) "Miners" else null,
+            matchup = if (matchup) SportsMatchup(MatchupTeam("Miners", "Miners", "#c77d1a"), MatchupTeam("Herons", "Herons", "#2e7d5b")) else null,
+        )
+        val games = listOf(
+            game("tomorrow-label", 25 * h, sides = false), game("label-1", 1 * h, sides = false), game("live-label", -h, sides = false),
+            game("tomorrow-sides", 26 * h, sides = true), game("sides-4", 4 * h, sides = true), game("live-sides", -h / 2, sides = true),
+            game("matchup-5", 5 * h, sides = true, matchup = true), game("sides-2", 2 * h, sides = true), game("live-sides-2", -2 * h, sides = true),
+            game("ended", -5 * h, sides = true), game("replay", 3 * h, sides = true).copy(replay = true),
+        )
+        val today = dayOf(now)
+        val s = SportsState(ready = true, today = today, date = today, loading = false, rows = listOf(SportRow("American football", games, games.size)))
+        // Live first (two sides, in the hub's order, then the label), then to come, today before tomorrow:
+        // in each day two sides (a known matchup first, then by time) and only then the label, though it starts first.
+        assertEquals(
+            listOf("live-sides", "live-sides-2", "live-label", "matchup-5", "sides-2", "sides-4", "label-1", "tomorrow-sides", "tomorrow-label"),
+            sportsLayout(s, now).rows.single().games.map { it.id },
+        )
+        // Tomorrow's page: nothing of today.
+        val next = s.copy(date = moveDay(today, 1))
+        assertEquals(listOf("tomorrow-sides", "tomorrow-label"), sportsLayout(next, now).rows.single().games.map { it.id })
+    }
+
+    @Test fun theSportButtonReadsThePickedSportAndItsCount() {
+        val sports = listOf(CatalogFacet("American football", 78), CatalogFacet("Golf", 10), CatalogFacet("Sports", 500))
+        val all = SportsState(ready = true, loading = false, sports = sports)
+        assertEquals("All sports · 588", all.sportSummary)
+        assertEquals(sports, all.sportChoices)
+        assertEquals("All sports", SportsState().sportSummary)
+        val football = all.copy(saved = SavedSports(sport = "American football"))
+        assertEquals("Football · 78", football.sportSummary)
+        assertEquals(sports, football.sportChoices)
+        // A saved sport with no games today is still the picked value, and is in the list to say so.
+        val none = all.copy(saved = SavedSports(sport = "Tennis"))
+        assertEquals("Tennis · 0", none.sportSummary)
+        assertEquals(sports + CatalogFacet("Tennis", 0), none.sportChoices)
+        // While its count is on the way it claims none.
+        assertEquals("Tennis", none.copy(loading = true).sportSummary)
+        assertEquals(sports, none.copy(loading = true).sportChoices)
     }
 
     @Test fun aSportChipIsSavedAndListsByDay() = runTest(dispatcher) {

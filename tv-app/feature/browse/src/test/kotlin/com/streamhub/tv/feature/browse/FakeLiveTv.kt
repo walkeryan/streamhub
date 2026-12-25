@@ -61,6 +61,15 @@ object LiveFixtures {
         SportsEvent("e5", "Midweek Boxing Night", "Combat sports", iso(now + 26 * H), iso(now + 29 * H), "upcoming", feeds = listOf(feed(9, "p:e5"))),
     )
 
+    /** Replays, apart from the games: one on now, two to come (listed out of time order). */
+    fun replays(now: Long): List<SportsEvent> = listOf(
+        SportsEvent("r2", "Summit Open: Round 1 (Replay)", "Golf", iso(now + 5 * H), iso(now + 7 * H), "upcoming", replay = true, feeds = listOf(feed(9, "p:r2"))),
+        SportsEvent("r1", "Lakeview Kestrels at Brookfield Badgers (Replay)", "American football", iso(now - H), iso(now + H), "live", replay = true,
+            feeds = listOf(feed(9, "p:r1")), away = "Lakeview Kestrels", home = "Brookfield Badgers"),
+        SportsEvent("r3", "Harbour City v Northfield Rovers (Replay)", "Football", iso(now + 3 * H), iso(now + 4 * H), "upcoming", replay = true,
+            feeds = listOf(feed(3, "p:r3")), home = "Harbour City", away = "Northfield Rovers"),
+    )
+
     val networks = listOf(
         SportsChannel("ch:3", Fixtures.channel(3).name, 103, group = "Sport", quality = "HD"),
         SportsChannel("ch:9", Fixtures.channel(9).name, 109, group = "Sport"),
@@ -152,16 +161,23 @@ class FakeLiveTv(private val now: () -> Long = System::currentTimeMillis) : Live
     var sports = SavedSports(language = "mine")
     val savedSports = mutableListOf<SavedSports>()
     val eventCalls = mutableListOf<Pair<NativeSportsFilters, String>>()
+    /** Each events request's days, offset and limit, in step with [eventCalls]. */
+    val eventPages = mutableListOf<Triple<Int, Int, Int>>()
+    /** An older hub: it does not know `replays=false` and lists the replays among the games. */
+    var oldHub = false
     override suspend fun savedSports() = sports
     override suspend fun saveSports(value: SavedSports) { sports = value; savedSports += value }
     override suspend fun sportsEvents(filters: NativeSportsFilters, date: String, days: Int, offset: Int, limit: Int): SportsEventsPage {
         eventCalls += filters to date
+        eventPages += Triple(days, offset, limit)
         val t = now()
-        var list = LiveFixtures.events(t)
+        val all = (LiveFixtures.events(t) + LiveFixtures.replays(t)).filter { oldHub || filters.replays || !it.replay }
+        var list = all
         if (filters.status == "live") list = list.filter { isLive(it, t) }
+        if (filters.status == "replay") list = list.filter { it.replay }
         filters.sport?.let { s -> list = list.filter { it.sport == s } }
         if (filters.query.isNotBlank()) list = list.filter { it.title.contains(filters.query, true) }
-        val facets = LiveFixtures.events(t).groupBy { it.sport }.map { (k, v) -> CatalogFacet(k, v.size) }
+        val facets = all.groupBy { it.sport }.map { (k, v) -> CatalogFacet(k, v.size) }
         return SportsEventsPage(events = list.drop(offset).take(limit), total = list.size, sports = facets)
     }
     override suspend fun sportsChannels(language: String?, q: String?, limit: Int) = SportsChannelsPage(LiveFixtures.networks, LiveFixtures.networks.size)

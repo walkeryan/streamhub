@@ -39,11 +39,12 @@ test('Sports waits for saved filters, reloads them, and isolates another profile
   })
   await signIn(page)
   await page.getByRole('navigation').getByRole('link', { name: 'Sports', exact: true }).click()
-  // Language lives in the search panel, sport on the chips: both are this profile's saved filters.
+  // Language lives in the search panel, sport in the sport list: both are this profile's saved filters.
   await page.getByTestId('sports-filters').click()
   await page.getByRole('button', { name: 'All languages', exact: true }).click()
   await page.getByRole('button', { name: 'Done', exact: true }).click()
-  await page.getByRole('button', { name: 'Tennis · 1', exact: true }).click()
+  await page.getByTestId('sports-sport').click()
+  await page.getByRole('menuitemradio', { name: 'Tennis (1)', exact: true }).click()
   await expect.poll(() => docs.p2['sportsFilters.v1']).toEqual({ language: 'all', sport: 'Tennis' })
   expect(docs.p2.unrelated).toBe('keep')
   blockReads = true
@@ -54,7 +55,7 @@ test('Sports waits for saved filters, reloads them, and isolates another profile
   expect(queries.length).toBe(before)
   blockReads = false
   release()
-  await expect(page.getByRole('button', { name: 'Tennis · 1', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('sports-sport')).toHaveText('Tennis · 1')
   await expect(page.getByTestId('sports-listing')).toHaveCount(1)
   await page.getByTestId('sports-filters').click()
   await expect(page.getByRole('button', { name: 'All languages', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -67,7 +68,7 @@ test('Sports waits for saved filters, reloads them, and isolates another profile
     const { profiles, DISCLAIMER } = await import(/* @vite-ignore */ fixtures)
     useSession.getState().setSession('mock-access-p1', 'mock-refresh-p1', { ...profiles[0], disclaimer_accepted_version: DISCLAIMER.version })
   })
-  await expect(page.getByRole('button', { name: 'Basketball · 1', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('sports-sport')).toHaveText('Basketball · 1')
   await page.getByTestId('sports-filters').click()
   await expect(page.getByRole('button', { name: 'English', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => queries.at(-1)).toEqual({ profile: 'Bearer mock-access-p1', language: 'eng', sport: 'Basketball' })

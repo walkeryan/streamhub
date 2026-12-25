@@ -5,6 +5,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -136,9 +139,86 @@ class LiveTvFocusTest {
         assertEquals("sports:sheet:watch", focusedTag())
         back()
         assertEquals("sports:tile:e1", focusedTag())
-        // Up reaches the day and the sport chips.
+        // Up reaches the sport and the day.
         press(Key.DirectionUp)
-        assertTrue(focusedTag(), focusedTag().startsWith("chip:"))
+        assertEquals("sports:sport", focusedTag())
+        press(Key.DirectionRight)
+        assertEquals("chip:Today", focusedTag())
+    }
+
+    @Test fun theSportButtonOpensTheListOfSportsAndAPickFilters() {
+        show(Dest.Sports)
+        press(Key.DirectionUp)
+        assertEquals("sports:sport", focusedTag())
+        rule.onNodeWithTag("sports:sport").assertTextEquals("All sports · 5")
+        rule.onNodeWithTag("sports:chips").assertDoesNotExist()
+        press(Key.DirectionCenter)
+        rule.onNodeWithTag("sports:sport-list").assertExists()
+        // All sports first, ticked; then every sport with its count.
+        assertEquals("sports:sport:all", focusedTag())
+        rule.onNodeWithTag("sports:sport:all").assertIsSelected()
+        rule.onNodeWithTag("sports:sport:American football", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("sports:sport:Combat sports").assertIsNotSelected()
+        // Back closes it; focus returns to the button.
+        back()
+        rule.onNodeWithTag("sports:sport-list").assertDoesNotExist()
+        assertEquals("sports:sport", focusedTag())
+        assertTrue(live.savedSports.isEmpty())
+        // A pick closes it and filters, as a chip did.
+        press(Key.DirectionCenter)
+        press(Key.DirectionDown)
+        assertEquals("sports:sport:American football", focusedTag())
+        press(Key.DirectionCenter)
+        settle(600)
+        rule.onNodeWithTag("sports:sport-list").assertDoesNotExist()
+        assertEquals("American football", live.savedSports.last().sport)
+        assertEquals("sports:sport", focusedTag())
+        rule.onNodeWithTag("sports:sport").assertTextEquals("Football · 2")
+        // The list opens on the picked sport; All sports clears it.
+        press(Key.DirectionCenter)
+        assertEquals("sports:sport:American football", focusedTag())
+        rule.onNodeWithTag("sports:sport:American football").assertIsSelected()
+        press(Key.DirectionUp)
+        assertEquals("sports:sport:all", focusedTag())
+        press(Key.DirectionCenter)
+        settle(600)
+        assertEquals("", live.savedSports.last().sport)
+        assertEquals("sports:sport", focusedTag())
+        rule.onNodeWithTag("sports:sport").assertTextEquals("All sports · 5")
+    }
+
+    @Test fun aSavedSportWithNoGamesIsStillThePickedValue() {
+        live.sports = SavedSports(language = "mine", sport = "Tennis")
+        show(Dest.Sports)
+        assertEquals("sports:sport", focusedTag())
+        rule.onNodeWithTag("sports:sport").assertTextEquals("Tennis · 0")
+        press(Key.DirectionCenter)
+        assertEquals("sports:sport:Tennis", focusedTag())
+        rule.onNodeWithTag("sports:sport:Tennis").assertIsSelected()
+        pressUntil(Key.DirectionUp, "sports:sport:all", 6)
+        press(Key.DirectionCenter)
+        settle(600)
+        assertEquals("", live.savedSports.last().sport)
+        rule.onNodeWithTag("sports:sport").assertTextEquals("All sports · 5")
+    }
+
+    @Test fun replaysHaveARowOfTheirOwnBelowTheLiveSport() {
+        show(Dest.Sports)
+        // No replay among the live sport: the game on now and the one to come are side by side.
+        rule.onNodeWithTag("sports:tile:r1").assertDoesNotExist()
+        rule.onNodeWithTag("sports:tile:r3").assertDoesNotExist()
+        // Down the page: the Replays row, the one on now first.
+        pressUntil(Key.DirectionDown, "sports:tile:r1", 10)
+        rule.onNodeWithTag("sports:replays").assertExists()
+        press(Key.DirectionCenter)
+        assertEquals(listOf("ch:9"), played)
+        // One to come opens its panel.
+        press(Key.DirectionRight)
+        assertEquals("sports:tile:r3", focusedTag())
+        press(Key.DirectionCenter)
+        rule.onNodeWithTag("record").assertExists()
+        back()
+        assertEquals("sports:tile:r3", focusedTag())
     }
 
     @Test fun recordingsTabsRowsAndThePlan() {

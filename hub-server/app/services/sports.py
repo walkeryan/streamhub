@@ -483,6 +483,7 @@ async def sports_events(
     sport: str | None = None,
     status: str = "all",
     q: str | None = None,
+    replays: bool = True,
     limit: int = 40,
     offset: int = 0,
     now: datetime | None = None,
@@ -497,7 +498,10 @@ async def sports_events(
     no claim about when it plays.
 
     ``sports`` counts every sport's events under the other filters, whichever sport is picked: a
-    screen's chips are that list, and picking one must not take the others away.
+    screen's sport list is that list, and picking one must not take the others away.
+
+    Without ``replays`` nothing the guide marks or words as a replay is listed or counted: a screen
+    of live sport asks for that, and for ``status`` ``replay`` where it shows the replays.
 
     ``matchups`` (``SportsFacts.annotate``) adds team facts and art to the football games of the
     returned page only. It is bounded and best effort: whatever it cannot do leaves ``matchup`` null.
@@ -517,7 +521,16 @@ async def sports_events(
     start = datetime.combine(day, time.min, zone).astimezone(UTC)
     stop = datetime.combine(day + timedelta(days=days), time.min, zone).astimezone(UTC)
     listed, eligible_count, scheduled, truncated = await _grouped_events(
-        channels, profile_id, start=start, stop=stop, now=now, language=language, sport=sport, status=status, q=q
+        channels,
+        profile_id,
+        start=start,
+        stop=stop,
+        now=now,
+        language=language,
+        sport=sport,
+        status=status,
+        q=q,
+        replays=replays,
     )
     counts = Counter(event["sport"] for event in listed)
     events = [event for event in listed if not sport or event["sport"] == sport]
@@ -535,6 +548,7 @@ async def sports_events(
                 language=language,
                 status=status,
                 q=q,
+                replays=replays,
             )
         )
         counts[sport] = len(events)
@@ -579,6 +593,7 @@ async def _sport_counts(
     language: str | None,
     status: str,
     q: str | None,
+    replays: bool,
 ) -> dict[str, int]:
     """How many events each sport has between ``start`` and ``stop`` with no sport picked.
 
@@ -588,14 +603,23 @@ async def _sport_counts(
 
     async def count() -> dict[str, Any]:
         listed, *_ = await _grouped_events(
-            channels, profile_id, start=start, stop=stop, now=now, language=language, sport=None, status=status, q=q
+            channels,
+            profile_id,
+            start=start,
+            stop=stop,
+            now=now,
+            language=language,
+            sport=None,
+            status=status,
+            q=q,
+            replays=replays,
         )
         return {"counts": dict(Counter(event["sport"] for event in listed))}
 
     if not clock:
         return dict((await count())["counts"])
     # The search is matched without regard to case; nothing else about it is normalised.
-    params = (start.isoformat(), stop.isoformat(), language, status, (q or "").strip().lower())
+    params = (start.isoformat(), stop.isoformat(), language, status, (q or "").strip().lower(), replays)
     cached = await listing_cached(
         channels._db, profile_id, "sports-counts", params, count, ttl=SPORT_COUNTS_TTL, tolerate_change=True
     )
@@ -767,6 +791,7 @@ async def _grouped_events(
     sport: str | None,
     status: str,
     q: str | None,
+    replays: bool = True,
 ) -> tuple[list[dict[str, Any]], int, int, bool]:
     """``(events, eligible channels, channels with a sports schedule, truncated)`` between ``start`` and ``stop``.
 
@@ -956,7 +981,7 @@ async def _grouped_events(
             or bool(_LIVE_LABEL.search(label))
             or (row[13] or "").strip().casefold().startswith("live coverage ")
         )
-        if status == "replay" and not replay:
+        if (status == "replay" and not replay) or (replay and not replays):
             continue
         # Only explicit matchups with identical title and exact schedule are
         # grouped across sources. Generic studio shows retain source/EPG identity.
@@ -1009,7 +1034,7 @@ async def _grouped_events(
         state = slot.state(now, config)
         window = slot.window(config)
         replay = bool(REPLAY.search(f"{slot.title} {slot.sport or ''}"))
-        if state == "ended" or (status == "replay" and not replay):
+        if state == "ended" or (status == "replay" and not replay) or (replay and not replays):
             continue
         if window is None:
             # No date in the name: a game channel, offered with today's events and never called live.

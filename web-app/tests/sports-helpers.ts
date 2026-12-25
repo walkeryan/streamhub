@@ -13,6 +13,8 @@ export interface StubNetwork { id: string; name: string; number: number; quality
  * Answer /sports/events and /sports/channels from a fixed list, the way the server would: only what
  * is live or still to come, inside the asked days, narrowed by sport and search, counted per sport
  * before the sport filter. The last query string is kept in sessionStorage['sports.query'].
+ * replays=false leaves replays out (and uncounted) unless `window.oldSportsServer` is set; status=replay sends them alone.
+ * Every events query string is pushed to `window.sportsQueries`.
  * `window.holdSports = true` parks the next events request until `window.releaseSports()`.
  */
 export async function stubSports(page: Page, events: StubEvent[], networks: StubNetwork[] = []) {
@@ -28,7 +30,8 @@ export async function stubSports(page: Page, events: StubEvent[], networks: Stub
         })) })
       }
       if (url.pathname !== '/api/v1/sports/events') return original(request)
-      const state = window as unknown as { holdSports?: boolean; sportsPending?: boolean; releaseSports?: () => void }
+      const state = window as unknown as { holdSports?: boolean; sportsPending?: boolean; releaseSports?: () => void; oldSportsServer?: boolean; sportsQueries?: string[] }
+      ;(state.sportsQueries ??= []).push(url.search)
       // The screen's own query asks for a page of 100; Live now and each sport's row ask for 40.
       const screen = url.searchParams.get('limit') === '100'
       if (state.holdSports && screen) { state.holdSports = false; state.sportsPending = true; await new Promise<void>((resolve) => { state.releaseSports = resolve }) }
@@ -46,7 +49,8 @@ export async function stubSports(page: Page, events: StubEvent[], networks: Stub
           replay: !!e.replay, live_evidence: e.live ?? (start <= now && stop > now), grouping_evidence: 'matching_title_and_time',
           feeds: e.feeds.map((f) => ({ programme_id: `prog:slot-${f.id}-${Math.floor(start / 1000)}`, channel_id: `ch:fixture:${f.id}`, channel_name: f.name ?? `Channel ${f.id}`, channel_number: f.number ?? null, quality: f.quality ?? null, source_id: 'fixture', source_name: 'Fixture', language: f.language ?? null, language_verified: false })),
         }
-      }).filter((e) => { const status = url.searchParams.get('status'); return status === 'live' ? e.status === 'current' && e.live_evidence && !e.replay : status === 'upcoming' || status === 'current' ? e.status === status : true }).filter((e) => e.status !== 'ended' && (e.kind === 'channel' ? from <= now && now < to : Date.parse(e.stop) > from && Date.parse(e.start) < to))
+      }).filter((e) => { const status = url.searchParams.get('status'); return status === 'live' ? e.status === 'current' && e.live_evidence && !e.replay : status === 'replay' ? e.replay : status === 'upcoming' || status === 'current' ? e.status === status : true })
+        .filter((e) => !e.replay || state.oldSportsServer || url.searchParams.get('replays') !== 'false').filter((e) => e.status !== 'ended' && (e.kind === 'channel' ? from <= now && now < to : Date.parse(e.stop) > from && Date.parse(e.start) < to))
         .filter((e) => !q || `${e.title} ${e.feeds.map((f) => f.channel_name).join(' ')}`.toLowerCase().includes(q))
         .sort((a, b) => Number(a.kind === 'channel') - Number(b.kind === 'channel') || Date.parse(a.start) - Date.parse(b.start))
       const counts = new Map<string, number>()
@@ -73,4 +77,11 @@ export async function asOwner(page: Page) {
 
 // A live game is a tile in Live now and in its sport's row: the first is the Live now one.
 export const listing = (page: Page, title: string) => page.getByTestId('sports-listing').filter({ hasText: title }).first()
+/** The sport button's list, as a screen reader names each entry: "Football (78)". */
+export const sportOptions = (page: Page) => page.getByTestId('sports-sport-option').evaluateAll((options) => options.map((option) => option.getAttribute('aria-label')))
+/** Open the sport button's list and choose the entry with this name ("All sports", "Tennis"). */
+export async function pickSport(page: Page, name: string) {
+  await page.getByTestId('sports-sport').click()
+  await page.getByTestId('sports-sport-option').filter({ has: page.getByText(name, { exact: true }) }).click()
+}
 export const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && Array.from(document.querySelectorAll('.dialog')).every((d) => d.scrollWidth <= d.clientWidth))

@@ -4758,6 +4758,8 @@ export interface paths {
                     language?: string;
                     /** @description A name from the page's sports list; an unknown one matches nothing. */
                     sport?: string;
+                    /** @description false leaves out, and does not count, everything the guide marks or words as a replay: a screen of live sport lists those apart, with status replay. */
+                    replays?: boolean;
                     q?: string;
                     limit?: number;
                     offset?: number;

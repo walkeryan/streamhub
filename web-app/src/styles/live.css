@@ -228,7 +228,12 @@
 .sports-head > .ds-section-action { flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
 .sports-tools { display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; min-width: 0; max-width: 100%; }
 .sports-tools > p { min-width: 0; }
-.sports-bar { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+/* The sport (one button that opens the list of sports) and the day, side by side; the day goes under it when both do not fit. */
+.sports-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; min-width: 0; }
+.sports-chips { display: flex; min-width: 0; }
+.sports-sport { max-width: 100%; }
+/* (opaque: it opens over game tiles, whose white titles would show through the usual 96% panel) */
+.sports-sport-list { min-width: 14rem; background: var(--t-surface); }
 .sports-days { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-sm); }
 .sports-days .label { padding-left: 0.25rem; }
 .sports-section { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }

@@ -3,6 +3,7 @@ package com.streamhub.tv.feature.browse
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -100,12 +101,13 @@ fun SportsScreen(
 }
 
 /** The panels Sports opens over its rows. */
-enum class SportsPanel { Filters }
+enum class SportsPanel { Filters, Sport }
 
 /**
- * Sports, as the web app's screen: the hero for the focused game, sport chips with their counts and
- * the day, Live now, Also on now, a row per sport (with See all), or with a sport or a search what is
- * coming by day, then Sports channels and From your library. OK plays a live game (asking which
+ * Sports, as the web app's screen: the hero for the focused game, the sport (one button that opens
+ * the list of sports with their counts) and the day, Live now, Also on now, a row per sport (with See
+ * all), or with a sport or a search what is coming by day, then Replays (live sport lists none; they
+ * have this row), Sports channels and From your library. OK plays a live game (asking which
  * channel when there are several) and opens a game to come; OK held or Menu opens any game's panel:
  * Join live, Start over, Resume, record this game or every game of a side.
  */
@@ -174,8 +176,7 @@ internal fun SportsContent(
             contentPadding = PaddingValues(bottom = 80.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item("chips") { SportChips(state, memory, onSport) }
-            item("days") { DayChips(state, memory, onDate) }
+            item("controls") { Controls(state, memory, { panel = SportsPanel.Sport }, onDate) }
             when {
                 state.error != null -> item("error") {
                     Column(Modifier.padding(start = Look.ContentStart), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -186,12 +187,14 @@ internal fun SportsContent(
                 state.loading && state.events.isEmpty() -> item("loading") { Quiet("Loading games…") }
                 else -> gameSections(state, layout, now, memory, ::open, ::menu, { focused = it }, onSport, onPage)
             }
+            if (layout.replays.isNotEmpty()) item("replays") { Section("Replays", "sports:replays") { TileRow("replays", layout.replays, now, state, memory, ::open, ::menu, { focused = it }) } }
             channelSection(state, layout, now, memory, ::open, ::menu, { focused = it }, onWatch)
             librarySection(state, memory, onTitle, onLibraryPage)
         }
 
         when (panel) {
             SportsPanel.Filters -> SportsFilters(state, onSearch, onLanguage, onClose = { panel = null; filtersButton.requestFocusSafely() })
+            SportsPanel.Sport -> SportList(state, onSport = { panel = null; onSport(it); restore() }, onClose = { panel = null; restore() })
             null -> {}
         }
         state.picker?.let { e -> FeedPicker(e, now, onWatch = { id -> onPick(null); onWatch(id) }, onClose = { onPick(null); restore() }) }
@@ -219,12 +222,12 @@ internal fun SportsContent(
         if (!memory.restore()) {
             val first = layout.first
             val key = when {
-                first == null -> "sports:sport:all"
+                first == null -> "sports:sport"
                 first in layout.live -> "sports/live/${first.id}"
                 first in layout.alsoOn -> "sports/airing/${first.id}"
-                else -> layout.rows.firstOrNull()?.let { "sports/${it.name}/${first.id}" } ?: layout.days.firstOrNull()?.let { "sports/${it.first}/${first.id}" } ?: "sports:sport:all"
+                else -> layout.rows.firstOrNull()?.let { "sports/${it.name}/${first.id}" } ?: layout.days.firstOrNull()?.let { "sports/${it.first}/${first.id}" } ?: "sports:sport"
             }
-            if (!memory.request(key)) memory.request("sports:sport:all")
+            if (!memory.request(key)) memory.request("sports:sport")
         }
     }
 }
@@ -254,16 +257,15 @@ private fun SportsHero(e: SportsEvent?, now: Long, today: String, modifier: Modi
     }
 }
 
+/** The sport and the day, side by side: one button that reads the picked sport and opens the list of sports, then the days. */
 @Composable
-private fun SportChips(state: SportsState, memory: FocusMemory, onSport: (String) -> Unit) {
-    LazyRow(Modifier.fillMaxWidth().focusRestorer().testTag("sports:chips"), contentPadding = PaddingValues(horizontal = Look.ContentStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("all") { GlassChip("All${if (state.loading && state.sports.isEmpty()) "" else " · ${state.chipTotal}"}", { onSport("") }, Modifier.remembered(memory, "sports:sport:all"), selected = state.saved.sport.isBlank()) }
-        items(state.sports, key = { it.name }) { f ->
-            GlassChip("${sportLabel(f.name)} · ${f.count}", { onSport(f.name) }, Modifier.remembered(memory, "sports:sport:${f.name}"), selected = state.saved.sport == f.name)
-        }
-        if (state.saved.sport.isNotBlank() && !state.loading && state.sports.none { it.name == state.saved.sport }) item("saved") {
-            GlassChip("${sportLabel(state.saved.sport)} · 0", { onSport("") }, Modifier.remembered(memory, "sports:sport:saved"), selected = true)
-        }
+private fun Controls(state: SportsState, memory: FocusMemory, onSports: () -> Unit, onDate: (String) -> Unit) {
+    // Up from a row of games lands on the sport, not on the last of the days.
+    val sport = remember { FocusRequester() }
+    Row(Modifier.padding(start = Look.ContentStart).focusRestorer(sport).focusGroup().testTag("sports:controls"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlassChip(state.sportSummary, onSports, Modifier.focusRequester(sport).remembered(memory, "sports:sport").testTag("sports:sport"), trailing = Icons.ChevronDown, selected = state.saved.sport.isNotBlank(),
+            description = "Sport: ${state.sportSummary}")
+        DayChips(state, memory, onDate)
     }
 }
 
@@ -271,7 +273,7 @@ private fun SportChips(state: SportsState, memory: FocusMemory, onSport: (String
 private fun DayChips(state: SportsState, memory: FocusMemory, onDate: (String) -> Unit) {
     if (state.today.isEmpty()) return
     val tomorrow = moveDay(state.today, 1)
-    Row(Modifier.padding(start = Look.ContentStart).focusRestorer().testTag("sports:days"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.testTag("sports:days"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         GlassChip("Today", { onDate(state.today) }, Modifier.remembered(memory, "sports:day:today"), selected = state.date == state.today)
         GlassChip("Tomorrow", { onDate(tomorrow) }, Modifier.remembered(memory, "sports:day:tomorrow"), selected = state.date == tomorrow)
         if (state.date > state.today) GlassChip("Previous day", { onDate(moveDay(state.date, -1)) }, Modifier.remembered(memory, "sports:day:prev"))
@@ -512,6 +514,23 @@ private fun SportsFilters(state: SportsState, onSearch: (String) -> Unit, onLang
         codes.forEach { code -> DrawerChoice(LanguageNames.of(code), state.saved.language == code, { onLanguage(code) }, Modifier.testTag("sports:lang:$code")) }
         DrawerDivider()
         DrawerAction("Done", onClose, Modifier.testTag("sports:filters:done"))
+    }
+}
+
+/** The list the sport button opens: every sport with its count, All sports first, a tick on the picked one (which takes focus). */
+@Composable
+private fun SportList(state: SportsState, onSport: (String) -> Unit, onClose: () -> Unit) {
+    val first = remember { FocusRequester() }
+    val picked = state.saved.sport
+    val choices = state.sportChoices
+    // A saved sport the list does not have yet (it is still loading): focus starts on All sports.
+    val focusOn = picked.takeIf { p -> choices.any { it.name == p } }.orEmpty()
+    SideDrawer("Sport", onClose, first, tag = "sports:sport-list") {
+        DrawerChoice("All sports", picked.isBlank(), { onSport("") }, (if (focusOn.isEmpty()) Modifier.focusRequester(first) else Modifier).testTag("sports:sport:all"),
+            detail = state.sportTotal.takeUnless { state.loading && state.sports.isEmpty() }?.toString())
+        choices.forEach { f ->
+            DrawerChoice(sportLabel(f.name), picked == f.name, { onSport(f.name) }, (if (focusOn == f.name) Modifier.focusRequester(first) else Modifier).testTag("sports:sport:${f.name}"), detail = f.count.toString())
+        }
     }
 }
 

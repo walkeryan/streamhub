@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { signIn } from './helpers'
 import { stubSports, type StubEvent } from './sports-helpers'
 
-test('only confirmed live games appear in Live now while on-air replays and unknowns remain available', async ({ page }) => {
+test('only confirmed live games appear in Live now; unknowns stay available, and a replay is in Replays alone', async ({ page }) => {
   const fixture: StubEvent[] = [
     { id: 'live', title: 'City Cup', live: true },
     { id: 'unknown', title: 'Cup studio', live: false },
@@ -15,9 +15,12 @@ test('only confirmed live games appear in Live now while on-air replays and unkn
   await expect(live.getByTestId('sports-listing')).toHaveCount(1)
   await expect(live).toContainText('City Cup')
   const other = page.getByTestId('sports-also-on')
-  await expect(other.getByTestId('sports-listing')).toHaveCount(2)
-  await expect(other.getByRole('button', { name: /Cup encore/ })).toContainText('Replay')
+  await expect(other.getByTestId('sports-listing')).toHaveCount(1)
   await expect(other.getByRole('button', { name: /Cup studio/ })).toContainText('On now')
+  const replays = page.getByTestId('sports-replays')
+  await expect(replays.getByTestId('sports-listing')).toHaveCount(1)
+  await expect(replays.getByRole('button', { name: /Cup encore/ })).toContainText('Replay')
+  await expect(page.getByRole('button', { name: /Cup encore/ })).toHaveCount(1)
 })
 
 test('an upcoming-only day initially focuses the first visible game and returns there from details', async ({ page }) => {

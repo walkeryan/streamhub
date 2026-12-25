@@ -141,6 +141,8 @@ export function sportsEvents(params: URLSearchParams, serve: (p: Programme) => u
   const grouped = new Map<string, SportsEvent>()
   for (const s of withMatchups() ? [...slots, ...matchupSlots] : slots) {
     if (languages && !languages.includes(s.language)) continue
+    // replays=false: a screen of live sport neither lists nor counts a replay.
+    if (s.replay && params.get('replays') === 'false') continue
     // The slot's name is its schedule. Its guide rows repeat that name and are never read as listings.
     const live = s.start !== null && s.start <= now && now < s.start + EVENT_LENGTH
     if (s.start !== null && s.start + EVENT_LENGTH <= now) continue

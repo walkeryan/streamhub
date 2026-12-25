@@ -44,6 +44,7 @@ class SportsRecordFocusTest {
             val now = System.currentTimeMillis()
             var list = events(now)
             if (filters.status == "live") list = list.filter { isLive(it, now) }
+            if (filters.status == "replay") list = list.filter { it.replay }
             filters.sport?.let { s -> list = list.filter { it.sport == s } }
             return SportsEventsPage(events = list.drop(offset).take(limit), total = list.size, sports = events(now).groupBy { it.sport }.map { (k, v) -> CatalogFacet(k, v.size) })
         }

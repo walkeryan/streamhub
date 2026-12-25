@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import insert, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.domain.entities import MetaTitle, ProviderOffer
-from app.infra.models import Availability, Progress, Source, Title, Watchlist, utcnow
+from app.infra.models import Availability, Progress, Setting, Source, Title, Watchlist, utcnow
 from tests.conftest import Api
 from tests.test_home_shelves import rows_for, seed
 
@@ -98,6 +99,35 @@ async def test_catalog_changes_and_other_profiles(api: Api, monkeypatch: pytest.
             await s.commit()
         except Exception:
             await s.rollback()
+    await api.get("/home")
+    assert len(calls) == 2
+
+
+async def test_a_channel_listing_keeps_the_cache(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    await seeded(api)
+    calls = counting(api, monkeypatch)
+    await api.get("/home")
+    revision = api.c.db.catalog_revisions.version("someone-else")
+
+    async def snapshots() -> int:
+        async with api.c.db.session() as s:
+            return len(list(await s.scalars(select(Setting.key).where(Setting.key.like("chlist:%")))))
+
+    # A channel listing stores the list a player moves through (as does every live start). That is
+    # no change to the catalog: Home stays as it was, for this profile and for every other.
+    for offset in (0, 0, 5):
+        assert (await api.get("/channels", params={"limit": 5, "offset": offset})).status_code == 200
+    assert await snapshots() > 0
+    assert api.c.db.catalog_revisions.version("someone-else") == revision
+    await api.get("/home")
+    assert len(calls) == 1
+
+    # Any other setting written the same way still ends it.
+    async with api.c.db.session() as s:
+        stmt = sqlite_insert(Setting).values(key="guide_days", value={"days": 3})
+        await s.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": stmt.excluded.value}))
+        await s.commit()
+    assert api.c.db.catalog_revisions.version("someone-else") != revision
     await api.get("/home")
     assert len(calls) == 2
 

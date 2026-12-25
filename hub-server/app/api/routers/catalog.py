@@ -125,6 +125,7 @@ async def sports_event_list(
     sport: str | None = Query(None, max_length=80),
     status: str = Query("all", pattern="^(all|active|current|live|upcoming|replay)$"),
     q: str | None = Query(None, max_length=200),
+    replays: bool = True,
     limit: int = Query(40, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
@@ -138,6 +139,7 @@ async def sports_event_list(
         sport=sport,
         status=status,
         q=q,
+        replays=replays,
         limit=limit,
         offset=offset,
         matchups=c.sports_facts.annotate,

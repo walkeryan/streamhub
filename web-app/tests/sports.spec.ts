@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { signIn, navTo } from './helpers'
-import { fits, listing, stubSports, type StubEvent } from './sports-helpers'
+import { fits, listing, sportOptions, stubSports, type StubEvent } from './sports-helpers'
 
 const MANY: StubEvent[] = Array.from({ length: 501 }, (_, i) => ({
   id: `fixture-${i}`, title: `Fixture game ${i}`, sport: i % 2 ? 'Tennis' : 'Basketball', startMin: -1 - i / 1000, lengthMin: 600, feeds: [{ id: String(i), name: `Fixture channel ${i}`, number: i }],
@@ -14,7 +14,10 @@ test('a large day is paged, narrowed by sport and search, and one press plays th
   await navTo(page, 'Sports')
   await expect(page).toHaveURL(/\/sports$/)
   await expect(page.getByTestId('sports-live').getByTestId('sports-listing')).toHaveCount(40)
-  await expect(page.getByTestId('sports-chip')).toHaveText(['All · 501', 'Basketball · 251', 'Tennis · 250'])
+  await expect(page.getByTestId('sports-sport')).toHaveText('All sports · 501')
+  await page.getByTestId('sports-sport').click()
+  expect(await sportOptions(page)).toEqual(['All sports (501)', 'Basketball (251)', 'Tennis (250)'])
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'See all Tennis', exact: true }).click()
   await expect(page.getByText('Page 1 of 3', { exact: true })).toBeVisible()
   await expect(page.getByTestId('sports-live').getByTestId('sports-listing')).toHaveCount(100)
@@ -45,7 +48,7 @@ test('an empty day says what is true and offers no dead end', async ({ page }) =
   await expect(page.getByTestId('sports-live')).toContainText('No confirmed live games right now.')
   await expect(page.getByTestId('sports-live')).not.toContainText('Next:')
   await expect(page.getByTestId('sports-upcoming')).toContainText('Nothing more is listed for today or tomorrow.')
-  await expect(page.getByTestId('sports-chip')).toHaveText(['All · 0'])
+  await expect(page.getByTestId('sports-sport')).toHaveText('All sports · 0')
   await expect(page.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0)
   // No coverage statistics and no caveats: an empty list is just empty.
   await expect(page.getByTestId('sports')).not.toContainText(/eligible|unverified|does not mean|guide window/i)
