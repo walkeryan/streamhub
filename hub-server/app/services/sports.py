@@ -37,6 +37,7 @@ from app.services.event_slots import (
     quality_hint,
     slot_programme_id,
 )
+from app.services.listing_cache import listing_cached
 from app.services.sports_facts import normalise_name
 
 if TYPE_CHECKING:  # the channel service stamps these facts on its programmes
@@ -493,9 +494,13 @@ async def sports_events(
     weeks); one without a date is listed as a game channel (``kind`` ``channel``) that makes
     no claim about when it plays.
 
+    ``sports`` counts every sport's events under the other filters, whichever sport is picked: a
+    screen's chips are that list, and picking one must not take the others away.
+
     ``matchups`` (``SportsFacts.annotate``) adds team facts and art to the football games of the
     returned page only. It is bounded and best effort: whatever it cannot do leaves ``matchup`` null.
     """
+    clock = now is None  # the hub's own clock, not a moment a caller asks about
     now = now or datetime.now(UTC)
     try:
         zone = ZoneInfo(timezone)
@@ -514,6 +519,23 @@ async def sports_events(
     )
     counts = Counter(event["sport"] for event in listed)
     events = [event for event in listed if not sport or event["sport"] == sport]
+    if sport:
+        # The read above was narrowed to the picked sport. The other sports are counted by a read
+        # that is not; the picked one keeps the count of the list it is shown beside.
+        counts = Counter(
+            await _sport_counts(
+                channels,
+                profile_id,
+                start=start,
+                stop=stop,
+                now=now,
+                clock=clock,
+                language=language,
+                status=status,
+                q=q,
+            )
+        )
+        counts[sport] = len(events)
     limit, offset = max(1, min(100, limit)), max(0, offset)
     page = events[offset : offset + limit]
     if matchups is not None:
@@ -531,10 +553,51 @@ async def sports_events(
         "total": len(events),
         "limit": limit,
         "offset": offset,
-        "sports": [{"name": name, "count": count} for name, count in sorted(counts.items())],
+        "sports": [{"name": name, "count": count} for name, count in sorted(counts.items()) if count],
         "coverage": {"eligible_channels": eligible_count, "channels_with_sports_schedule": scheduled},
         "truncated": truncated,
     }
+
+
+# Every sport is counted again for a request that picks one. A screen asks for a dozen of those at
+# once (a row per sport) and again every half minute: they share one read, and for this long the
+# requests after them its answer. A change to the guide or the line-up ends that at once; until then
+# another sport's chip may count a game that ended within these seconds.
+SPORT_COUNTS_TTL = 45.0
+
+
+async def _sport_counts(
+    channels: ChannelService,
+    profile_id: str,
+    *,
+    start: datetime,
+    stop: datetime,
+    now: datetime,
+    clock: bool,
+    language: str | None,
+    status: str,
+    q: str | None,
+) -> dict[str, int]:
+    """How many events each sport has between ``start`` and ``stop`` with no sport picked.
+
+    With ``clock`` the answer may be one a request of the last seconds was given: these are a
+    screen's chip numbers. A caller that names its own moment gets that moment's count.
+    """
+
+    async def count() -> dict[str, Any]:
+        listed, *_ = await _grouped_events(
+            channels, profile_id, start=start, stop=stop, now=now, language=language, sport=None, status=status, q=q
+        )
+        return {"counts": dict(Counter(event["sport"] for event in listed))}
+
+    if not clock:
+        return dict((await count())["counts"])
+    # The search is matched without regard to case; nothing else about it is normalised.
+    params = (start.isoformat(), stop.isoformat(), language, status, (q or "").strip().lower())
+    cached = await listing_cached(
+        channels._db, profile_id, "sports-counts", params, count, ttl=SPORT_COUNTS_TTL, tolerate_change=True
+    )
+    return dict(cached["counts"])
 
 
 # The same game in two wordings starts within this much: a network's block opens before the kickoff
@@ -778,7 +841,8 @@ async def _grouped_events(
         }
 
     # Channels that share a guide channel, or one network's name ("NETWORK HD" and "NETWORK ᴴᴰ"), show
-    # the same listings: an identical one on two of them is one event.
+    # the same listings: an identical one on two of them is one event. A station is named by the
+    # least of its keys, whatever order its rows come in, so its events keep their ids between reads.
     stations: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
     def station(key: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -787,12 +851,11 @@ async def _grouped_events(
         return key
 
     for row in rows[:SCAN_CAP]:
-        by_guide, by_name = (
-            station((row[1], "guide", row[11])),
-            station((row[1], "name", _same_title(network_name(row[3])))),
+        least, other = sorted(
+            (station((row[1], "guide", row[11])), station((row[1], "name", _same_title(network_name(row[3])))))
         )
-        if by_guide != by_name:
-            stations[by_name] = by_guide
+        if least != other:
+            stations[other] = least
 
     for row in rows[:SCAN_CAP]:
         config = configs.get(row[1], DEFAULT_SLOT_CONFIG)

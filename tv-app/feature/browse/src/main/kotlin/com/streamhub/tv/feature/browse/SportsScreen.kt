@@ -257,10 +257,10 @@ private fun SportChips(state: SportsState, memory: FocusMemory, onSport: (String
     LazyRow(Modifier.fillMaxWidth().focusRestorer().testTag("sports:chips"), contentPadding = PaddingValues(horizontal = Look.ContentStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item("all") { GlassChip("All${if (state.loading && state.sports.isEmpty()) "" else " · ${state.chipTotal}"}", { onSport("") }, Modifier.remembered(memory, "sports:sport:all"), selected = state.saved.sport.isBlank()) }
         items(state.sports, key = { it.name }) { f ->
-            GlassChip("${f.name} · ${f.count}", { onSport(f.name) }, Modifier.remembered(memory, "sports:sport:${f.name}"), selected = state.saved.sport == f.name)
+            GlassChip("${sportLabel(f.name)} · ${f.count}", { onSport(f.name) }, Modifier.remembered(memory, "sports:sport:${f.name}"), selected = state.saved.sport == f.name)
         }
         if (state.saved.sport.isNotBlank() && !state.loading && state.sports.none { it.name == state.saved.sport }) item("saved") {
-            GlassChip("${state.saved.sport} · 0", { onSport("") }, Modifier.remembered(memory, "sports:sport:saved"), selected = true)
+            GlassChip("${sportLabel(state.saved.sport)} · 0", { onSport("") }, Modifier.remembered(memory, "sports:sport:saved"), selected = true)
         }
     }
 }

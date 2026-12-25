@@ -10842,6 +10842,7 @@ export interface components {
             limit: number;
             offset: number;
             truncated: boolean;
+            /** @description Every sport that has events under the other filters (date, days, status, language, q), with its count. The sport filter does not narrow this list: a screen's sport chips are these, whichever one is picked. */
             sports: {
                 name: string;
                 count: number;
