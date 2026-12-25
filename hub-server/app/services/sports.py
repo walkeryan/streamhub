@@ -21,7 +21,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, true
 
 from app.infra.models import Channel, Programme, Source
 from app.services import ids
@@ -794,7 +794,7 @@ def _event_feeds(event: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
         chosen.setdefault(entry["channel_id"], entry)
     feeds = sorted(chosen.values(), key=lambda f: (f["_block"], f["channel_number"], f["channel_id"]))
     for entry in feeds:
-        del entry["_block"]
+        del entry["_block"], entry["_hit"]
         own = entry.pop("_span")[0]
         if own != event["start"]:
             entry["programme_start"] = own
@@ -890,18 +890,22 @@ async def _grouped_events(
             )
         )
     term = (q or "").strip()
+    # Whether the search is in one of a row's own texts; with no search, every row. A search does not
+    # narrow the read: a game is found by any one of its listings ("seattle" in a network's wording,
+    # the league in its feed's channel) and is then listed whole, as it is without a search. A search
+    # therefore reads, and is truncated, as the same page without one.
+    found: ColumnElement[bool] = true()
     if term:
         like = term.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         # The description is read for the sides a label-only listing names there; the loop below
-        # keeps a row only when the search is in its title or in those sides.
-        query = query.where(
-            or_(
-                func.lower(Programme.title).like(f"%{like}%", escape="\\"),
-                func.lower(func.coalesce(Programme.description, "")).like(f"%{like}%", escape="\\"),
-                # A league feed's titles never name the league: its channel does ("NFL Game 07").
-                game_feed & func.lower(ch.c.name).like(f"%{like}%", escape="\\"),
-            )
+        # counts a row as found only when the search is in its title or in those sides.
+        found = or_(
+            func.lower(Programme.title).like(f"%{like}%", escape="\\"),
+            func.lower(func.coalesce(Programme.description, "")).like(f"%{like}%", escape="\\"),
+            # A league feed's titles never name the league: its channel does ("NFL Game 07").
+            game_feed & func.lower(ch.c.name).like(f"%{like}%", escape="\\"),
         )
+    query = query.add_columns(found)
     if status in ("current", "live"):
         query = query.where(Programme.start <= now, Programme.stop > now)
     elif status == "upcoming":
@@ -976,11 +980,13 @@ async def _grouped_events(
         # A slot channel is scheduled by its name alone, and filler is no listing.
         if kind is None or is_placeholder(row[7], row[3]) or parse_event_slot(row[3]) is not None:
             continue
-        scheduled.add(row[0])
+        if row[15]:
+            scheduled.add(row[0])
         title = game.title if game else row[7]
         shown, home, away = listing_matchup(title, row[8], row[13])
-        if term and term.casefold() not in f"{row[7]} {shown} {row[3] if game else ''}".casefold():
-            continue
+        # A row the search misses stays until the merge: its game may be found by another listing's
+        # wording. One of the row's own texts must hold the whole search, not two of them between them.
+        hit = row[15] and (not term or term.casefold() in f"{row[7]} {shown} {row[3] if game else ''}".casefold())
         label = f"{row[7]} {row[8] or ''}"
         replay = _is_replay(row[7], row[8], row[13], row[14])
         begins, ends = row[9], row[10]
@@ -1039,6 +1045,7 @@ async def _grouped_events(
         )
         entry = feed(row, ids.prog_id(row[6]), row[12])
         entry["_span"] = (row[9], row[10])
+        entry["_hit"] = hit
         entry["_block"] = game is not None  # a league feed: whatever it is listed as, its guide row is a long block
         event["feeds"].append(entry)
         if _CLOCK_LEAD.match(shown):
@@ -1068,10 +1075,10 @@ async def _grouped_events(
             or (status == "upcoming" and state != "upcoming")
         ):
             continue
-        if folded and folded not in f"{slot.title} {slot.channel_name} {slot.sport or ''}".casefold():
-            continue
+        hit = not folded or folded in f"{slot.title} {slot.channel_name} {slot.sport or ''}".casefold()
         kind = slot.sport or classify_sport(f"{slot.title} {slot.network}", None) or "Sports"
-        scheduled.add(slot_row[0])
+        if hit:
+            scheduled.add(slot_row[0])
         dated = state != "unscheduled"
         # Two channels carrying one game: same title, same sport, same kick-off.
         event_id = _event_id("slot", _same_title(slot.title), kind, window[0].isoformat() if dated else "undated")
@@ -1097,12 +1104,17 @@ async def _grouped_events(
         )
         entry = feed(slot_row, slot_programme_id(slot_row[0], window[0] if dated else None), slot_row[6])
         entry["_span"] = window
+        entry["_hit"] = hit
         entry["_block"] = False
         event["feeds"].append(entry)
         if _LEAGUE_NAMED.search(f"{slot.network} {slot.sport or ''}"):
             league_games.add(event_id)
 
     _merge_same_games(grouped, league_games, slotted, now)
+    if term:
+        # An event the search found in none of its listings is not listed.
+        for missed in [key for key, event in grouped.items() if not any(f["_hit"] for f in event["feeds"])]:
+            del grouped[missed]
 
     def prominence(event: dict[str, Any]) -> tuple[int, int]:
         # A busy afternoon has more live listings than a page holds, and an event channel's name can

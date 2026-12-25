@@ -6,10 +6,13 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
+import pytest
+
 from app.infra.models import Programme
+from app.services import sports
 from app.services.sports import sports_events, sports_on_now
 from tests.conftest import Api
-from tests.test_channel_presentation import add_lineup
+from tests.test_channel_presentation import add_lineup, stamp
 
 EASTERN = {"event_timezone": "America/New_York"}
 # A Friday afternoon, a quarter of an hour after a guide refresh began its blocks at 18:18:43.
@@ -358,6 +361,80 @@ async def test_a_search_finds_a_leagues_game_by_the_league(api: Api) -> None:
     for q in ("nfl", "NFL Game", "pelicans"):
         assert [(e["title"], e["league"]) for e in await events(api, q=q)] == [("Otters at Pelicans", "NFL")]
     assert await events(api, q="nba") == []
+
+
+async def test_a_search_lists_the_game_it_finds_whole(api: Api) -> None:
+    source = await add_lineup(
+        api,
+        [
+            ("harbor", "Locals", "HARBOR 21 (WHBR) HD"),
+            ("ridge", "Locals", "RIDGE 9 (WRDG) HD"),
+            ("feed2", "League", "NFL Game 02"),
+            ("feed15", "League", "NFL Game 15"),
+            # An event channel's name gives the kickoff on the provider's clock.
+            ("slot", "XX| VANTIX NFL", f"(XX) (VANTIX NFL 001) | Otters at Pelicans {stamp(at(27, 20, 20))}"),
+        ],
+        config=EASTERN,
+    )
+    await add_feed(api, source, "feed2", "12/25 1pm Kestrels at Badgers")
+    await add_feed(api, source, "feed15", "SNF 8:20pm Otters at Pelicans")
+    hosts = "The Port Linden Pelicans host the Harbor City Otters in NFL regular-season play at Linden Field."
+    await add_listings(
+        api,
+        source,
+        listing("harbor", "Live: NFL Football", at(28, 1, 15), at(28, 4, 30), hosts),
+        listing("ridge", "NFL Football: Otters at Pelicans", at(28, 1), at(28, 5)),
+    )
+    other, game = await events(api)
+    assert (other["title"], names(other)) == ("Kestrels at Badgers", ["NFL Game 02"])
+    assert (game["title"], game["league"], names(game)) == (
+        "Harbor City Otters at Port Linden Pelicans",
+        "NFL",
+        ["HARBOR 21 (WHBR) HD", "RIDGE 9 (WRDG) HD", "VANTIX NFL 001", "NFL Game 15"],
+    )
+
+    # Each of these is in one listing of the game only: a station's wording, the other station's,
+    # the league feed's title, its channel's name, the event channel's name. The game is listed as
+    # it is without a search: the same id, title, times, league and channels.
+    for q in ("port linden", "Harbor City", "nfl football:", "snf", "NFL Game 15", "vantix"):
+        assert await events(api, q=q) == [game], q
+    assert await events(api, q="pelicans") == [game]
+    assert await events(api, q="nfl game") == [other, game]
+    # A search is in one text of a listing, not in two of them between them (a feed's title, then
+    # its channel's name), and a game no listing of which has it is not listed, nor are its
+    # channels counted as answering.
+    for q in ("pelicans nfl", "curling"):
+        nothing = await sports_events(
+            api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=5, language="all", q=q
+        )
+        assert (nothing["events"], nothing["coverage"]["channels_with_sports_schedule"]) == ([], 0), q
+    # Nor is a game listed for words of a description that are not its sides.
+    assert await events(api, q="linden field") == []
+    found = await sports_events(
+        api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=5, language="all", q="Harbor City"
+    )
+    assert (found["total"], found["sports"]) == (1, [{"name": "American football", "count": 1}])
+    assert found["coverage"]["channels_with_sports_schedule"] == 1 and not found["truncated"]
+
+
+async def test_a_search_is_cut_short_where_the_page_without_one_is(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = await add_lineup(api, [("court", "Sports", "CENTRE COURT")])
+    finals = [listing("court", f"Tennis: Final {n}", at(26, n), at(26, n + 1)) for n in range(6)]
+    await add_listings(api, source, *finals)
+
+    async def page(**kw: Any) -> tuple[list[str], bool]:
+        found = await sports_events(
+            api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=5, language="all", **kw
+        )
+        return [e["title"] for e in found["events"]], found["truncated"]
+
+    assert await page(q="final 5") == (["Tennis: Final 5"], False)
+    # The guide is read to the same bound with a search as without one: what lies past it is not
+    # found, and the page says it was cut short.
+    monkeypatch.setattr(sports, "SCAN_CAP", 4)
+    assert await page() == ([f"Tennis: Final {n}" for n in range(4)], True)
+    assert await page(q="final 3") == (["Tennis: Final 3"], True)
+    assert await page(q="final 5") == ([], True)
 
 
 async def test_one_station_under_two_names_lists_a_programme_once(api: Api) -> None:
