@@ -155,21 +155,23 @@ async def test_a_game_feed_on_two_channels_and_the_networks_is_one_event(api: Ap
         True,
     )
     # From the first listing's start to the last one's end.
-    assert (game["start"], game["stop"]) == (at(28, 1, 15), at(28, 1, 20) + GAME)
+    assert (game["start"], game["stop"]) == (at(28, 1), at(28, 1, 20) + GAME)
     # A screen records the first feed, and a league feed's guide row is a half-day block: the
-    # stations, whose own programme is the game, come first whatever their numbers.
-    assert names(game) == ["HARBOR 21 (WHBR) HD", "RIDGE 3 (WRDG) HD", "NFL Game 4K", "NFL Game 15"]
-    assert [f["channel_number"] for f in game["feeds"]] == [3, 4, 1, 2]
+    # channels whose own programme is the game come first whatever their numbers.
+    stations = ["HARBOR 21 (WHBR) HD", "RIDGE 3 (WRDG) HD"]
+    assert names(game) == [*stations, "Event Channel 033", "NFL Game 4K", "NFL Game 15"]
+    assert [f["channel_number"] for f in game["feeds"]] == [3, 4, 5, 1, 2]
     # A feed that starts with the event needs no start of its own; a league feed's block began hours before.
-    assert [f.get("programme_start") for f in game["feeds"]] == [None, None, at(27, 18), at(27, 18)]
-    # The stations' listing ends before the league's window does: what is left is the same event.
+    own, block = at(28, 1, 15), at(27, 18)
+    assert [f.get("programme_start") for f in game["feeds"]] == [own, own, None, block, block]
+    # The other listings end before the league's window does: what is left is the same event.
     (late,) = await events(api, now=at(28, 4, 40), sport="American football", status="active")
     assert (late["id"], names(late)) == (game["id"], ["NFL Game 4K", "NFL Game 15"])
-    # "Football" is not the NFL's word: the event channel's listing stays its own.
-    (other,) = await events(api, sport="Football", status="upcoming")
-    assert (other["title"], names(other)) == ("Football: Otters vs. Pelicans", ["Event Channel 033"])
+    # "Football" is the event channel's word for the NFL's game, not a second game.
+    assert await events(api, sport="Football", status="upcoming") == []
 
-    # While it is on, the game is the same one event: no channel is listed twice.
+    # While it is on, the game is the same one event on every channel, the event channel too, whose
+    # own listing does not say it is live: no channel is listed twice.
     (live,) = await events(api, now=at(28, 2), sport="American football", status="live")
     assert names(live) == names(game) and live["status"] == "current"
 
@@ -548,3 +550,138 @@ async def test_a_station_keeps_its_events_id_beside_one_that_lists_it_another_wa
     ]
     assert alone in listed
     assert alone in await events(api, status="live", days=1)
+
+
+async def test_a_leagues_game_takes_the_listing_filed_under_football_or_sports(api: Api) -> None:
+    source = await add_lineup(
+        api,
+        [
+            ("feed", "League", "NFL Game 05"),
+            ("endzone", "Sports", "ENDZONE NETWORK HD"),
+            ("harbor", "Sports", "HARBOR SPORTS HD"),
+            ("rink", "Sports", "RINK NETWORK HD"),
+            *((f"event{n}", "Events", f"Event Channel {n:03d}") for n in (23, 48, 49, 50, 51, 52)),
+        ],
+        config=EASTERN,
+    )
+    await add_feed(api, source, "feed", "12/26 4:30pm Otters at Pelicans")
+    kickoff, tipoff = at(26, 21, 30), at(27, 1)
+
+    def game(epg: str, title: str, start: datetime, description: str | None = None, **kw: Any) -> dict[str, Any]:
+        return listing(epg, title, start, start + timedelta(hours=3), description, **kw)
+
+    await add_listings(
+        api,
+        source,
+        # An event channel does not name the league: "Football", or no sport at all.
+        game("event48", "Football: Otters vs. Pelicans", kickoff),
+        game("harbor", "NBA Basketball", tipoff, "The Port Linden Lynx host the Harbor City Herons."),
+        game("event23", "Event Channel: Herons vs. Lynx (ESP)", tipoff),
+        # The same two sides three hours later, and two sides no league's game has.
+        game("event49", "Football: Otters vs. Pelicans", kickoff + timedelta(hours=3)),
+        game("event50", "Football: Ravens vs. Stags", kickoff),
+        # Two named sports are never one game, whatever their sides are called. A listing that
+        # could be either league's game is left as it is.
+        game("endzone", "NFL Football", kickoff, "The Port Linden Badgers host the Harbor City Kestrels."),
+        game("rink", "NHL Hockey", kickoff, "The Port Linden Badgers host the Harbor City Kestrels."),
+        game("event51", "Basketball: Kestrels vs. Badgers", kickoff),
+        game("event52", "Event Channel: Kestrels vs. Badgers", kickoff),
+    )
+    listed = await events(api, status="upcoming")
+    assert sorted((e["sport"], e["title"], names(e)) for e in listed) == [
+        ("American football", "Harbor City Kestrels at Port Linden Badgers", ["ENDZONE NETWORK HD"]),
+        ("American football", "Otters at Pelicans", ["Event Channel 048", "NFL Game 05"]),
+        ("Basketball", "Basketball: Kestrels vs. Badgers", ["Event Channel 051"]),
+        ("Basketball", "Harbor City Herons at Port Linden Lynx", ["HARBOR SPORTS HD", "Event Channel 023"]),
+        ("Football", "Football: Otters vs. Pelicans", ["Event Channel 049"]),
+        ("Football", "Football: Ravens vs. Stags", ["Event Channel 050"]),
+        ("Hockey", "Harbor City Kestrels at Port Linden Badgers", ["RINK NETWORK HD"]),
+        ("Sports", "Event Channel: Kestrels vs. Badgers", ["Event Channel 052"]),
+    ]
+    joined = next(e for e in listed if e["title"] == "Otters at Pelicans")
+    assert (joined["league"], joined["grouping_evidence"], joined["start"], joined["stop"]) == (
+        "NFL",
+        "matching_teams_and_time",
+        kickoff,
+        kickoff + GAME,
+    )
+    # A row of one sport is that sport's part of the whole list, and is counted as it is there.
+    for sport in ("American football", "Basketball", "Football", "Hockey", "Sports"):
+        page = await sports_events(
+            api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=5, language="all", sport=sport
+        )
+        assert page["events"] == [e for e in listed if e["sport"] == sport]
+        assert {"name": sport, "count": len(page["events"])} in page["sports"]
+    # A page counts the channels with a listing its sport's words are in, as it did before it read
+    # more: "Football" its four, not the league's feed nor what is read beside them, and "Sports"
+    # (every listing's category here) all but that feed.
+    covered = {
+        sport: (
+            await sports_events(
+                api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=5, language="all", sport=sport
+            )
+        )["coverage"]["channels_with_sports_schedule"]
+        for sport in ("Football", "Sports")
+    }
+    assert covered == {"Football": 4, "Sports": 9}
+
+
+async def test_the_live_list_has_a_joined_game_as_every_other_list_has_it(api: Api) -> None:
+    source = await add_lineup(
+        api,
+        [("endzone", "Sports", "ENDZONE NETWORK HD"), ("event48", "Events", "Event Channel 048")],
+        config=EASTERN,
+    )
+    kickoff = at(25, 18)
+    await add_listings(
+        api,
+        source,
+        # The network names the league and does not say its game is live; the event channel says
+        # live and files the game under "Football".
+        listing("endzone", "NFL Football", kickoff, kickoff + timedelta(hours=3), "The Pelicans host the Otters."),
+        listing("event48", "Football: Otters vs. Pelicans", kickoff, kickoff + timedelta(hours=4), kind="live"),
+    )
+    (whole,) = await events(api)
+    assert (whole["sport"], whole["title"], whole["live_evidence"], names(whole)) == (
+        "American football",
+        "Otters at Pelicans",
+        True,
+        ["ENDZONE NETWORK HD", "Event Channel 048"],
+    )
+    # One game is one card: live, it is the event the whole list and its sport's row have.
+    for kw in ({"status": "live"}, {"status": "live", "sport": "American football"}, {"status": "active"}):
+        assert await events(api, **kw) == [whole], kw
+    for status in ("live", "active", "all"):
+        assert await events(api, status=status, sport="Football") == []
+    # The channels that say live are still the ones the live page counts as answering.
+    page = await sports_events(
+        api.c.channels, api.profile_id, now=NOW, date="2026-12-25", language="all", status="live", sport="Football"
+    )
+    assert (page["sports"], page["coverage"]["channels_with_sports_schedule"]) == (
+        [{"name": "American football", "count": 1}],
+        1,
+    )
+    # Nor does a sport's page count a channel for a listing that is read beside it only to be joined.
+    page = await sports_events(
+        api.c.channels, api.profile_id, now=NOW, date="2026-12-25", language="all", sport="American football"
+    )
+    assert (page["total"], page["coverage"]["channels_with_sports_schedule"]) == (1, 1)
+    # A listing that is on and does not say live is not live because it is read.
+    await add_listings(api, source, listing("endzone", "NFL Tonight", kickoff, kickoff + timedelta(hours=1)))
+    assert await events(api, status="live") == [whole]
+    # Once the network's listing has ended the event channel still shows the same game.
+    (late,) = await events(api, now=at(25, 21, 30), status="live")
+    assert (late["id"], late["title"], names(late)) == (
+        whole["id"],
+        "Football: Otters vs. Pelicans",
+        ["Event Channel 048"],
+    )
+
+
+def test_the_read_beside_a_sport_admits_what_the_parsers_read_as_two_sides() -> None:
+    # A sport's row reads the other sports' listings that may name two sides. What the title and
+    # description parsers take for two sides must pass that prefilter, or the row loses a join.
+    verbs = (*sports._HOME_FIRST, *sports._EVEN, "visit", "visits", "clash", "face off", "square off")
+    assert all(any(word in verb for word in sports._SIDES_WORDS) for verb in verbs)
+    for between in (" vs ", " vs. ", " v ", " v. ", " versus ", " at ", " @ "):
+        assert any(mark in between for mark in sports._SIDES_TITLE), between

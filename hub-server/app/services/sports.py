@@ -21,7 +21,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import ColumnElement, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, func, or_, select, true
 
 from app.infra.models import Channel, Programme, Source
 from app.services import ids
@@ -388,6 +388,29 @@ _LEAGUES = ("NFL", "NBA", "WNBA", "NHL", "MLB")
 _GAME_FEED = re.compile(rf"^({'|'.join(_LEAGUES)}) Game (?:[0-9]{{1,3}}|4K|UHD|FHD|HD|SD)$", re.I)
 # A listing that names one of these leagues is that league's game: "Live: NFL Football", "NBA Basketball".
 _LEAGUE_NAMED = re.compile(rf"\b(?:{'|'.join(_LEAGUES)})\b", re.I)
+# A guide that does not name the league files its game under the sport's plain word, or under none:
+# "Football: Bengals vs. Colts", "Sports" for "Thunder vs. Timberwolves". Such a listing may be a
+# game of these sports, so a read for any one of these sports also holds the others' listings that
+# name two sides: a sport's row then shows the events the whole list has for it.
+_LEAGUE_SPORTS = frozenset(("American football", "Basketball", "Hockey", "Baseball"))
+_FILED_UNDER = {"Football": frozenset(("American football",)), "Sports": _LEAGUE_SPORTS}
+_READ_TOGETHER = _LEAGUE_SPORTS | frozenset(_FILED_UNDER)
+# SQL prefilter for those listings: what a title that names two sides has between them, and the verbs
+# of a description that opens with them (``split_matchup``, ``description_matchup``). The parsers decide.
+_SIDES_TITLE = (" vs", " v ", " v. ", " versus ", " at ", " @ ")
+_SIDES_WORDS = (
+    "host",
+    "welcome",
+    "take on",
+    "takes on",
+    "face",
+    "meet",
+    "battle",
+    "play",
+    "visit",
+    "clash",
+    "square off",
+)
 _KICKOFF = re.compile(
     r"^(?:(?P<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6}\.?\s+"
     r"|(?P<month>1[0-2]|0?[1-9])/(?P<day>3[01]|[12][0-9]|0?[1-9])\s+"
@@ -557,8 +580,9 @@ async def sports_events(
     counts = Counter(event["sport"] for event in listed)
     events = [event for event in listed if not sport or event["sport"] == sport]
     if sport:
-        # The read above was narrowed to the picked sport. The other sports are counted by a read
-        # that is not; the picked one keeps the count of the list it is shown beside.
+        # The read above was narrowed to the picked sport and what can join its games. The other
+        # sports are counted by a read that is not; the picked one keeps the count of the list it
+        # is shown beside.
         counts = Counter(
             await _sport_counts(
                 channels,
@@ -726,6 +750,11 @@ def _merge_same_games(
     say they are different teams' games, and do not swap the sides in one wording ("A vs B" and
     "B vs A" are two games; "A at B" and "B vs A" are one).
 
+    A league's game also takes the listing a guide files under "Football" or "Sports" without naming
+    the league ("Football: Bengals vs. Colts"): the league's two sides, a start within the hour. The
+    event stays the league's sport. A listing that could be the game of two leagues' sports stays
+    its own, and two named sports ("Basketball", "Hockey") are never one game.
+
     The event keeps its plainest, most carried wording, the earliest start and the latest stop, and
     the league and live evidence any of its listings gives. Its id is the id of the listing that
     ends last, so the event keeps it while its other listings end. It is an event channel's
@@ -768,6 +797,18 @@ def _merge_same_games(
                 break  # sorted: every later listing is another sport's, or starts too long after
             if same(event, other):
                 joined[head(other["id"])] = head(event["id"])
+    league = [e for e in games if e["id"] in league_games and e["sport"] in _LEAGUE_SPORTS]
+    for event in games:
+        sports = _FILED_UNDER.get(event["sport"])
+        if sports is None or event["id"] in league_games:
+            continue
+        found = {
+            head(game["id"])
+            for game in league
+            if game["sport"] in sports and abs(game["start"] - event["start"]) <= SAME_GAME and same(event, game)
+        }
+        if len(found) == 1:
+            joined[head(event["id"])] = found.pop()
     clusters: dict[str, list[dict[str, Any]]] = {}
     for event in games:
         clusters.setdefault(head(event["id"]), []).append(event)
@@ -777,6 +818,7 @@ def _merge_same_games(
         kept = max(cluster, key=lambda e: (_plain_matchup(e), len(e["feeds"])))
         lasting = max(cluster, key=lambda e: (e["stop"], e["id"]))["id"]
         event_channels_only = all(e["id"] in slotted for e in cluster)
+        kept["sport"] = next((e["sport"] for e in cluster if e["sport"] not in _FILED_UNDER), kept["sport"])
         kept["start"] = min(e["start"] for e in cluster)
         kept["stop"] = max(e["stop"] for e in cluster)
         kept["status"] = "upcoming" if kept["start"] > now else "current" if kept["stop"] > now else "ended"
@@ -876,16 +918,38 @@ async def _grouped_events(
     )
     # A slot names its own sport ("Field Hockey"); only the classifier's sports narrow the guide read.
     guide_sport = sport is None or sport in _SPORT_TERMS
+    # A league's game takes listings filed under another sport, and a listing that fits the games of
+    # two sports joins neither: the read of one of those sports holds the listings of the others
+    # that may name two sides. Nothing else of theirs can change what the picked sport lists, so its
+    # row is that sport's part of the whole list. Such a read is larger than the sport's own (a week
+    # of one household's guide: Hockey 251 rows to 902, American football 445 to 984) and never
+    # larger than the read of the page with no sport picked (1789 rows there), so it is cut short
+    # by the scan cap only where that page is.
+    together = _READ_TOGETHER - {sport} if sport in _READ_TOGETHER else frozenset()
+    own: ColumnElement[bool] = true()  # whether a row is in the picked sport's own read
     if sport and guide_sport:
-        query = query.where(or_(game_feed, *(text.like(f"%{word}%") for word in _SPORT_TERMS[sport])))
-    if status == "live":
-        query = query.where(
-            or_(
-                game_feed,
-                Programme.broadcast_kind == "live",
-                text.like("%live%"),
-                func.lower(Programme.description).like("live coverage%"),
+        own = or_(game_feed, *(text.like(f"%{word}%") for word in _SPORT_TERMS[sport]))
+        wanted = own
+        if together:
+            beside = or_(*(text.like(f"%{word}%") for name in sorted(together) for word in _SPORT_TERMS[name]))
+            heading = func.lower(Programme.title)
+            opening = func.lower(func.coalesce(Programme.description, ""))
+            sides = or_(
+                *(heading.like(f"%{mark}%") for mark in _SIDES_TITLE),
+                *(opening.like(f"%{verb}%") for verb in _SIDES_WORDS),
             )
+            wanted = or_(own, beside & sides)
+        query = query.where(wanted)
+    # The live list reads every listing that is on, not only those that say they are live: a game is
+    # live when any of its listings says so, and is then the event it is in every other list, with
+    # the same sport, title, id and channels. What is not live is dropped after the merge.
+    says_live: ColumnElement[bool] = true()
+    if status == "live":
+        says_live = or_(
+            game_feed,
+            Programme.broadcast_kind == "live",
+            text.like("%live%"),
+            func.lower(func.coalesce(Programme.description, "")).like("live coverage%"),
         )
     if status == "replay":
         replay_text = func.lower(func.coalesce(Programme.description, "") + " " + text)
@@ -927,7 +991,9 @@ async def _grouped_events(
             # A league feed's titles never name the league: its channel does ("NFL Game 07").
             game_feed & func.lower(ch.c.name).like(f"%{like}%", escape="\\"),
         )
-    query = query.add_columns(found)
+    # The second is whether the row counts for its channel as one with a sports schedule: what the
+    # asked sport, status and search are about, not what is read beside it for the merge.
+    query = query.add_columns(found.label("found"), and_(found, own, says_live).label("counted"))
     if status in ("current", "live"):
         query = query.where(Programme.start <= now, Programme.stop > now)
     elif status == "upcoming":
@@ -1006,17 +1072,20 @@ async def _grouped_events(
         config = configs.get(row[1], DEFAULT_SLOT_CONFIG)
         game = _game_feed(row[3], row[7], row[9], config)
         kind = classify_sport(game.league if game else row[7], row[8])
-        # A broad SQL prefilter admits game channels; apply the requested sport
-        # after reading their league. Other categories keep the ordinary filter.
-        if sport and game and sport != kind:
+        # A broad SQL prefilter admits game channels; apply the requested sport, or those read
+        # with it, after reading their league. Other categories keep the ordinary filter.
+        if sport and game and kind != sport and kind not in together:
             continue
         # A slot channel is scheduled by its name alone, and filler is no listing.
         if kind is None or is_placeholder(row[7], row[3]) or parse_event_slot(row[3]) is not None:
             continue
-        if row[15]:
+        if row[16] and not (sport and game and kind != sport):
             scheduled.add(row[0])
         title = game.title if game else row[7]
         shown, home, away = listing_matchup(title, row[8], row[13])
+        # Of another sport, only a listing with two sides can join or keep apart the picked one's games.
+        if sport and kind != sport and not (kind in together and home and away):
+            continue
         # A row the search misses stays until the merge: its game may be found by another listing's
         # wording. One of the row's own texts must hold the whole search, not two of them between them.
         hit = row[15] and (not term or term.casefold() in f"{row[7]} {shown} {row[3] if game else ''}".casefold())
