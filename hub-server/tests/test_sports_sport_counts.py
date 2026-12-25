@@ -134,3 +134,27 @@ async def test_a_screen_of_rows_shares_one_count_until_the_guide_changes(
     after = await get(sport="Basketball")
     assert {"name": "Tennis", "count": 2} in after["sports"] and after["total"] == 1
     assert reads.count(None) == 2
+
+
+async def test_without_replays_nothing_replayed_is_listed_or_counted(api: Api) -> None:
+    source = await add_guide(api, NOW)
+    begins = NOW + timedelta(hours=1)
+    await add_listings(
+        api,
+        source,
+        listing("harbor", "College Football: Herons at Lynx", begins, begins + timedelta(hours=3), kind="replay"),
+        listing("court", "Tennis: Harbour Open Final (Replay)", begins, begins + timedelta(hours=2)),
+    )
+    everything = await page(api)
+    assert everything["total"] == 7 and sum(event["replay"] for event in everything["events"]) == 2
+
+    # A screen of live sport: the lists and the counts are those of the page with no replays in the guide.
+    live_sport = await page(api, replays=False)
+    assert live_sport["sports"] == EVERY_SPORT and live_sport["total"] == 5
+    assert not any(event["replay"] for event in live_sport["events"])
+    tennis = await page(api, replays=False, sport="Tennis")
+    assert (tennis["total"], tennis["sports"]) == (1, EVERY_SPORT)
+    # The replays are still there to ask for.
+    replayed = await page(api, status="replay")
+    assert [event["replay"] for event in replayed["events"]] == [True, True]
+    assert (await page(api, status="replay", replays=False))["total"] == 0
