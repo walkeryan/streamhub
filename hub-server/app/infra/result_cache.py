@@ -44,10 +44,7 @@ class ResultCache:
                 value = await load()
                 size = len(json.dumps(value, default=str).encode())
                 if valid() and cacheable(value) and size <= min(self.max_bytes, max_entry_bytes):
-                    while self.entries and (len(self.entries) >= self.capacity or self.bytes + size > self.max_bytes):
-                        self.bytes -= self.entries.popitem(last=False)[1][1]
-                    self.entries[key] = (time.monotonic() + ttl, size, copy.deepcopy(value))
-                    self.bytes += size
+                    self._keep(key, value, size, ttl)
                 return value
 
             self.pending[key] = asyncio.create_task(run())
@@ -63,6 +60,28 @@ class ResultCache:
                 self.waiters.pop(key, None)
                 if not task.done():
                     task.cancel()
+
+    def put(self, key: Hashable, value: Any, ttl: float, max_entry_bytes: int = 512 * 1024) -> None:
+        """Keep ``value`` for ``ttl`` seconds in place of whatever ``key`` holds, as if ``get`` had loaded it.
+
+        For a caller that has the answer in hand already. One over the size limits is not kept, and
+        neither is the answer it would have replaced.
+        """
+        size = len(json.dumps(value, default=str).encode())
+        if size <= min(self.max_bytes, max_entry_bytes):
+            self._keep(key, value, size, ttl)
+        elif key in self.entries:
+            self.bytes -= self.entries.pop(key)[1]
+
+    def _keep(self, key: Hashable, value: Any, size: int, ttl: float) -> None:
+        # A load that ends after a ``put`` finds an entry under its key: that one goes first, so the
+        # bytes stay those of what is kept.
+        if key in self.entries:
+            self.bytes -= self.entries.pop(key)[1]
+        while self.entries and (len(self.entries) >= self.capacity or self.bytes + size > self.max_bytes):
+            self.bytes -= self.entries.popitem(last=False)[1][1]
+        self.entries[key] = (time.monotonic() + ttl, size, copy.deepcopy(value))
+        self.bytes += size
 
 
 WATCHLIST_DERIVED = frozenset({"last_playable", "playable_since"})

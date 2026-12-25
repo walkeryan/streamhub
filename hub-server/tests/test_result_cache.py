@@ -72,6 +72,45 @@ async def test_coalesced_cancellation_and_orphan_cleanup():
     assert not cache.pending and "orphan" not in cache.entries
 
 
+async def test_put_keeps_an_answer_in_hand_within_the_same_bounds():
+    cache = ResultCache(capacity=2, max_bytes=100)
+    load = AsyncMock(return_value={"value": [1]})
+    await cache.get("a", load, 60)
+    answer = {"value": [2]}
+    cache.put("a", answer, 60)
+    answer["value"].append(3)
+    assert await cache.get("a", load, 60) == {"value": [2]}
+    assert load.await_count == 1 and cache.bytes == len('{"value": [2]}')
+    cache.put("b", 1, 60)
+    cache.put("c", 2, 60)
+    assert list(cache.entries) == ["b", "c"]
+    cache.put("b", 3, -1)
+    assert await cache.get("b", load, 60) == {"value": [1]} and load.await_count == 2
+    # One too large is not kept, and neither is the answer it would have replaced.
+    cache.put("c", "x" * 200, 60)
+    cache.put("b", "x" * 50, 60, max_entry_bytes=10)
+    assert not cache.entries and cache.bytes == 0
+
+
+async def test_a_load_that_ends_after_a_put_replaces_it():
+    cache = ResultCache()
+    release = asyncio.Event()
+
+    async def load():
+        await release.wait()
+        return {"from": "load"}
+
+    waiting = asyncio.create_task(cache.get("same", load, 60))
+    await asyncio.sleep(0)
+    cache.put("same", {"from": "put"}, 60)
+    # What was put answers at once: the load in flight is not waited for.
+    assert await cache.get("same", load, 60) == {"from": "put"}
+    release.set()
+    assert await waiting == {"from": "load"}
+    assert await cache.get("same", load, 60) == {"from": "load"}
+    assert list(cache.entries) == ["same"] and cache.bytes == cache.entries["same"][1] and not cache.pending
+
+
 async def test_commit_revisions_scope_bulk_upsert_and_rollback(api):
     db = api.c.db
     own = api.profile_id
