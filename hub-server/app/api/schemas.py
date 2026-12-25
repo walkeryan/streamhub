@@ -1457,7 +1457,7 @@ class SportsEvent(_M):
     status: Literal["current", "upcoming", "ended", "unscheduled"]
     replay: bool
     live_evidence: bool
-    grouping_evidence: Literal["matching_title_and_time", "same_source_programme"]
+    grouping_evidence: Literal["matching_title_and_time", "matching_teams_and_time", "same_source_programme"]
     feeds: list[SportsFeed]
     matchup: SportsMatchup | None = None
 

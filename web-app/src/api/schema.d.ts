@@ -10700,7 +10700,7 @@ export interface components {
             programme_id: string;
             /**
              * Format: date-time
-             * @description Original guide start when a feed advertises a kickoff inside its guide block. Use this or the event start for DVR requests.
+             * @description This feed's own guide start when it is not the event's: a league feed advertises a kickoff inside a long guide block, and the channels carrying one game can start their listings at different times. Use this, or the event start when it is null, for DVR requests.
              */
             programme_start?: string | null;
             language?: string | null;
@@ -10718,7 +10718,7 @@ export interface components {
             title: string;
             /** @description The classifier's sport for a guide programme; for an event slot the sport its name gives ("Field Hockey", "Men's Soccer"). */
             sport: string;
-            /** @description Network or league label of an event slot ("NETWORK" of "(NETWORK 001) | …"); null for a guide programme. */
+            /** @description The league of a league's game feed ("NFL" of the channel "NFL Game 07"), or the network or league label of an event slot ("NETWORK" of "(NETWORK 001) | …"); null for any other guide programme. */
             league?: string | null;
             /** @description With away: the two sides when the title is exactly "A at B" / "A @ B" (B is home) or "A vs B" / "A v B" (A is home). Null otherwise: nothing is guessed. */
             home?: string | null;
@@ -10727,7 +10727,7 @@ export interface components {
             start: string;
             /**
              * Format: date-time
-             * @description For an event slot: start plus the source's event_duration_minutes (default 210).
+             * @description For an event slot, and for a league feed's game after its advertised kickoff: that start plus the source's event_duration_minutes (default 210).
              */
             stop: string;
             /**
@@ -10736,10 +10736,11 @@ export interface components {
              */
             status: "current" | "upcoming" | "ended" | "unscheduled";
             replay: boolean;
-            /** @description The guide labels the programme live, or a dated event slot is inside its window. */
+            /** @description The guide labels the programme live, a league feed's title gives the kickoff, or a dated event slot is inside its window. */
             live_evidence: boolean;
+            /** @description Why the feeds are one event. matching_title_and_time: they list the same matchup at the same time. matching_teams_and_time: listings worded differently (a league feed's "Rams at Seahawks", a network's "Los Angeles Rams at Seattle Seahawks") name the same two sides of one sport and start within the hour. same_source_programme: one programme without a matchup, on the channels of one source that share a guide channel or a network's name. */
             grouping_evidence: string;
-            /** @description Channels carrying the event, lowest channel number first. Two event slots with the same title, sport and start are one event. */
+            /** @description Channels carrying the event, each once, lowest channel number first. Two event slots with the same title, sport and start are one event, and so is one game however its channels word it (see grouping_evidence). */
             feeds: components["schemas"]["SportsEventFeed"][];
             /** @description A dated American football game with both sides known: the teams as a public scoreboard knows them (or the guide's names when no game matches), the clock, the win probability and generated art. Null for everything else, and whenever the facts are not known in time. Never a score. */
             matchup?: components["schemas"]["SportsMatchup"];

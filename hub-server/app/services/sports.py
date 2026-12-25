@@ -37,6 +37,7 @@ from app.services.event_slots import (
     quality_hint,
     slot_programme_id,
 )
+from app.services.sports_facts import normalise_name
 
 if TYPE_CHECKING:  # the channel service stamps these facts on its programmes
     from app.services.channels import ChannelService
@@ -269,18 +270,19 @@ async def sports_on_now(
         rows = await session.stream(current.execution_options(yield_per=500))
         async for row in rows:
             scheduled_channels.add(row[0])
-            advertised = _advertised_game(row[3], row[7], row[9], row[10], configs.get(row[1], DEFAULT_SLOT_CONFIG))
+            game = _game_feed(row[3], row[7], row[9], configs.get(row[1], DEFAULT_SLOT_CONFIG))
             if (
-                advertised
-                and not advertised.start <= now < advertised.stop
+                game
+                and game.window
+                and not game.window[0] <= now < game.window[1]
                 and not _is_replay(row[7], row[8], row[11], row[12])
             ):
                 continue
-            kind = classify_sport(advertised.league if advertised else row[7], row[8])
+            kind = classify_sport(game.league if game else row[7], row[8])
             # Filler that repeats the channel's name would classify by the channel, not by a listing.
             if kind is None or is_placeholder(row[7], row[3]) or parse_event_slot(row[3]) is not None:
                 continue
-            shown, _, _ = listing_matchup(advertised.title if advertised else row[7], row[8], row[11])
+            shown, _, _ = listing_matchup(game.title if game else row[7], row[8], row[11])
             if term and term not in f"{row[7]} {shown} {row[3]}".casefold():
                 continue
             counts[kind] += 1
@@ -377,37 +379,86 @@ SCAN_CAP = 5000
 _CLOCK_LEAD = re.compile(r"^(?:[A-Z]{2,5}\s+)?\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\s", re.IGNORECASE)
 
 
-# Dedicated league feeds put the advertised local kickoff in the programme name and
-# repeat that name over long guide blocks. Only trust a numbered game channel and a
-# weekday, time and two named teams together.
-_GAME_FEED = re.compile(r"^(NFL|NBA|WNBA|NHL|MLB) Game [0-9]{1,3}$", re.I)
+# Dedicated league feeds ("NFL Game 07", "NFL Game 4K") repeat one programme name over long guide
+# blocks. The channel names the league; the title names the two sides and, most often, the local
+# kickoff: on a weekday ("FRI 3pm A at B"), on a date ("12/25 1pm A at B"), on a night the league
+# names ("SNF 8:20pm A at B") or by the clock alone ("1pm A at B").
+_LEAGUES = ("NFL", "NBA", "WNBA", "NHL", "MLB")
+_GAME_FEED = re.compile(rf"^({'|'.join(_LEAGUES)}) Game (?:[0-9]{{1,3}}|4K|UHD|FHD|HD|SD)$", re.I)
+# A listing that names one of these leagues is that league's game: "Live: NFL Football", "NBA Basketball".
+_LEAGUE_NAMED = re.compile(rf"\b(?:{'|'.join(_LEAGUES)})\b", re.I)
 _KICKOFF = re.compile(
-    r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\s+(.+)$",
+    r"^(?:(?P<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6}\.?\s+"
+    r"|(?P<month>1[0-2]|0?[1-9])/(?P<day>3[01]|[12][0-9]|0?[1-9])\s+"
+    r"|(?P<night>[TSM]NF)\s+)?"
+    r"(?P<hour>1[0-2]|0?[1-9])(?::(?P<minute>[0-5]\d))?\s*(?P<half>[ap])\.?m\.?\s+(?P<game>.+)$",
     re.I,
 )
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+# The nights the NFL names: Thursday, Sunday and Monday Night Football.
+_NIGHTS = {"tnf": 3, "snf": 6, "mnf": 0}
+_SUNDAY = 6
 
 
 @dataclass(frozen=True)
 class _GameFeed:
+    """What a league feed's guide row says: whose game it is and, when its title gives a clock, when."""
+
     league: str
-    title: str
-    start: datetime
-    stop: datetime
+    title: str  # the game without its clock: "Packers at Bears"
+    window: tuple[datetime, datetime] | None = None  # the advertised kickoff and the game's assumed end
 
 
-def _advertised_game(channel: str, title: str, start: datetime, stop: datetime, config: SlotConfig) -> _GameFeed | None:
-    feed = _GAME_FEED.fullmatch(channel.strip())
-    clock = _KICKOFF.fullmatch(title.strip()) if feed else None
-    if not feed or not clock or not split_matchup(clock[5]):
+def _game_day(clock: re.Match[str], league: str, today: calendar_date) -> calendar_date | None:
+    """The day a game feed's title means, seen from the day its guide block starts (the provider's clock).
+
+    A block is listed only when it covers the kickoff, so it starts within hours of the game: the
+    nearest matching day is the game's, and a title left over from last week matches no block.
+    """
+    if clock["month"]:
+        # No year is written: the one that puts the date nearest the block (a January game listed in December).
+        days = []
+        for year in (today.year - 1, today.year, today.year + 1):
+            try:
+                days.append(calendar_date(year, int(clock["month"]), int(clock["day"])))
+            except ValueError:  # 2/29 outside a leap year
+                continue
+        return min(days, key=lambda day: abs((day - today).days)) if days else None
+    if clock["night"] and league != "NFL":
         return None
-    local = start.astimezone(config.zone)
-    weekday = _WEEKDAYS.index(clock[1].lower())
+    if clock["weekday"]:
+        weekday = _WEEKDAYS.index(clock["weekday"][:3].lower())
+    elif clock["night"]:
+        weekday = _NIGHTS[clock["night"].lower()]
+    elif league == "NFL":
+        # The NFL's other days carry a mark; a clock alone is a Sunday afternoon game.
+        weekday = _SUNDAY
+    else:
+        return today  # leagues that play every day name tonight's game
     # Nearest matching weekday to the guide block (including midnight crossings).
-    day = local.date() + timedelta(days=(weekday - local.weekday() + 3) % 7 - 3)
-    hour = int(clock[2]) % 12 + (12 if clock[4].lower() == "p" else 0)
-    kickoff = datetime.combine(day, time(hour, int(clock[3] or 0)), config.zone).astimezone(UTC)
-    return _GameFeed(feed[1].upper(), clock[5].strip(), max(start, kickoff), min(stop, kickoff + config.duration))
+    return today + timedelta(days=(weekday - today.weekday() + 3) % 7 - 3)
+
+
+def _game_feed(channel: str, title: str, start: datetime, config: SlotConfig) -> _GameFeed | None:
+    """The game a league feed's guide row names, or ``None`` for any other channel or title.
+
+    ``start`` is the guide block's: the kickoff is read on the day nearest to it. A title that names
+    two sides without a clock this reads is still the league's game, with no kickoff of its own.
+    """
+    feed = _GAME_FEED.fullmatch(channel.strip())
+    if not feed:
+        return None
+    league = feed[1].upper()
+    clock = _KICKOFF.fullmatch(title.strip())
+    game = clock["game"].strip() if clock else title.strip()
+    if not split_matchup(game):
+        return None
+    day = _game_day(clock, league, start.astimezone(config.zone).date()) if clock else None
+    if clock is None or day is None:
+        return _GameFeed(league, title.strip())
+    hour = int(clock["hour"]) % 12 + (12 if clock["half"].lower() == "p" else 0)
+    kickoff = datetime.combine(day, time(hour, int(clock["minute"] or 0)), config.zone).astimezone(UTC)
+    return _GameFeed(league, game, (kickoff, kickoff + config.duration))
 
 
 def _event_id(*parts: str) -> str:
@@ -486,6 +537,106 @@ async def sports_events(
     }
 
 
+# The same game in two wordings starts within this much: a network's block opens before the kickoff
+# a league feed advertises, and no second game of the same two sides, nor a replay, can.
+SAME_GAME = timedelta(minutes=60)
+
+
+def _same_team(first: str, second: str, nickname: bool) -> bool:
+    """Two spellings of one side: the same name or, with ``nickname``, one that ends in the other
+    ("Rams", "Los Angeles Rams").
+
+    Only a league's nicknames are its own, so ``nickname`` is for a game one listing says is a
+    league's. Between two other listings "Michigan" is not "Central Michigan": both play on one
+    afternoon, and so may "Illinois" and "Northern Illinois".
+    """
+    if not first or not second:
+        return False
+    short, long = sorted((first, second), key=len)
+    return short == long or (nickname and long.endswith(f" {short}"))
+
+
+def _plain_matchup(event: dict[str, Any]) -> bool:
+    """A title that is its two sides and nothing else: "Rams at Seahawks", not "Football: Week 16 Rams vs. Seahawks"."""
+    title, sides = event["title"].strip(), split_matchup(event["title"])
+    return bool(sides) and title.startswith(sides[0]) and title.endswith(sides[1])
+
+
+def _merge_same_games(grouped: dict[str, dict[str, Any]], league_games: set[str], now: datetime) -> None:
+    """One game listed in two wordings becomes one event with every channel that carries it.
+
+    A league's game feed says "Rams at Seahawks" and the networks' guide "Los Angeles Rams at Seattle
+    Seahawks": the same sport, the same two sides (in either order: "A vs B" does not say who is at
+    home), starts within the hour, neither a replay. ``league_games`` are the events a listing says
+    are a league's, where a nickname alone names a team. The event keeps its plainest, most carried
+    wording, the earliest start and the latest stop, and the league and live evidence any of its
+    listings gives. Nothing else is merged: a listing without two sides stays as it is.
+    """
+    games = sorted(
+        (e for e in grouped.values() if e["kind"] == "event" and not e["replay"] and e["home"] and e["away"]),
+        key=lambda e: (e["sport"], e["start"], e["id"]),
+    )
+    sides = {e["id"]: (normalise_name(e["home"]), normalise_name(e["away"])) for e in games}
+    joined = {e["id"]: e["id"] for e in games}
+
+    def head(key: str) -> str:
+        while joined[key] != key:
+            joined[key] = key = joined[joined[key]]
+        return key
+
+    def same(first: dict[str, Any], second: dict[str, Any]) -> bool:
+        nickname = first["id"] in league_games or second["id"] in league_games
+        (a, b), (c, d) = sides[first["id"]], sides[second["id"]]
+        return (_same_team(a, c, nickname) and _same_team(b, d, nickname)) or (
+            _same_team(a, d, nickname) and _same_team(b, c, nickname)
+        )
+
+    for index, event in enumerate(games):
+        for later in range(index + 1, len(games)):
+            other = games[later]
+            if other["sport"] != event["sport"] or other["start"] - event["start"] > SAME_GAME:
+                break  # sorted: every later listing is another sport's, or starts too long after
+            if same(event, other):
+                joined[head(other["id"])] = head(event["id"])
+    clusters: dict[str, list[dict[str, Any]]] = {}
+    for event in games:
+        clusters.setdefault(head(event["id"]), []).append(event)
+    for cluster in clusters.values():
+        if len(cluster) < 2:
+            continue
+        kept = max(cluster, key=lambda e: (_plain_matchup(e), len(e["feeds"])))
+        kept["start"] = min(e["start"] for e in cluster)
+        kept["stop"] = max(e["stop"] for e in cluster)
+        kept["status"] = "upcoming" if kept["start"] > now else "current" if kept["stop"] > now else "ended"
+        kept["live_evidence"] = any(e["live_evidence"] for e in cluster)
+        # A league before an event channel's network, which a slot gives in its place.
+        named = [league for league in (kept["league"], *(e["league"] for e in cluster)) if league]
+        kept["league"] = min(named, key=lambda league: league not in _LEAGUES, default=None)
+        kept["grouping_evidence"] = "matching_teams_and_time"
+        kept["feeds"] = [f for e in cluster for f in e["feeds"]]
+        for event in cluster:
+            if event is not kept:
+                del grouped[event["id"]]
+
+
+def _event_feeds(event: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """An event's channels, lowest number first, each once.
+
+    A game whose guide block changes during it is listed twice by its channel: the block on now is
+    the one to play, else the first. ``programme_start`` is the feed's own guide start where that
+    is not the event's.
+    """
+    chosen: dict[str, dict[str, Any]] = {}
+    for entry in sorted(event["feeds"], key=lambda f: (not f["_span"][0] <= now < f["_span"][1], f["_span"][0])):
+        chosen.setdefault(entry["channel_id"], entry)
+    feeds = sorted(chosen.values(), key=lambda f: (f["channel_number"], f["channel_id"]))
+    for entry in feeds:
+        own = entry.pop("_span")[0]
+        if own != event["start"]:
+            entry["programme_start"] = own
+    return feeds
+
+
 async def _grouped_events(
     channels: ChannelService,
     profile_id: str,
@@ -506,9 +657,7 @@ async def _grouped_events(
     eligible, _ = await channels._channel_query(profile_id, language=language)
     ch = eligible.subquery()
     text = func.lower(func.coalesce(Programme.category, "") + " " + Programme.title)
-    game_feed = or_(
-        *(func.lower(ch.c.name).like(f"{league} game %") for league in ("nfl", "nba", "wnba", "mlb", "nhl"))
-    )
+    game_feed = or_(*(func.lower(ch.c.name).like(f"{league.lower()} game %") for league in _LEAGUES))
     query = (
         select(
             ch.c.id,
@@ -613,6 +762,7 @@ async def _grouped_events(
     grouped: dict[str, dict[str, Any]] = {}
     scheduled: set[int] = set()
     slotted: set[str] = set()  # events an event channel lists: by its name, or by a clock-time title
+    league_games: set[str] = set()  # events a league's feed lists, or whose listing names the league
 
     def feed(row: Any, programme_id: str, number: int) -> dict[str, Any]:
         return {
@@ -627,30 +777,48 @@ async def _grouped_events(
             "language_verified": False,
         }
 
+    # Channels that share a guide channel, or one network's name ("NETWORK HD" and "NETWORK ᴴᴰ"), show
+    # the same listings: an identical one on two of them is one event.
+    stations: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+
+    def station(key: tuple[str, str, str]) -> tuple[str, str, str]:
+        while stations.setdefault(key, key) != key:
+            stations[key] = key = stations[stations[key]]
+        return key
+
+    for row in rows[:SCAN_CAP]:
+        by_guide, by_name = (
+            station((row[1], "guide", row[11])),
+            station((row[1], "name", _same_title(network_name(row[3])))),
+        )
+        if by_guide != by_name:
+            stations[by_name] = by_guide
+
     for row in rows[:SCAN_CAP]:
         config = configs.get(row[1], DEFAULT_SLOT_CONFIG)
-        advertised = _advertised_game(row[3], row[7], row[9], row[10], config)
-        kind = classify_sport(advertised.league if advertised else row[7], row[8])
+        game = _game_feed(row[3], row[7], row[9], config)
+        kind = classify_sport(game.league if game else row[7], row[8])
         # A broad SQL prefilter admits game channels; apply the requested sport
         # after reading their league. Other categories keep the ordinary filter.
-        if sport and advertised and sport != kind:
+        if sport and game and sport != kind:
             continue
         # A slot channel is scheduled by its name alone, and filler is no listing.
         if kind is None or is_placeholder(row[7], row[3]) or parse_event_slot(row[3]) is not None:
             continue
         scheduled.add(row[0])
-        title = advertised.title if advertised else row[7]
+        title = game.title if game else row[7]
         shown, home, away = listing_matchup(title, row[8], row[13])
         if term and term.casefold() not in f"{row[7]} {shown}".casefold():
             continue
         label = f"{row[7]} {row[8] or ''}"
         replay = _is_replay(row[7], row[8], row[13], row[14])
         begins, ends = row[9], row[10]
-        if advertised and not replay:
-            # A game feed may repeat the same title overnight. Its advertised game
-            # is available only while the guide actually covers the kickoff window.
-            begins, ends = advertised.start, advertised.stop
-            if ends <= begins or begins >= stop or ends <= start:
+        advertised = game.window if game and not replay else None
+        if advertised:
+            # A game feed repeats one title over days of guide blocks. Its game is the advertised
+            # kickoff window, and only a block that covers part of that window lists it.
+            begins, ends = advertised
+            if not (row[9] < ends and row[10] > begins) or begins >= stop or ends <= start:
                 continue
         if status in ("current", "live") and not begins <= now < ends:
             continue
@@ -669,7 +837,7 @@ async def _grouped_events(
         # grouped across sources. Generic studio shows retain source/EPG identity.
         # A matchup read from the description is as explicit as one in the title: the stations
         # carrying the same game at the same time are one event.
-        matchup = bool(_MATCHUP.search(row[7])) or shown != row[7]
+        matchup = home is not None or bool(_MATCHUP.search(row[7])) or shown != row[7]
         event_id = _event_id(
             _same_title(shown),
             kind,
@@ -677,7 +845,7 @@ async def _grouped_events(
             ends.isoformat(),
             str(replay),
             str(verified_live),
-            "matchup" if matchup else f"{row[1]}:{row[11]}",
+            "matchup" if matchup else "|".join(station((row[1], "guide", row[11]))),
         )
         event = grouped.setdefault(
             event_id,
@@ -686,7 +854,7 @@ async def _grouped_events(
                 "kind": "event",
                 "title": shown,
                 "sport": kind,
-                "league": advertised.league if advertised else None,
+                "league": game.league if game else None,
                 "home": home,
                 "away": away,
                 "start": begins,
@@ -699,11 +867,12 @@ async def _grouped_events(
             },
         )
         entry = feed(row, ids.prog_id(row[6]), row[12])
-        if begins != row[9]:
-            entry["programme_start"] = row[9]
+        entry["_span"] = (row[9], row[10])
         event["feeds"].append(entry)
         if _CLOCK_LEAD.match(shown):
             slotted.add(event_id)
+        if game or _LEAGUE_NAMED.search(label):
+            league_games.add(event_id)
 
     folded = term.casefold()
     for slot_row in slot_rows[:SCAN_CAP]:
@@ -754,7 +923,13 @@ async def _grouped_events(
                 "feeds": [],
             },
         )
-        event["feeds"].append(feed(slot_row, slot_programme_id(slot_row[0], window[0] if dated else None), slot_row[6]))
+        entry = feed(slot_row, slot_programme_id(slot_row[0], window[0] if dated else None), slot_row[6])
+        entry["_span"] = window
+        event["feeds"].append(entry)
+        if _LEAGUE_NAMED.search(f"{slot.network} {slot.sport or ''}"):
+            league_games.add(event_id)
+
+    _merge_same_games(grouped, league_games, now)
 
     def prominence(event: dict[str, Any]) -> tuple[int, int]:
         # A busy afternoon has more live listings than a page holds, and an event channel's name can
@@ -777,7 +952,7 @@ async def _grouped_events(
         key=lambda e: (e["kind"] != "event", *prominence(e), e["start"], e["title"].casefold(), e["id"]),
     )
     for event in listed:
-        event["feeds"].sort(key=lambda f: (f["channel_number"], f["channel_id"]))
+        event["feeds"] = _event_feeds(event, now)
     return listed, eligible_count, len(scheduled), truncated
 
 
