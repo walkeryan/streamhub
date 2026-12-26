@@ -17,6 +17,7 @@ Requires-Dist: pyjwt>=2.8
 Requires-Dist: cryptography>=42
 Requires-Dist: qrcode>=7.4
 Requires-Dist: python-multipart>=0.0.9
+Requires-Dist: pillow>=11
 Provides-Extra: dev
 Requires-Dist: pytest>=8; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.23; extra == "dev"
@@ -25,3 +26,4 @@ Requires-Dist: ruff>=0.5; extra == "dev"
 Requires-Dist: mypy>=1.10; extra == "dev"
 Requires-Dist: lxml-stubs; extra == "dev"
 Requires-Dist: types-qrcode; extra == "dev"
+Requires-Dist: pyyaml; extra == "dev"

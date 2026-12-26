@@ -21,7 +21,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, func, or_, select, true
 
 from app.infra.models import Channel, Programme, Source
 from app.services import ids
@@ -887,7 +887,7 @@ async def _grouped_events(
     ch = eligible.subquery()
     text = func.lower(func.coalesce(Programme.category, "") + " " + Programme.title)
     game_feed = or_(*(func.lower(ch.c.name).like(f"{league.lower()} game %") for league in _LEAGUES))
-    query: Select[Any] = (
+    query: Any = (
         select(
             ch.c.id,
             ch.c.source_id,
