@@ -4753,7 +4753,7 @@ export interface paths {
                     timezone?: string;
                     /** @description Calendar days listed */
                     days?: number;
-                    /** @description active = current, upcoming and game channels (everything but ended). live = current events with live_evidence that are no replay: each is the event every other status lists, with all its channels */
+                    /** @description active = current, upcoming and game channels (everything but ended). live = current events with live_evidence that are no replay, made of the listings that are on now */
                     status?: "all" | "active" | "current" | "live" | "upcoming" | "replay";
                     language?: string;
                     /** @description A name from the page's sports list; an unknown one matches nothing. */

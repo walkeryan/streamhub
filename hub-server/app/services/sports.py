@@ -941,8 +941,9 @@ async def _grouped_events(
             wanted = or_(own, beside & sides)
         query = query.where(wanted)
     # The live list reads every listing that is on, not only those that say they are live: a game is
-    # live when any of its listings says so, and is then the event it is in every other list, with
-    # the same sport, title, id and channels. What is not live is dropped after the merge.
+    # live when any of its listings that are on says so, and is made of the listings that are on
+    # now (one that begins later joins it in the other lists). What is not live is dropped after
+    # the merge.
     says_live: ColumnElement[bool] = true()
     if status == "live":
         says_live = or_(

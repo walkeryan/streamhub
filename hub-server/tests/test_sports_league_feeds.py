@@ -685,3 +685,31 @@ def test_the_read_beside_a_sport_admits_what_the_parsers_read_as_two_sides() -> 
     assert all(any(word in verb for word in sports._SIDES_WORDS) for verb in verbs)
     for between in (" vs ", " vs. ", " v ", " v. ", " versus ", " at ", " @ "):
         assert any(mark in between for mark in sports._SIDES_TITLE), between
+
+
+async def test_a_joined_game_keeps_the_leagues_sport_under_the_plain_wording(api: Api) -> None:
+    source = await add_lineup(
+        api,
+        [
+            ("endzone", "Sports", "ENDZONE NETWORK HD"),
+            *((f"event{n}", "Events", f"Event Channel {n:03d}") for n in (48, 49)),
+        ],
+        config=EASTERN,
+    )
+    tipoff = at(25, 19)
+    stop = tipoff + timedelta(hours=3)
+    await add_listings(
+        api,
+        source,
+        listing("endzone", "NBA Basketball: Lynx at Herons - Opening Night", tipoff, stop),
+        listing("event48", "Lynx vs. Herons", tipoff, stop, category="Sports"),
+        listing("event49", "Lynx vs. Herons", tipoff, stop, category="Sports"),
+    )
+    (game,) = await events(api, status="all", days=1)
+    assert game["sport"] == "Basketball"
+    assert len(game["feeds"]) == 3
+    page = await sports_events(
+        api.c.channels, api.profile_id, now=NOW, date="2026-12-25", days=1, language="all", sport="Basketball"
+    )
+    assert [e["id"] for e in page["events"]] == [game["id"]]
+    assert page["sports"] == [{"name": "Basketball", "count": 1}]

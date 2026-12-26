@@ -3702,7 +3702,7 @@ paths:
         - {in: query, name: date, schema: {type: string, format: date}}
         - {in: query, name: timezone, schema: {type: string, default: America/New_York}, description: "The viewer's zone: it decides which calendar day date means."}
         - {in: query, name: days, schema: {type: integer, minimum: 1, maximum: 7, default: 1}, description: Calendar days listed, from date}
-        - {in: query, name: status, schema: {type: string, enum: [all, active, current, live, upcoming, replay], default: all}, description: "active = current, upcoming and game channels (everything but ended). live = current events with live_evidence that are no replay: each is the event every other status lists, with all its channels"}
+        - {in: query, name: status, schema: {type: string, enum: [all, active, current, live, upcoming, replay], default: all}, description: "active = current, upcoming and game channels (everything but ended). live = current events with live_evidence that are no replay, made of the listings that are on now"}
         - {in: query, name: language, schema: {type: string}}
         - {in: query, name: sport, schema: {type: string, maxLength: 80}, description: "A name from the page's sports list; an unknown one matches nothing."}
         - {in: query, name: replays, schema: {type: boolean, default: true}, description: "false leaves out, and does not count, everything the guide marks or words as a replay: a screen of live sport lists those apart, with status replay."}
