@@ -558,6 +558,24 @@ def test_hls_reconnects_live_eof_but_not_vod(tmp_path: Any) -> None:
     assert "-reconnect_at_eof" not in vod
 
 
+def test_a_channel_is_read_at_playback_speed_so_a_burst_does_not_roll_past_the_viewer(tmp_path: Any) -> None:
+    from app.proxy.stream_proxy import LIVE_SEGMENTS, ffmpeg_args
+
+    def made(**options: Any) -> list[str]:
+        return ffmpeg_args("ffmpeg", "https://example.test/a.ts", {}, tmp_path, vaapi_device="", **options)
+
+    for transcode in ("none", "software", "vaapi"):
+        live = made(live=True, transcode=transcode)
+        assert live[live.index("-readrate") + 1] == "1"
+        # What arrives at once is less than the playlist holds, and the pacing is an input option.
+        assert int(live[live.index("-readrate_initial_burst") + 1]) < LIVE_SEGMENTS * 2
+        assert live.index("-readrate") < live.index("-i")
+    # A buffered channel is paced by -re already, and a film is not paced here.
+    buffered = made(live=True, transcode="none", buffered=True)
+    assert "-re" in buffered and "-readrate" not in buffered
+    assert "-readrate" not in made(live=False, transcode="none")
+
+
 @pytest.mark.parametrize("path", ["live.M3U8?key=value", "stream?id=123", "live.mpd"])
 def test_live_manifest_can_finish_each_http_response(tmp_path: Any, path: str) -> None:
     from app.proxy.stream_proxy import canvas_args, ffmpeg_args

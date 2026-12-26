@@ -112,6 +112,8 @@ SUBTITLE_LOOKBACK_S = 10
 # Live canvas input is read at playback speed after this much: three segments to start on at once,
 # well inside the six the live playlist keeps.
 CANVAS_LIVE_BURST_S = "6"
+# The same for a channel that is remuxed or converted for a TV.
+LIVE_BURST_S = CANVAS_LIVE_BURST_S
 # A finished VOD session holds no upstream connection, only files: keep it through a pause.
 VOD_DONE_IDLE_S = 600.0
 # A film whose client has taken nothing for this long is paused: its source connection is given back.
@@ -640,8 +642,15 @@ def ffmpeg_args(
     args += _upstream_args(url, headers, live=live)
     if buffered:
         # Bound DVR startup bursts to media time before the finite HLS writer
-        # can roll away retained history. Ordinary live/VOD keeps its input policy.
+        # can roll away retained history.
         args += ["-re"]
+    elif live:
+        # A channel can arrive faster than it plays (see ``canvas_args``): a start-up backlog of
+        # seconds or of half an hour, or a filler clip on a loop. Unpaced, the six-segment window
+        # rolled past the segment a TV was about to ask for, which was then deleted: the TV got
+        # 404, reconnected, and went on to the game's next feed. Read at playback speed after the
+        # first segments instead. A film keeps its own input policy.
+        args += ["-readrate", "1", "-readrate_initial_burst", LIVE_BURST_S]
     args += ["-fflags", "+genpts", "-i", url, "-map", "0:v:0?", "-map", "0:a?"]
     if transcode == "none" or not transcode:
         args += ["-c", "copy"]
