@@ -24,6 +24,7 @@ test.beforeEach(async ({ page }) => {
           sessionStorage.setItem('denied.leases', String(Number(sessionStorage.getItem('denied.leases') ?? 0) + 1))
           return Response.json({code:'playback_stopped',message:'Playback was stopped by an administrator.'}, {status:409})
         }
+        if (url.pathname.endsWith('/lease') && mode === 'off') return Response.json({ code: 'recording_disabled', message: 'Local recording is disabled.' }, { status: 409 })
         if (url.pathname.endsWith('/lease') && (mode === 'capacity' || mode === 'occupied')) {
           const code = mode === 'capacity' ? 'buffer_storage_full' : 'buffer_session_active'
           return Response.json({ code, message: 'Buffer unavailable.' }, { status: 409 })
@@ -95,6 +96,15 @@ for (const mode of ['capacity', 'occupied']) {
     await expect(page.getByText('Server rewind is unavailable.', {exact:false})).toBeAttached()
   })
 }
+
+test('a hub that keeps no recordings opens the channel without a notice about rewind', async ({ page }) => {
+  await page.evaluate(() => sessionStorage.setItem('fixture.rewindMode', 'off'))
+  const mediaRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/stream/fixture-token/index.m3u8')
+  await page.goto('/play/ch%3Aiptv%3A1')
+  await mediaRequest
+  await page.waitForTimeout(1000)
+  await expect(page.getByText('Server rewind is unavailable.', { exact: false })).toHaveCount(0)
+})
 
 test('a buffered session the server ended is tuned again at the live moment, not put to the viewer as an error', async ({ page }) => {
   await page.evaluate(() => sessionStorage.setItem('fixture.rewindMode', 'lost'))

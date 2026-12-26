@@ -415,7 +415,9 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
               && [409, 422, 503].includes(failure.status)
               && ['buffer_busy', 'buffer_session_active', 'buffer_unsupported', 'buffer_storage_full', 'recording_disabled', 'buffer_storage_unverified'].includes(failure.code ?? '')
             if (!lease && !req.bufferAt && optionalBufferFailure) {
-              setBufferIssue('Server rewind is unavailable. You can rewind media retained on this device.')
+              // A hub that keeps no recordings has no server rewind at all: that is how it is set up,
+              // not something to tell the viewer under every channel. The other causes pass.
+              if (failure.code !== 'recording_disabled') setBufferIssue('Server rewind is unavailable. You can rewind media retained on this device.')
               await attach(d)
               return
             }
