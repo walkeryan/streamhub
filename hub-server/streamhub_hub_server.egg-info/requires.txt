@@ -12,7 +12,6 @@ pyjwt>=2.8
 cryptography>=42
 qrcode>=7.4
 python-multipart>=0.0.9
-pillow>=11
 
 [dev]
 pytest>=8
@@ -22,4 +21,3 @@ ruff>=0.5
 mypy>=1.10
 lxml-stubs
 types-qrcode
-pyyaml
