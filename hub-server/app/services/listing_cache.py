@@ -14,6 +14,20 @@ def normalized_query(value: str | None) -> str | None:
     return " ".join(value.split()).casefold() if value is not None else None
 
 
+def request_scope() -> tuple[Any, ...]:
+    """What the request being served may see: part of the key of any answer kept for it."""
+    from app.services.adult import adult_included
+    from app.services.content_policy import active_principal, rating_key
+    from app.services.visibility import watch_key
+
+    principal = active_principal.get()
+    # An include_adult listing must never be replayed for a general request, nor a
+    # listing computed under one set of watch permissions or rating limits for another.
+    # Nor one whose artwork URLs were signed for the home network for a user served anywhere.
+    home_only = principal is not None and "remote.access" not in principal.permissions
+    return adult_included(), watch_key(), rating_key(principal), home_only
+
+
 async def listing_cached(
     db: Database,
     profile: str,
@@ -32,19 +46,9 @@ async def listing_cached(
     that must answer during a long sync (Home): it is loaded once and that answer is returned, just
     not kept, exactly as it was served before it was cached at all.
     """
-    from app.services.adult import adult_included
-    from app.services.content_policy import active_principal, rating_key
-    from app.services.visibility import watch_key
-
-    principal = active_principal.get()
     for _ in range(2):
         revision = db.catalog_revisions.version(profile)
-        # An include_adult listing must never be replayed for a general request, nor a
-        # listing computed under one set of watch permissions or rating limits for another.
-        # Nor one whose artwork URLs were signed for the home network for a user served anywhere.
-        home_only = principal is not None and "remote.access" not in principal.permissions
-        scope = (adult_included(), watch_key(), rating_key(principal), home_only)
-        key = (operation, profile, revision, public_base.get(), scope, params)
+        key = (operation, profile, revision, public_base.get(), request_scope(), params)
         valid = lambda revision=revision: revision == db.catalog_revisions.version(profile)  # noqa: E731
         result = await db.result_cache.get(
             key,

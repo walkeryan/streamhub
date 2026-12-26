@@ -4753,7 +4753,7 @@ export interface paths {
                     timezone?: string;
                     /** @description Calendar days listed */
                     days?: number;
-                    /** @description active = current, upcoming and game channels (everything but ended) */
+                    /** @description active = current, upcoming and game channels (everything but ended). live = current events with live_evidence that are no replay, made of the listings that are on now */
                     status?: "all" | "active" | "current" | "live" | "upcoming" | "replay";
                     language?: string;
                     /** @description A name from the page's sports list; an unknown one matches nothing. */
@@ -10740,7 +10740,7 @@ export interface components {
             replay: boolean;
             /** @description The guide labels the programme live, a league feed's title gives the kickoff, or a dated event slot is inside its window. */
             live_evidence: boolean;
-            /** @description Why the feeds are one event. matching_title_and_time: they list the same matchup at the same time. matching_teams_and_time: listings worded differently (a league feed's "Rams at Seahawks", a network's "Los Angeles Rams at Seattle Seahawks") name the same two sides of one sport and start within the hour. Outside the leagues that have game feeds the names must match in full, and listings that say they are different games (men's and women's, or home and away swapped in one wording) stay apart. same_source_programme: one programme without a matchup, on the channels of one source that share a guide channel, a network's name or a station's call sign. */
+            /** @description Why the feeds are one event. matching_title_and_time: they list the same matchup at the same time. matching_teams_and_time: listings worded differently (a league feed's "Rams at Seahawks", a network's "Los Angeles Rams at Seattle Seahawks") name the same two sides of one sport and start within the hour. A league's game also takes the listing of its two sides that is filed under "Football" or "Sports" and names no league, and keeps the league's sport. Outside the leagues that have game feeds the names must match in full, and listings that say they are different games (men's and women's, or home and away swapped in one wording) stay apart. same_source_programme: one programme without a matchup, on the channels of one source that share a guide channel, a network's name or a station's call sign, and on the other stations of that source that list it first-run with the same title, time and description (not a placeholder such as "Teams TBA"). */
             grouping_evidence: string;
             /** @description Channels carrying the event, each once, lowest channel number first; a league's game feeds, whose guide row is a long block and not the game, come after the channels whose own programme is the game. The first feed is the one to record. Two event slots with the same title, sport and start are one event, and so is one game however its channels word it (see grouping_evidence). */
             feeds: components["schemas"]["SportsEventFeed"][];
