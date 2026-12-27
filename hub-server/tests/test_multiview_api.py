@@ -125,8 +125,8 @@ async def test_pair_http_frees_this_devices_own_stream_of_each_channel_first(api
     monkeypatch.setattr(api.c.proxy, "reserve_pair", reserved)
     r = await api.post("/playback/multiview", json=request)
     assert r.status_code == 200, r.text
-    # The channel already playing on this device lets go before the two are reserved together.
-    assert order == [f"release {pane['id']}" for pane in request["panes"]] + ["reserve"]
+    # Whatever is already playing on this device lets go before the two are reserved together.
+    assert order == ["release None", "reserve"]
     assert all(call.args[0] == api.profile_id for call in released.await_args_list)
     await api.post("/playback/multiview/release", json={"lease_id": r.json()["lease_id"]})
 

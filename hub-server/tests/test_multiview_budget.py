@@ -19,17 +19,12 @@ async def reserve(proxy, maximum=2, profile="p", session="session"):
     )
 
 
+def pane(lease):
+    return {"live": True, "transcode": "none", "source_id": "source-a", "max_connections": 2, "pair_lease_id": lease}
+
+
 async def pair_start(proxy, key, lease):
-    return await proxy.hls_session(
-        key,
-        "https://fixture.invalid/live",
-        {},
-        live=True,
-        transcode="none",
-        source_id="source-a",
-        max_connections=2,
-        pair_lease_id=lease,
-    )
+    return await proxy.hls_session(key, "https://fixture.invalid/live", {}, **pane(lease))
 
 
 async def test_capacity_one_and_unknown_never_start_either_pane(harness):
@@ -110,16 +105,51 @@ async def test_concurrent_pair_admission_is_atomic(harness):
     await proxy.stop_owned()
 
 
-async def test_partial_start_failure_releases_both_panes(harness):
+async def test_a_pane_whose_source_does_not_open_keeps_the_pair(harness):
     proxy, _, processes, _ = harness
     lease = await reserve(proxy)
     await pair_start(proxy, "one", lease)
+    real = proxy.hls_session
     proxy.hls_session = AsyncMock(side_effect=ConnectionError("fixture failure"))
     grant = SimpleNamespace(pair_lease_id=lease, profile_id="p", session_id="session")
     with pytest.raises(ConnectionError):
         await _start_hls(SimpleNamespace(proxy=proxy), grant, "two")
+    # The other pane plays on and the failed pane keeps its place: its player asks again and starts.
+    assert not processes[0].stopped and lease in proxy._pairs and proxy._source_use("source-a") == 2
+    proxy.hls_session = real
+    await _start_hls(SimpleNamespace(proxy=proxy), grant, "two", "https://fixture.invalid/live", {}, **pane(lease))
+    assert len(processes) == 2 and not any(p.stopped for p in processes)
+    await proxy.release_pair(lease, "p", "session")
+
+
+async def test_a_pane_refused_for_policy_or_capacity_still_ends_the_pair(harness, caplog):
+    proxy, _, processes, _ = harness
+    lease = await reserve(proxy)
+    await pair_start(proxy, "one", lease)
+    proxy.hls_session = AsyncMock(side_effect=Conflict("capacity changed", code="multiview_capacity"))
+    grant = SimpleNamespace(pair_lease_id=lease, profile_id="p", session_id="session")
+    with caplog.at_level("INFO"), pytest.raises(Conflict):
+        await _start_hls(SimpleNamespace(proxy=proxy), grant, "two")
     assert all(p.stopped for p in processes)
     assert not proxy._pairs and proxy._source_use("source-a") == 0
+    # The log says what ended the pair, so two panes answering 403 afterwards can be explained.
+    [released] = [r for r in caplog.records if r.message == "multiview pair released"]
+    assert released.reason == "start:multiview_capacity"
+
+
+async def test_a_pane_that_dies_while_playing_does_not_end_the_other_pane(harness):
+    proxy, _, processes, _ = harness
+    lease = await reserve(proxy)
+    await pair_start(proxy, "one", lease)
+    await pair_start(proxy, "two", lease)
+    processes[1].returncode = 1  # the second pane's ffmpeg died (its source dropped)
+    await proxy._sweep()
+    # The dead session is cleared; the pair and the first pane stay, and the reservation keeps the slot.
+    assert "two" not in proxy._hls and "one" in proxy._hls and not processes[0].stopped
+    assert lease in proxy._pairs and proxy._source_use("source-a") == 2
+    await pair_start(proxy, "two", lease)
+    assert len(processes) == 3
+    await proxy.release_pair(lease, "p", "session")
 
 
 async def test_http_reservation_blocks_hls_and_closes_before_release(harness):

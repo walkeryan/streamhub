@@ -11,11 +11,13 @@ Admission supports two distinct new live codec-copy HLS producers only. Direct,
 external-app, transcoded, archive, and DVR playback are unsupported. Both provider
 capacities must be known. Capacity one on a shared source rejects the whole pair
 without starting either stream. An already-active requested producer must be
-stopped before reserving a pair; the requesting device's own ordinary stream of a
-requested channel (the channel it was watching when it asked for a second) is
-stopped by admission itself, as a feed switch's `replaces` is. A stream another
-device or viewer, a recording, a room or the buffer uses is not, and the pair is
-rejected with `source_busy`. No capacity values are changed by admission.
+stopped before reserving a pair; the requesting device's own ordinary live streams
+(the channel it was watching when it asked for a second, and one it zapped away
+from that has not been cleared yet) are stopped by admission itself, as a feed
+switch's `replaces` is. A stream another device or viewer, a recording, a room or
+the buffer uses is not, and the pair is rejected with `source_busy`. Sessions of
+the source that nobody polls any more give way before the pair is rejected with
+`multiview_capacity`. No capacity values are changed by admission.
 
 The shared lock counts HLS producers, HTTP proxy requests (including playlists),
 shared-live upstreams, and pending pair reservations. Multiple ordinary viewers
@@ -33,9 +35,12 @@ Valid stream requests renew the pair's 60-second inactivity lease. Unused/expire
 leases are stopped by the periodic reaper (up to 10 seconds after expiry); an
 expired grant cannot renew itself. Explicit cleanup is
 `POST /api/v1/playback/multiview/release {"lease_id":"..."}` using the same profile
-and session. Release is idempotent and stops both producers. Startup failure,
-authorization failure, or Stop all streams releases both. Failed process termination
-retains the occupied slots and rejects further playback until cleanup succeeds.
+and session. Release is idempotent and stops both producers. Authorization failure, a capacity
+refusal, or Stop all streams releases both, and the server logs the reason. A pane
+whose source does not open (the server asks a source that answers 5xx at start
+again a few times first) or whose producer dies answers 502 and keeps its place:
+the other pane plays on, and the failed pane's next request starts it again.
+Failed process termination retains the occupied slots.
 
 A pane's playlist lists the last 30 seconds (15 segments) rather than an ordinary
 live playlist's 12, and its address stays good while the lease is renewed: a pane

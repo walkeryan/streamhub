@@ -156,11 +156,12 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")
     if body.panes[0].id == body.panes[1].id:
         raise Conflict("Choose two different channels.", code="multiview_same_channel")
-    # A second channel added beside the one being watched: that channel's own stream on this device gives
-    # its connection back first, or the pair would be turned away as source_busy by what it replaces.
-    # Only this device's own stream is touched, so nothing here needs authorizing.
-    for pane in body.panes:
-        await c.proxy.release_replaced(p.profile_id, p.session_id, pane.id)
+    # A second channel added beside the one being watched: every live stream this device has gives its
+    # connection back first. The channel being watched would turn the pair away as source_busy, and
+    # one the viewer zapped away from a moment ago (it is cleared only after a minute) would count
+    # against the source's limit as multiview_capacity. The pair takes their place on this device.
+    # Only this device's own streams are touched, so nothing here needs authorizing.
+    await c.proxy.release_replaced(p.profile_id, p.session_id, None)
     descriptors = []
     grants = []
     members = {}
@@ -213,8 +214,10 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
             desc["buffer_available"] = False
         c.proxy.ensure_running(generation)
         return {"lease_id": lease_id, "expires_in_seconds": 60, "panes": descriptors}
-    except BaseException:
-        await asyncio.shield(c.proxy.release_pair(lease_id, p.profile_id, p.session_id))
+    except BaseException as exc:
+        await asyncio.shield(
+            c.proxy.release_pair(lease_id, p.profile_id, p.session_id, reason=_reason(exc, "admission"))
+        )
         raise
 
 
@@ -453,9 +456,12 @@ async def _grant(c: C, token: str, request: Request | None = None) -> Any:
                 raise Forbidden("Multiview source or audio preferences changed.", code="multiview_expired")
             await c.playback._check_channel_audio(g.profile_id, content_ref, g.audio_variant, g.audio_consent)
             await c.proxy.validate_pair(g.pair_lease_id, f"{g.source_id}:{g.url}:none", g.profile_id, g.session_id)
-    except BaseException:
+    except BaseException as exc:
         if g.pair_lease_id:
-            await asyncio.shield(c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id))
+            # The pair's authorization no longer holds (session, policy, capacity, audio): both panes end.
+            await asyncio.shield(
+                c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id, reason=_reason(exc, "grant"))
+            )
         raise
     g.recovery_generation = c.proxy.generation
     return g
@@ -679,12 +685,25 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
     return f"{g.source_id}:{g.url}:{transcode}", transcode, None
 
 
+def _reason(exc: BaseException, where: str) -> str:
+    """Why a pair was ended, for the log: where it happened and the refusal's code or the error's type."""
+    return f"{where}:{exc.code if isinstance(exc, ServiceError) else type(exc).__name__}"
+
+
 async def _start_hls(c: C, g: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         return await c.proxy.hls_session(*args, **kwargs)
-    except BaseException:
+    except (ConnectionError, TimeoutError, OSError) as exc:
         if g.pair_lease_id:
-            await asyncio.shield(c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id))
+            # The source did not open for this pane. The pair stays: the pane's player asks again and
+            # may get through, and the other pane is not taken down by this one's trouble.
+            log.info("multiview pane did not start; pair kept", extra={"reason": _reason(exc, "start")})
+        raise
+    except BaseException as exc:
+        if g.pair_lease_id:
+            await asyncio.shield(
+                c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id, reason=_reason(exc, "start"))
+            )
         raise
 
 
@@ -732,7 +751,10 @@ async def stream_hls(
     except HlsSourceBusy as exc:
         raise await _source_busy(c, g, "Another stream is using this source. Stop it and retry.") from exc
     except (ConnectionError, TimeoutError, OSError) as exc:
-        raise await _open_failed(c, g, exc, maximum, "could not start HLS session") from exc
+        # A pane's own place in its pair is counted on the source while it starts: that is not
+        # someone else's stream at the limit, so its refusal stays an upstream error.
+        limit = None if g.pair_lease_id else maximum
+        raise await _open_failed(c, g, exc, limit, "could not start HLS session") from exc
     except ServiceError as exc:
         if exc.code != "source_busy":
             raise
