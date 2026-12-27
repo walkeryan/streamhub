@@ -567,8 +567,9 @@ def test_a_channel_is_read_at_playback_speed_so_a_burst_does_not_roll_past_the_v
     for transcode in ("none", "software", "vaapi"):
         live = made(live=True, transcode=transcode)
         assert live[live.index("-readrate") + 1] == "1"
-        # What arrives at once is less than the playlist holds, and the pacing is an input option.
-        assert int(live[live.index("-readrate_initial_burst") + 1]) < LIVE_SEGMENTS * 2
+        burst = int(live[live.index("-readrate_initial_burst") + 1])
+        # A TV plays 16 s behind live: it is given more than that at once, and less than is listed.
+        assert 16 < burst < int(live[live.index("-hls_list_size") + 1]) * 2 == LIVE_SEGMENTS * 2
         assert live.index("-readrate") < live.index("-i")
     # A buffered channel is paced by -re already, and a film is not paced here.
     buffered = made(live=True, transcode="none", buffered=True)

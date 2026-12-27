@@ -92,8 +92,9 @@ HLS_SWITCH_GRACE_S = 5.0
 HLS_ADMISSION_WAIT_S = 5.0
 HLS_STOP_TIMEOUT_S = 0.5
 PAIR_TTL_S = 60.0
-# Segments a live playlist lists (2 s each); older ones are deleted.
-LIVE_SEGMENTS = 6
+# Segments a live playlist lists (2 s each); older ones are deleted. Half a minute: a TV plays 16 s
+# behind the live moment and wants that much at once (``LIVE_BURST_S``), with room left over.
+LIVE_SEGMENTS = 15
 # A pane of a pair is listed for longer. A source that opens with a burst of backlog rolls a short
 # list past its first segments before a player has fetched them, and a pane that falls out of the
 # list has no second connection to rejoin on: half a minute keeps it inside.
@@ -112,8 +113,11 @@ SUBTITLE_LOOKBACK_S = 10
 # Live canvas input is read at playback speed after this much: three segments to start on at once,
 # well inside the six the live playlist keeps.
 CANVAS_LIVE_BURST_S = "6"
-# The same for a channel that is remuxed or converted for a TV.
-LIVE_BURST_S = CANVAS_LIVE_BURST_S
+# A channel that is remuxed or converted is read at playback speed after this much. It has to cover
+# what a TV plays behind live (16 s) with some in hand: with 6 s the TV never had enough, took every
+# feed for a stalled one and went round the game's feeds. It stays well inside the half minute the
+# playlist lists, so a backlog of any length still cannot roll the list past a viewer.
+LIVE_BURST_S = "20"
 # A finished VOD session holds no upstream connection, only files: keep it through a pause.
 VOD_DONE_IDLE_S = 600.0
 # A film whose client has taken nothing for this long is paused: its source connection is given back.
