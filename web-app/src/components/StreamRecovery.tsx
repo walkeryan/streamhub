@@ -8,7 +8,6 @@ import { Button, Modal } from './ui'
 
 type Status = components['schemas']['PlaybackRecoveryStatus']
 type Result = components['schemas']['PlaybackRecoveryResult']
-type Action = 'stop' | 'resume'
 
 /** Bound the UI wait even if an adapter ignores abort; outcome may be uncertain. */
 function bounded<T>(run: (signal: AbortSignal) => Promise<T>, ms: number, outer?: AbortSignal): Promise<T> {
@@ -41,7 +40,7 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
     retry: false,
     refetchInterval: 10_000,
   })
-  const [action, setAction] = useState<Action | null>(null)
+  const [asking, setAsking] = useState(false)
   const [checking, setChecking] = useState(false)
   const [snapshot, setSnapshot] = useState<Status | null>(null)
   const [busy, setBusy] = useState(false)
@@ -54,13 +53,13 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
   const close = () => {
     if (mutation.current) return
     serial.current++
-    setAction(null)
+    setAsking(false)
     setSnapshot(null)
   }
-  const open = async (next: Action) => {
+  const open = async () => {
     if (mutation.current || !stillAdmin()) return
     const request = ++serial.current
-    setAction(next)
+    setAsking(true)
     setSnapshot(null)
     setChecking(true)
     setFeedback(null)
@@ -72,7 +71,7 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
     } else setSnapshot(fresh.data)
   }
   const confirm = async () => {
-    if (!action || !snapshot || checking || mutation.current || !stillAdmin()) return
+    if (!asking || !snapshot || checking || mutation.current || !stillAdmin()) return
     mutation.current = true
     setBusy(true)
     setFeedback(null)
@@ -80,29 +79,23 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
       // Prevent an earlier status response from replacing the mutation result.
       await qc.cancelQueries({ queryKey, exact: true })
       if (!stillAdmin()) return
-      if (action === 'stop') {
-        const stopped = await bounded((signal) => unwrap<Result>(api.POST('/playback/recovery/stop', { body: { confirm: true }, signal })), 15_000)
-        if (!stillAdmin()) return
-        qc.setQueryData(queryKey, stopped)
-        const partial = stopped.failed > 0 || stopped.cleanup_failed > 0
-        setFeedback({
-          text: partial
-            ? `Playback is paused. ${stopped.stopped} sessions stopped; ${stopped.failed} stop failures and ${stopped.cleanup_failed} cleanup failures remain. Review status and retry Stop all streams.`
-            : `Stopped ${stopped.stopped} Streamhub-owned media sessions/connections. New playback is paused until an administrator resumes it.`,
-          error: partial,
-        })
-      } else {
-        const resumed = await bounded((signal) => unwrap<Status>(api.POST('/playback/recovery/resume', { body: { confirm: true }, signal })), 15_000)
-        if (!stillAdmin()) return
-        qc.setQueryData(queryKey, resumed)
-        setFeedback({ text: resumed.paused ? 'Playback is still paused. Refresh status before trying again.' : 'New playback is allowed. Viewers can choose a title or channel again.', error: resumed.paused })
-      }
-      setAction(null)
+      const stopped = await bounded((signal) => unwrap<Result>(api.POST('/playback/recovery/stop', { body: { confirm: true }, signal })), 15_000)
+      if (!stillAdmin()) return
+      qc.setQueryData(queryKey, stopped)
+      const partial = stopped.failed > 0 || stopped.cleanup_failed > 0
+      // Nothing stays paused after a stop: viewers can start again at once, whatever could not be stopped.
+      setFeedback({
+        text: partial
+          ? `${stopped.stopped} sessions stopped; ${stopped.failed} stop failures and ${stopped.cleanup_failed} cleanup failures remain. Review status and retry Stop all streams.`
+          : `Stopped ${stopped.stopped} Streamhub-owned media sessions/connections. Viewers can start playback again right away.`,
+        error: partial,
+      })
+      setAsking(false)
       setSnapshot(null)
     } catch {
       if (stillAdmin()) {
-        setFeedback({ text: 'Could not confirm the operation completed. Refresh status before retrying; do not assume streams stopped or playback resumed.', error: true })
-        setAction(null)
+        setFeedback({ text: 'Could not confirm the operation completed. Refresh status before retrying; do not assume streams stopped.', error: true })
+        setAsking(false)
         setSnapshot(null)
         void status.refetch()
       }
@@ -114,25 +107,24 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
 
   return <section className="acct-field" data-testid="stream-recovery">
     <h3 className="acct-kicker">Stream recovery</h3>
-    <p className="acct-note">Stop Streamhub-owned media sessions/connections if playback gets stuck. This interrupts other Streamhub viewers and pauses new playback until an administrator resumes it.</p>
+    <p className="acct-note">Stop Streamhub-owned media sessions/connections if playback gets stuck or a stream keeps a source connection it no longer needs. This interrupts everyone who is watching; they can start playback again right away.</p>
     <p className="acct-small">This cannot stop direct streams or sessions in external IPTV apps. One shared connection can serve several viewers.</p>
     <p className="acct-small" role="status" aria-live="polite">
-      {status.isError ? 'Session status unavailable.' : status.data ? `${status.data.active_sessions} Streamhub-owned media sessions/connections · ${status.data.paused ? 'New playback paused' : 'New playback allowed'}` : 'Checking sessions…'}
+      {status.isError ? 'Session status unavailable.' : status.data ? `${status.data.active_sessions} Streamhub-owned media sessions/connections` : 'Checking sessions…'}
     </p>
     {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'acct-error' : 'acct-note'}>{feedback.text}</p>}
     <div className="acct-actions">
       <Button focusKey="recovery:refresh" disabled={busy} onEnter={() => void status.refetch()}>Refresh status</Button>
-      <Button focusKey="recovery:stop" danger disabled={busy} onEnter={() => void open('stop')}>Stop all streams</Button>
-      {status.data?.paused && <Button focusKey="recovery:resume" disabled={busy || status.data.active_sessions > 0} onEnter={() => void open('resume')}>Resume new playback</Button>}
+      <Button focusKey="recovery:stop" danger disabled={busy} onEnter={() => void open()}>Stop all streams</Button>
     </div>
-    <Modal open={action !== null} onClose={close} title={action === 'resume' ? 'Resume new playback?' : 'Stop all streams?'} firstFocusKey="recovery:cancel">
-      <p className="acct-note">{action === 'resume' ? 'Allow viewers to choose Play or Try again. Previously stopped stream URLs remain invalid. Older web players may need to reload first.' : 'This interrupts other Streamhub viewers. New playback will stay paused until an administrator chooses Resume new playback.'}</p>
+    <Modal open={asking} onClose={close} title="Stop all streams?" firstFocusKey="recovery:cancel">
+      <p className="acct-note">This interrupts other Streamhub viewers and frees every source connection. Stopped streams do not come back by themselves; viewers can choose Play or Try again right away.</p>
       <p className="acct-note">Direct streams and external IPTV apps are not controlled by Streamhub.</p>
       <p className="acct-small" role="status" aria-live="polite">{checking ? 'Refreshing the affected session count…' : snapshot ? `${snapshot.active_sessions} Streamhub-owned media sessions/connections at the latest check. This count can change before confirmation.` : 'Current session count could not be verified.'}</p>
       {feedback?.error && <p role="alert" className="acct-error">{feedback.text}</p>}
       <div className="acct-actions">
         <Button focusKey="recovery:cancel" disabled={busy} onEnter={close}>Cancel</Button>
-        <Button focusKey="recovery:confirm" primary={action === 'resume'} danger={action === 'stop'} disabled={busy || checking || !snapshot} onEnter={() => void confirm()}>{busy ? 'Working…' : action === 'resume' ? 'Confirm resume' : 'Confirm stop all streams'}</Button>
+        <Button focusKey="recovery:confirm" danger disabled={busy || checking || !snapshot} onEnter={() => void confirm()}>{busy ? 'Working…' : 'Confirm stop all streams'}</Button>
       </div>
     </Modal>
   </section>

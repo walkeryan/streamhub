@@ -1481,7 +1481,7 @@ components:
       type: object
       required: [paused, active_sessions, shared_upstreams, hls_sessions, http_sessions, external_sessions_tracked]
       properties:
-        paused: {type: boolean}
+        paused: {type: boolean, description: "Always false. Stop all streams no longer pauses playback; kept for older clients."}
         active_sessions: {type: integer, minimum: 0, description: "Owned upstream sessions/requests, not distinct viewers."}
         shared_upstreams: {type: integer, minimum: 0}
         hls_sessions: {type: integer, minimum: 0}
@@ -1495,7 +1495,7 @@ components:
           required: [stopped, failed, cleanup_failed]
           properties:
             stopped: {type: integer, minimum: 0}
-            failed: {type: integer, minimum: 0}
+            failed: {type: integer, minimum: 0, description: "Sessions that were running when the stop began and could not be stopped."}
             cleanup_failed: {type: integer, minimum: 0}
     PlaybackRecoveryConfirmation:
       type: object
@@ -3772,19 +3772,20 @@ paths:
         '403': {description: Admin required}
   /playback/recovery/stop:
     post:
-      summary: Stop owned sessions and pause new playback until resumed (system.manage)
+      summary: Stop every stream this server runs and free its source connections and stream slots (system.manage)
+      description: "Nothing is paused: playback can be started again at once. Stream tokens issued before the stop are dead; their requests answer 403 playback_paused, and a player that is still open asks for playback again. failed counts sessions that could not be stopped; they stay counted in active_sessions."
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PlaybackRecoveryConfirmation'}}}}
       responses:
         '200': {description: Stop result including partial failures, content: {application/json: {schema: {$ref: '#/components/schemas/PlaybackRecoveryResult'}}}}
         '403': {description: Admin required}
   /playback/recovery/resume:
     post:
-      summary: Allow new playback; old stream tokens remain revoked (system.manage)
+      summary: "Deprecated no-op kept for older clients: answers the status and changes nothing (system.manage)"
+      deprecated: true
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PlaybackRecoveryConfirmation'}}}}
       responses:
         '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/PlaybackRecoveryStatus'}}}}
         '403': {description: Admin required}
-        '409': {description: Owned stop failures remain}
   /playback/multiview:
     post:
       summary: Atomically reserve two distinct new live codec-copy HLS producers before either pane starts

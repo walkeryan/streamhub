@@ -6,9 +6,10 @@ type Options = { partial?: boolean; failStop?: boolean; failRefresh?: boolean; d
 async function setup(page: Page, options: Options = {}, admin = true) {
   await page.addInitScript((options) => {
     const original = window.fetch.bind(window)
-    const state = { gets: 0, stops: 0, resumes: 0, paused: false, active: 2, failRefresh: false, confirmations: [] as unknown[] }
+    const state = { gets: 0, stops: 0, resumes: 0, active: 2, failRefresh: false, confirmations: [] as unknown[] }
     ;(window as unknown as { recoveryFixture: typeof state }).recoveryFixture = state
-    const status = () => ({ paused: state.paused, active_sessions: state.active, shared_upstreams: 1, hls_sessions: 1, http_sessions: 0, external_sessions_tracked: false })
+    // The server keeps `paused` for older clients; it is always false now.
+    const status = () => ({ paused: false, active_sessions: state.active, shared_upstreams: 1, hls_sessions: 1, http_sessions: 0, external_sessions_tracked: false })
     window.fetch = async (input, init) => {
       const req = new Request(input, init)
       const path = new URL(req.url).pathname
@@ -26,14 +27,12 @@ async function setup(page: Page, options: Options = {}, admin = true) {
           ;(window as unknown as { releaseStop: () => void }).releaseStop = resolve
         })
         if (options.failStop) throw new TypeError('Fixture transport failure')
-        state.paused = true
         state.active = options.partial ? 1 : 0
         return Response.json({ ...status(), stopped: options.partial ? 3 : 4, failed: options.partial ? 1 : 0, cleanup_failed: options.partial ? 1 : 0 })
       }
       if (path === '/api/v1/playback/recovery/resume') {
         state.resumes++
         state.confirmations.push(await req.json())
-        state.paused = false
         return Response.json(status())
       }
       return original(req)
@@ -79,7 +78,7 @@ test('stop confirmation refreshes counts, defaults to Cancel and Escape restores
   expect((await counts(page)).stops).toBe(0)
 })
 
-test('keyboard confirm stops once, reports paused, and Resume requires separate confirmation', async ({ page }) => {
+test('keyboard confirm stops once and playback needs no Resume step afterwards', async ({ page }) => {
   await setup(page)
   await page.getByRole('button', { name: 'Stop all streams', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Stop all streams?' })
@@ -89,17 +88,14 @@ test('keyboard confirm stops once, reports paused, and Resume requires separate 
   await page.keyboard.press('Enter')
   await expect(dialog).toHaveCount(0)
   await expect(page.getByTestId('stream-recovery')).toContainText('Stopped 4 Streamhub-owned')
-  expect((await counts(page)).stops).toBe(1)
-  await page.getByRole('button', { name: 'Resume new playback', exact: true }).click()
-  const resume = page.getByRole('dialog', { name: 'Resume new playback?' })
-  await expect(resume).toContainText('Previously stopped stream URLs remain invalid')
-  expect((await counts(page)).resumes).toBe(0)
-  await expect(resume.getByRole('button', { name: 'Cancel', exact: true })).toHaveAttribute('data-focused', 'true')
-  await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('Enter')
-  await expect(resume).toHaveCount(0)
-  await expect(page.getByTestId('stream-recovery')).toContainText('New playback is allowed')
-  expect((await counts(page)).confirmations).toEqual([{ confirm: true }, { confirm: true }])
+  await expect(page.getByTestId('stream-recovery')).toContainText('Viewers can start playback again right away')
+  await expect(page.getByTestId('stream-recovery')).not.toContainText(/paused|resume/i)
+  // Stopping is the whole action: there is nothing to resume, and the server is never asked to.
+  await expect(page.getByRole('button', { name: /resume/i })).toHaveCount(0)
+  const sent = await counts(page)
+  expect(sent.stops).toBe(1)
+  expect(sent.resumes).toBe(0)
+  expect(sent.confirmations).toEqual([{ confirm: true }])
 })
 
 test('partial stop and cleanup failures stay honest and permit Stop retry', async ({ page }) => {
@@ -107,7 +103,8 @@ test('partial stop and cleanup failures stay honest and permit Stop retry', asyn
   await page.getByRole('button', { name: 'Stop all streams', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm stop all streams', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('1 stop failures and 1 cleanup failures remain')
-  await expect(page.getByRole('button', { name: 'Resume new playback', exact: true })).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.getByRole('alert')).not.toContainText(/paused/i)
+  await expect(page.getByRole('button', { name: /resume/i })).toHaveCount(0)
   await page.getByRole('button', { name: 'Stop all streams', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('1 Streamhub-owned media sessions/connections')
   await page.getByRole('button', { name: 'Confirm stop all streams', exact: true }).click()

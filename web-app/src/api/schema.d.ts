@@ -5007,7 +5007,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop owned sessions and pause new playback until resumed (system.manage) */
+        /**
+         * Stop every stream this server runs and free its source connections and stream slots (system.manage)
+         * @description Nothing is paused: playback can be started again at once. Stream tokens issued before the stop are dead; their requests answer 403 playback_paused, and a player that is still open asks for playback again. failed counts sessions that could not be stopped; they stay counted in active_sessions.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5054,7 +5057,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Allow new playback; old stream tokens remain revoked (system.manage) */
+        /**
+         * Deprecated no-op kept for older clients: answers the status and changes nothing (system.manage)
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5079,13 +5085,6 @@ export interface paths {
                 };
                 /** @description Admin required */
                 403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Owned stop failures remain */
-                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -9577,6 +9576,7 @@ export interface components {
             }[];
         };
         PlaybackRecoveryStatus: {
+            /** @description Always false. Stop all streams no longer pauses playback; kept for older clients. */
             paused: boolean;
             /** @description Owned upstream sessions/requests, not distinct viewers. */
             active_sessions: number;
@@ -9590,6 +9590,7 @@ export interface components {
         };
         PlaybackRecoveryResult: components["schemas"]["PlaybackRecoveryStatus"] & {
             stopped: number;
+            /** @description Sessions that were running when the stop began and could not be stopped. */
             failed: number;
             cleanup_failed: number;
         };
