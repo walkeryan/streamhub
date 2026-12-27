@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -173,11 +175,21 @@ internal fun TitleContent(
     var favorite by remember(d?.id) { mutableStateOf(d?.isFavorite ?: seed?.isFavorite ?: false) }
     val playFocus = remember { FocusRequester() }
     val target = d?.let { playTarget(it, state.episodes) }
+    val list = rememberLazyListState()
+    // The buttons sit at the foot of the header. Focus coming back up to them brings only the buttons into
+    // view, which leaves the title's name and summary above the screen with nothing focusable to reach them.
+    // So with the buttons in focus the page goes to its very top.
+    var actionsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(actionsFocused) {
+        if (!actionsFocused) return@LaunchedEffect
+        withFrameNanos { }
+        if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0) list.animateScrollToItem(0)
+    }
 
     Box(Modifier.fillMaxSize().testTag("title")) {
         PageArt(d?.backdrop ?: seed?.backdrop ?: d?.parent?.show?.backdrop, artWidth = 0.7f, artHeight = 0.82f)
         Clock()
-        LazyColumn(contentPadding = PaddingValues(bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = list, contentPadding = PaddingValues(bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.fillMaxSize()) {
             item("header") {
                 Column(Modifier.padding(start = Look.ContentStart + 6.dp, top = 40.dp).widthIn(max = 500.dp)) {
                     d?.parent?.show?.let { Text(it.title.uppercase(), style = Look.Info.copy(color = Look.Text, letterSpacing = 1.sp), modifier = Modifier.padding(bottom = 4.dp)) }
@@ -193,7 +205,7 @@ internal fun TitleContent(
                     if (d != null && d.cast.isNotEmpty() && creditLine(d) == null) Text(d.cast.take(4).joinToString(", ") { it.name }, style = Look.Cast, maxLines = 1, overflow = Look.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     state.error?.let { Text(it, style = Look.Body, modifier = Modifier.padding(top = 8.dp)) }
 
-                    Row(Modifier.padding(top = 16.dp).focusRestorer().testTag("actions"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(top = 16.dp).onFocusChanged { actionsFocused = it.hasFocus }.focusRestorer().testTag("actions"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (target != null) RoundButton(Icons.Play, target.label, { actions.play(target.id, null) }, Modifier.focusRequester(playFocus).remembered(memory, "play"), alwaysLabel = true, ring = target.progress)
                         else if (d != null && d.requestable && !isOpenRequest(d.requestState)) RoundButton(Icons.Plus, requestLabel(d.requestState), { actions.openWeb("/title/${android.net.Uri.encode(d.id)}") }, Modifier.focusRequester(playFocus).remembered(memory, "request").testTag("title-request"), alwaysLabel = true)
                         if (target?.progress != null) RoundButton(Icons.Restart, "Play from the start", { actions.play(target.id, 0) }, Modifier.remembered(memory, "restart"))
