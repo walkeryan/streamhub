@@ -5009,7 +5009,7 @@ export interface paths {
         put?: never;
         /**
          * Stop every stream this server runs and free its source connections and stream slots (system.manage)
-         * @description Nothing is paused: playback can be started again at once. Stream tokens issued before the stop are dead; their requests answer 403 playback_paused, and a player that is still open asks for playback again. failed counts sessions that could not be stopped; they stay counted in active_sessions.
+         * @description Nothing is paused: playback can be started again at once. Stream tokens issued before the stop are dead; their requests answer 403 playback_paused, and a player that is still open asks for playback again. Only what was running or starting when the stop began is ended: a stream or pair started while the stop runs is not touched. failed counts sessions that could not be stopped; they stay counted in active_sessions.
          */
         post: {
             parameters: {

@@ -307,6 +307,11 @@ class StreamTokens:
     def revoke_all(self) -> None:
         self._generation = secrets.token_hex(16)
 
+    @property
+    def generation(self) -> str:
+        """What tokens are issued under now; stored so a restart keeps it (``use_generation``)."""
+        return self._generation
+
     def use_generation(self, generation: str) -> None:
         """Adopt the stored generation, so tokens issued before a restart still play after it."""
         self._generation = generation

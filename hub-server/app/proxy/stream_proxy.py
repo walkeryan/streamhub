@@ -423,6 +423,8 @@ class HlsSession:
     last_segment: float = field(default_factory=time.monotonic)
     parked: bool = False
     started: float = field(default_factory=time.monotonic)
+    # The proxy's generation the request that started it was let in under ("Stop all streams" moves it on).
+    generation: int = 0
 
     @property
     def complete(self) -> bool:
@@ -1030,8 +1032,11 @@ class StreamProxy:
         # HLS sessions someone answers for while nobody polls them (a watch room's): never reaped as idle.
         self._kept: set[str] = set()
         self._captures: set[CaptureSlot] = set()
-        # Live sessions being asked for again after the source refused them at start (key -> requests doing so).
-        self._reopening: dict[str, int] = {}
+        # Live sessions being asked for again after the source refused them at start: key -> who was
+        # watching each refused session. A device that leaves meanwhile is taken out (``release_replaced``).
+        self._reopening: dict[str, list[dict[tuple[str, str | None], tuple[str | None, float]]]] = {}
+        # What "Stop all streams" ends: the sessions and connections held when it began (``interrupt``).
+        self._ending: list[object] | None = None
         self.stalls = 0  # stuck sessions stopped by the sweep since start
 
     def ensure_running(self, generation: int | None = None) -> None:
@@ -1067,6 +1072,8 @@ class StreamProxy:
         """
         self.generation += 1
         self.recovery_epoch = secrets.token_hex(16)
+        # Taken now, before anything of the new generation can exist: ``stop_owned`` ends only these.
+        self._ending = self._owned()
 
     def _finish_viewer(self, q: asyncio.Queue[bytes | None]) -> None:
         viewer = self._viewers.pop(q, None)
@@ -1090,11 +1097,15 @@ class StreamProxy:
     async def stop_owned(self) -> dict[str, Any]:
         """Caller serializes recovery and calls ``interrupt`` first. Never inspect unrelated processes.
 
-        ``failed`` counts only what was running when the stop began and is still held: playback is
-        let in again while this runs, and a stream started meanwhile is not a stop that failed.
+        Only what was held when the stop began (``interrupt``) is ended, and whatever a request let in
+        before it started since: playback is let in again while this runs, and a stream or a pair
+        started meanwhile is neither stopped nor a stop that failed.
         """
-        before = self._owned()
+        before, self._ending = (self._owned() if self._ending is None else self._ending), None
+        began = {id(owned) for owned in before}  # ``before`` keeps them alive, so no id is reused
         for key, up in list(self._shared.items()):
+            if id(up) not in began:
+                continue
             up.closed = True
             if up._linger is not None:
                 up._linger.cancel()
@@ -1115,6 +1126,8 @@ class StreamProxy:
             if self._shared.get(key) is up:
                 self._shared.pop(key, None)
         for sess in list(self._http):
+            if id(sess) not in began:
+                continue
             if sess.task is not None and sess.task is not asyncio.current_task():
                 sess.task.cancel()
             try:
@@ -1123,11 +1136,16 @@ class StreamProxy:
                 pass  # Retain ownership for a later stop attempt; never claim success.
         async with self._hls_lock:
             for key, hls in list(self._hls.items()):
+                # One a request of the ended generation was still starting when the stop began is ended too.
+                if id(hls) not in began and hls.generation == self.generation:
+                    continue
                 try:
                     await self._stop_hls(key, expected=hls)
                 except Exception:
                     continue
         for slot in list(self._captures):
+            if id(slot) not in began:
+                continue
             if slot.stop is not None:
                 try:
                     await slot.stop()
@@ -1143,10 +1161,14 @@ class StreamProxy:
             else:
                 self._cleanup_pending.discard(path)
         async with self._hls_lock:
-            for lease_id in list(self._pairs):
+            for lease_id, lease in list(self._pairs.items()):
+                if lease.generation == self.generation:
+                    continue  # reserved after the stop began
                 with contextlib.suppress(Exception):
                     await self._release_pair_locked(lease_id, "stop_all")
-        self._pins.clear()
+        # A session started since the stop began keeps the upstream session it plays from.
+        kept_pins = {hls.pin_key for hls in self._hls.values() if hls.pin_key}
+        self._pins = {key: pin for key, pin in self._pins.items() if key in kept_pins}
         left = {id(owned) for owned in self._owned()}
         failed = sum(id(owned) in left for owned in before)
         if failed or self._cleanup_pending:
@@ -1294,19 +1316,47 @@ class StreamProxy:
                 raise Conflict("Multiview reservation limit reached.", code="source_busy")
             demands: dict[str, int] = {}
             limits: dict[str, int] = {}
+            now = self._clock()
+            # A pane's channel that someone left open and nobody polls any more (another device's,
+            # until it is reaped) gives way, as it would to a single channel that takes it over.
+            stale: dict[str, HlsSession] = {}
             for key, (source, limit) in members.items():
                 if not limit or limit < 1:
                     raise Conflict("Multiview requires a known provider capacity.", code="multiview_capacity")
-                if key in self._hls or any(key in lease.members for lease in self._pairs.values()):
+                if any(key in lease.members for lease in self._pairs.values()):
                     raise Conflict("Stop existing playback before creating a pair.", code="source_busy")
+                running = self._hls.get(key)
+                if running is not None:
+                    if not self._abandoned(key, running, now):
+                        raise Conflict("Stop existing playback before creating a pair.", code="source_busy")
+                    stale[key] = running
                 demands[source] = demands.get(source, 0) + 1
                 limits[source] = min(limits.get(source, limit), limit)
+            # Nothing is stopped until it is known that stopping admits the pair: sessions nobody
+            # polls any more and background analysis give their connections back, as they do for a
+            # single channel (``hls_session``), but never for a pair that is refused anyway.
+            for source, demand in demands.items():
+                in_use = self._source_use(source)
+                idle = sum(
+                    sess.source_id == source and not sess.complete and self._abandoned(key, sess, now)
+                    for key, sess in self._hls.items()
+                )
+                background = sum(sid == source for sid, _ in self._background.values())
+                if in_use - idle - background + demand > limits[source]:
+                    log.info(
+                        "multiview pair refused",
+                        extra={"reason": "capacity", "in_use": in_use, "limit": limits[source]},
+                    )
+                    raise Conflict("Provider capacity cannot admit both panes.", code="multiview_capacity")
+            for key, running in stale.items():
+                await self._stop_hls(key, expected=running)
+                self._forget_pin(running)
+                if key in self._hls:
+                    raise Conflict("Stop existing playback before creating a pair.", code="source_busy")
             for source, demand in demands.items():
                 if self._source_use(source) + demand > limits[source]:
-                    # Sessions nobody polls any more give their connections back first, as they do
-                    # for a single channel (``hls_session``): a channel left a moment ago is not in use.
-                    await self._evict_idle_hls(source, limits[source] - demand + 1, self._clock())
-                if self._source_use(source) + demand > limits[source]:
+                    await self._evict_idle_hls(source, limits[source] - demand + 1, now)
+                if self._source_use(source) + demand > limits[source]:  # one of them would not stop
                     log.info(
                         "multiview pair refused",
                         extra={"reason": "capacity", "in_use": self._source_use(source), "limit": limits[source]},
@@ -1456,6 +1506,15 @@ class StreamProxy:
                     continue  # not confirmed stopped: it keeps its slot, as any failed stop does
                 self._forget_pin(sess)
                 released += 1
+            # A live session the source refused at start, waiting to be asked for again: it is not
+            # in ``_hls`` meanwhile. This device no longer waits for it, so it is not opened for it.
+            for key, waiting in self._reopening.items():
+                if key in self._kept or key in reserved:
+                    continue
+                for watchers in waiting:
+                    entry = watchers.get(me)
+                    if entry is not None and (ref is None or entry[0] == ref):
+                        del watchers[me]
         if released:
             log.info("released replaced stream", extra={"count": released})
         return released
@@ -1515,6 +1574,19 @@ class StreamProxy:
                 del self._background[slot]
                 stop()
 
+    def _abandoned(self, key: str, sess: HlsSession, now: float) -> bool:
+        """Nobody polls this HLS session any more and nothing else holds it: it may give its connection up."""
+        grace = HLS_SWITCH_GRACE_S
+        playlist = sess.workdir / "index.m3u8"
+        if playlist.exists():
+            for line in playlist.read_text(errors="ignore").splitlines():
+                if line.startswith("#EXT-X-TARGETDURATION:"):
+                    with contextlib.suppress(ValueError):
+                        grace = max(grace, float(line.split(":", 1)[1]) + 2)
+                    break
+        reserved = key in self._kept or any(key in lease.members for lease in self._pairs.values())
+        return not reserved and not self.buffer_state(key).held(key) and now - sess.last_access >= grace
+
     async def _evict_idle_hls(self, source_id: str | None, capacity: int, now: float) -> bool:
         """Caller holds _hls_lock. Stop this source's HLS sessions nobody polls any more; True if still full."""
         self._stop_background(source_id, capacity)
@@ -1525,16 +1597,7 @@ class StreamProxy:
         for peer_key, peer in sorted(peers, key=lambda pair: pair[1].last_access):
             if not full:
                 break
-            grace = HLS_SWITCH_GRACE_S
-            playlist = peer.workdir / "index.m3u8"
-            if playlist.exists():
-                for line in playlist.read_text(errors="ignore").splitlines():
-                    if line.startswith("#EXT-X-TARGETDURATION:"):
-                        with contextlib.suppress(ValueError):
-                            grace = max(grace, float(line.split(":", 1)[1]) + 2)
-                        break
-            reserved = peer_key in self._kept or any(peer_key in lease.members for lease in self._pairs.values())
-            if not reserved and not self.buffer_state(peer_key).held(peer_key) and now - peer.last_access >= grace:
+            if self._abandoned(peer_key, peer, now):
                 await self._stop_hls(peer_key, expected=peer)
                 self._forget_pin(peer)
                 full = self._source_use(source_id) >= capacity
@@ -1964,9 +2027,12 @@ class StreamProxy:
         family: str | None = None,
         pin_key: str | None = None,
         lets_go: bool = False,
+        generation: int | None = None,
     ) -> HlsSession:
         """Caller holds _hls_lock. Start ``attempts[0]``; the rest stay on the session as fallbacks."""
         (label, args), *fallbacks = attempts
+        if generation is None:
+            generation = self.generation
 
         def owned(proc: asyncio.subprocess.Process) -> HlsSession:
             sess = HlsSession(
@@ -1982,6 +2048,7 @@ class StreamProxy:
                 lets_go=lets_go and family is not None,
                 last_segment=self._clock(),
                 started=self._clock(),
+                generation=generation,
             )
             sess.stderr_task = asyncio.create_task(self._drain_hls_stderr(sess))
             self._hls[key] = sess
@@ -2142,6 +2209,7 @@ class StreamProxy:
                         family=vod.family if vod is not None else None,
                         pin_key=pin_key,
                         lets_go=lets_go,
+                        generation=generation,
                     )
                     break
                 if now >= admission_deadline:
@@ -2203,6 +2271,7 @@ class StreamProxy:
                                 family=sess.family,
                                 pin_key=pin_key,
                                 lets_go=lets_go,
+                                generation=generation,
                             )
                             sess.viewers, sess.watchers = watching, seen
                     deadline = self._clock() + HLS_READY_TIMEOUT
@@ -2218,7 +2287,11 @@ class StreamProxy:
                         "live source refused at start; asking again",
                         extra={"upstream_status": sess.upstream_status, "attempt": reopens, "source": source_id},
                     )
-                    self._reopening[key] = self._reopening.get(key, 0) + 1
+                    # While it is away ``release_replaced`` cannot find the session: it finds its
+                    # watchers here, so a device that zaps away during the wait is not brought back.
+                    leaving = sess.watchers
+                    watched = bool(leaving)
+                    self._reopening.setdefault(key, []).append(leaving)
                     try:
                         async with self._hls_lock:
                             await self._stop_hls(key, expected=sess)
@@ -2228,6 +2301,10 @@ class StreamProxy:
                             if pair_lease_id:
                                 self._check_pair(pair_lease_id, key)
                             started = self._hls.get(key)
+                            if started is None and watched and not leaving:
+                                # Everyone who asked for it has left: opening it now would hold a
+                                # connection of the source for a channel nobody watches.
+                                raise ConnectionError("HLS session stopped")
                             if started is None:
                                 if not pair_lease_id:
                                     self._admit_source(source_id, max_connections)
@@ -2238,17 +2315,24 @@ class StreamProxy:
                                 fresh = attempts_for(url, sess.workdir)
                                 tried = next((i for i, (label, _) in enumerate(fresh) if label == sess.label), 0)
                                 started = await self._spawn_hls(
-                                    key, sess.sid, sess.workdir, fresh[tried:], source_id=source_id, buffered=buffered
+                                    key,
+                                    sess.sid,
+                                    sess.workdir,
+                                    fresh[tried:],
+                                    source_id=source_id,
+                                    buffered=buffered,
+                                    generation=generation,
                                 )
                             # Whoever was waiting on the refused start is still watching this one.
                             started.viewers.update(sess.viewers)
                             started.watchers.update(sess.watchers)
                             sess = started
                     finally:
-                        if self._reopening[key] <= 1:
+                        waiting = self._reopening[key]
+                        # One entry per request doing so: two of them can hold the same refused session.
+                        del waiting[next(i for i, w in enumerate(waiting) if w is leaving)]
+                        if not waiting:
                             del self._reopening[key]
-                        else:
-                            self._reopening[key] -= 1
                     deadline = self._clock() + HLS_READY_TIMEOUT
                     continue
                 async with self._hls_lock:
@@ -2278,6 +2362,7 @@ class StreamProxy:
                             family=sess.family,
                             pin_key=pin_key,
                             lets_go=lets_go,
+                            generation=generation,
                         )
                         sess.viewers, sess.watchers = watching, seen
                         deadline = self._clock() + HLS_READY_TIMEOUT

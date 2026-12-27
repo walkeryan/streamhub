@@ -40,7 +40,7 @@ def grant():
 async def test_missing_pair_binding_rejects_before_session_or_audio_lookup(field, value):
     invalid = replace(grant(), **{field: value})
     c = SimpleNamespace(
-        proxy=SimpleNamespace(release_pair=AsyncMock()),
+        proxy=SimpleNamespace(release_pair=AsyncMock(), generation=0),
         tokens=SimpleNamespace(verify=lambda token: invalid),
         guard=SimpleNamespace(require_grant=AsyncMock()),
         auth=SimpleNamespace(session_valid=AsyncMock()),

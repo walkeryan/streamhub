@@ -16,8 +16,10 @@ stopped before reserving a pair; the requesting device's own ordinary live strea
 from that has not been cleared yet) are stopped by admission itself, as a feed
 switch's `replaces` is. A stream another device or viewer, a recording, a room or
 the buffer uses is not, and the pair is rejected with `source_busy`. Sessions of
-the source that nobody polls any more give way before the pair is rejected with
-`multiview_capacity`. No capacity values are changed by admission.
+the source that nobody polls any more (a requested channel's among them) give way
+before the pair is rejected, but only when that admits the pair: a pair that is
+rejected with `multiview_capacity` has stopped nobody else's session. No capacity
+values are changed by admission.
 
 The shared lock counts HLS producers, HTTP proxy requests (including playlists),
 shared-live upstreams, and pending pair reservations. Multiple ordinary viewers

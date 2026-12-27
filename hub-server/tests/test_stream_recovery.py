@@ -227,23 +227,172 @@ async def test_a_restart_after_a_stop_does_not_come_back_paused(api: Api) -> Non
 
 
 async def test_a_stream_started_during_the_stop_is_not_a_failed_stop(harness) -> None:
+    from app.proxy.stream_proxy import CaptureSlot
+
     proxy, _, processes, _ = harness
     await start(proxy, "old")
-    proxy.interrupt()
-    real = proxy._stop_hls
     late = []
 
-    async def stop_then_start(key, **kwargs):
-        await real(key, **kwargs)
-        if not late:  # a viewer starts a channel while the stop is still clearing the old ones
-            late.append(asyncio.create_task(start(proxy, "new")))
+    async def end_recording() -> None:
+        # A viewer starts a channel while the stop is still ending a recording: it exists when the
+        # stop counts what it left behind.
+        late.append(await start(proxy, "new"))
+        proxy._captures.discard(slot)
 
-    proxy._stop_hls = stop_then_start
+    slot = CaptureSlot("source-b", stop=end_recording)
+    proxy._captures.add(slot)
+    proxy.interrupt()
     result = await proxy.stop_owned()
-    proxy._stop_hls = real
-    await late[0]
-    assert result["stopped"] == 1 and result["failed"] == 0
+    assert late and proxy._hls["new"] is late[0]
+    assert result["stopped"] == 2 and result["failed"] == 0
     assert proxy.recovery_status()["hls_sessions"] == 1 and not processes[-1].stopped
+
+
+async def test_the_stop_ends_only_what_was_there_when_it_began(harness) -> None:
+    """Playback is let in again while the stop runs (a TV asks again by itself about a second after
+    it): a stream or a pair started meanwhile is not stopped by it."""
+    proxy, _, processes, _ = harness
+    await start(proxy, "old")
+    old_pair = await proxy.reserve_pair(
+        "p", "s", {"a": ("source-c", 2), "b": ("source-c", 2)}, generation=proxy.generation
+    )
+    client, response = AsyncMock(), AsyncMock()
+    started, leases = [], []
+
+    async def slow_close() -> None:
+        # Asked for after the stop began, while it closes a connection: before it gets to HLS and pairs.
+        started.append(await start(proxy, "new", source="source-b"))
+        leases.append(
+            await proxy.reserve_pair(
+                "p", "s", {"one": ("source-b", 3), "two": ("source-b", 3)}, generation=proxy.generation
+            )
+        )
+
+    response.aclose.side_effect = slow_close
+    proxy._http.add(HttpSession(client, None, response, "src", True))
+    proxy.interrupt()
+    result = await proxy.stop_owned()
+    assert result["stopped"] == 2 and result["failed"] == 0
+    assert processes[0].stopped and "old" not in proxy._hls and old_pair not in proxy._pairs
+    assert proxy._hls["new"] is started[0] and not processes[-1].stopped
+    assert leases[0] in proxy._pairs
+    await proxy.shutdown()
+
+
+async def test_what_is_handed_out_while_the_stop_stores_its_epochs_stays_good(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.container import build_container, shutdown, startup
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = api.c.app_settings._put
+
+    async def slow(key, value):
+        entered.set()
+        await release.wait()
+        return await real(key, value)
+
+    monkeypatch.setattr(api.c.app_settings, "_put", slow)
+    stop = asyncio.create_task(api.post("/playback/recovery/stop", json={"confirm": True}))
+    await entered.wait()
+    # The stop has begun and nothing is paused: a viewer presses Play now.
+    epoch = (await api.get("/playback/generation")).json()["generation"]
+    grant = StreamGrant(
+        api.profile_id, "source", "https://provider.invalid/x", {}, "proxy", False, None, False, **api.identity()
+    )
+    token = api.c.tokens.issue(grant)
+    release.set()
+    assert (await stop).status_code == 200
+    monkeypatch.undo()
+    after = await api.post("/playback/resolve", json={"id": "missing", "recovery_generation": epoch})
+    assert after.status_code == 404  # let through to the resolver; not 403 playback_stopped
+    assert api.c.tokens.verify(token) is not None
+    # And they are the ones a restart comes back with.
+    restarted = build_container(api.c.settings)
+    try:
+        await startup(restarted, start_background=False)
+        assert restarted.proxy.recovery_epoch == epoch and restarted.tokens.verify(token) is not None
+    finally:
+        await shutdown(restarted)
+
+
+async def test_an_old_token_request_caught_mid_check_by_the_stop_starts_nothing(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    c = api.c
+    grant = StreamGrant(
+        api.profile_id, "source", "https://provider.invalid/film", {}, "proxy", False, None, False, **api.identity()
+    )
+    token = c.tokens.issue(grant)
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = c.guard.require_grant
+
+    async def slow(g):
+        entered.set()
+        await release.wait()
+        return await real(g)
+
+    async def get(_id):
+        return SimpleNamespace(id="source", enabled=True)
+
+    opened = []
+
+    async def passthrough(url, headers, source_id, rng, *, generation=None, **kw):
+        c.proxy.ensure_running(generation)  # the proxy's own check of when the start was let in
+        opened.append(generation)
+
+        async def body():
+            yield b"video"
+
+        return 200, {}, body()
+
+    monkeypatch.setattr(c.guard, "require_grant", slow)
+    monkeypatch.setattr(c.sources, "get", get)
+    monkeypatch.setattr(c.sources, "max_connections", lambda s: None)
+    monkeypatch.setattr(c.proxy, "passthrough", passthrough)
+    request = asyncio.create_task(api.client.get("/api/v1/stream/" + token))
+    await entered.wait()
+    assert (await api.post("/playback/recovery/stop", json={"confirm": True})).status_code == 200
+    release.set()
+    response = await request
+    # The token died while its request was being checked: it is not stamped as let in after the stop.
+    assert response.status_code == 403 and response.json()["code"] == "playback_paused"
+    assert not opened
+
+
+async def test_a_room_playlist_request_let_in_before_the_stop_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from app.services.room_playback import RoomPlayback
+
+    seen = {}
+
+    async def hls_session(*args, generation=None, **kwargs):
+        seen["generation"] = generation
+
+    rooms = RoomPlayback.__new__(RoomPlayback)
+    rooms.proxy = SimpleNamespace(hls_session=hls_session)
+    rooms._settings = None
+    session = SimpleNamespace(
+        key="room",
+        url="https://provider.invalid/film",
+        headers={},
+        source_id="s",
+        max_connections=1,
+        video="copy",
+        codec=None,
+        color_convert=False,
+        width=None,
+        audio_track=None,
+        start_s=0,
+        sid="sid",
+    )
+    monkeypatch.setattr(rooms, "_viewer", lambda s: None, raising=False)
+    await rooms._start(session, 7)
+    # The request's own generation goes to the proxy, which refuses it when a stop came in between.
+    assert seen["generation"] == 7
 
 
 async def test_stop_frees_the_stream_slots_of_what_it_stopped(api: Api) -> None:
@@ -257,3 +406,23 @@ async def test_stop_frees_the_stream_slots_of_what_it_stopped(api: Api) -> None:
     assert (await api.post("/playback/recovery/stop", json={"confirm": True})).status_code == 200
     # The stream this server served is gone; the one played straight from its source was not stopped.
     assert [r.ref for r in streams.active("u")] == ["lib:s:2"]
+
+
+async def test_a_stream_started_during_the_stop_keeps_its_slot(api: Api) -> None:
+    from app.proxy.stream_proxy import CaptureSlot
+    from app.services.streams import Delivery
+
+    streams = api.c.streams
+
+    async def end_recording() -> None:
+        # Asked for while the stop is still ending a recording: it is counted, as any stream is.
+        new = streams.admit("u", "p", "tv", "ch:s:2", title="Two", kind="channel", client="android_tv", limit=1)
+        new.delivery = Delivery.plan("hls")
+        api.c.proxy._captures.discard(slot)
+
+    slot = CaptureSlot("src", stop=end_recording)
+    api.c.proxy._captures.add(slot)
+    old = streams.admit("u", "p", "tv", "ch:s:1", title="One", kind="channel", client="android_tv", limit=1)
+    old.delivery = Delivery.plan("hls")
+    assert (await api.post("/playback/recovery/stop", json={"confirm": True})).json()["failed"] == 0
+    assert [r.ref for r in streams.active("u")] == ["ch:s:2"]

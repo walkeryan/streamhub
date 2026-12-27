@@ -18,7 +18,6 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, at_home, bitrate_cap, client_ip, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
-from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
@@ -156,12 +155,6 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")
     if body.panes[0].id == body.panes[1].id:
         raise Conflict("Choose two different channels.", code="multiview_same_channel")
-    # A second channel added beside the one being watched: every live stream this device has gives its
-    # connection back first. The channel being watched would turn the pair away as source_busy, and
-    # one the viewer zapped away from a moment ago (it is cleared only after a minute) would count
-    # against the source's limit as multiview_capacity. The pair takes their place on this device.
-    # Only this device's own streams are touched, so nothing here needs authorizing.
-    await c.proxy.release_replaced(p.profile_id, p.session_id, None)
     descriptors = []
     grants = []
     members = {}
@@ -196,6 +189,15 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         grant.audio_preferred = desc["preferred_audio_languages"]
         descriptors.append(desc)
         grants.append(grant)
+    # A second channel added beside the one being watched: every live stream this device has gives its
+    # connection back first. The channel being watched would turn the pair away as source_busy, and
+    # one the viewer zapped away from a moment ago (it is cleared only after a minute) would count
+    # against the source's limit as multiview_capacity. The pair takes their place on this device.
+    # Only this device's own streams are touched, so nothing here needs authorizing. Done here, after
+    # both panes resolved, with nothing awaited before the reservation takes the lock: the old
+    # player's token still plays, and one playlist request of its in between would bring the channel
+    # back and turn the pair away.
+    await c.proxy.release_replaced(p.profile_id, p.session_id, None)
     lease_id = await c.proxy.reserve_pair(p.profile_id, p.session_id, members, generation=generation)
     try:
         for desc, grant in zip(descriptors, grants, strict=True):
@@ -341,13 +343,16 @@ async def recovery_stop(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[s
     stuck stream cannot carry on; a viewer who is still there asks for playback again.
     """
     async with c.proxy.recovery_lock:
+        # These three with nothing awaited between them: from the first await on, playback is asked
+        # for again, and what is let in then must be neither stopped nor refused.
         c.proxy.interrupt()
         c.tokens.revoke_all()
-        # Stored before stopping: a restart must not let the old tokens play again.
-        await adopt_playback_epochs(c, renew=True)
-        result = await c.proxy.stop_owned()
-        # The streams are gone, so they no longer count against anyone's stream limit either.
+        # The streams being stopped no longer count against anyone's stream limit either.
         c.streams.clear_served()
+        # Stored before stopping: a restart must not let the old tokens play again. The values are
+        # the ones already in use, so a token or an epoch handed out meanwhile stays good.
+        await c.app_settings.store_playback_epochs(c.tokens.generation, c.proxy.recovery_epoch)
+        result = await c.proxy.stop_owned()
         log.info(
             "stop all streams",
             extra={
@@ -434,6 +439,10 @@ def _pair_identity(grant: StreamGrant) -> tuple[int, str, str]:
 async def _grant(c: C, token: str, request: Request | None = None) -> Any:
     """The grant behind a stream token, checked. ``request`` is a media request that carries no
     bearer: it is held to the grant's user's ``remote.access`` here, as the API holds a session."""
+    # Read before the token is verified: "Stop all streams" moves the generation on and kills the
+    # tokens in one step, so a token that verifies here was let in under this generation. Read after
+    # the checks below (they await), a request of a token the stop killed meanwhile would pass as new.
+    generation = c.proxy.generation
     g = c.tokens.verify(token)
     if g is None:
         if c.tokens.stopped(token):
@@ -463,7 +472,7 @@ async def _grant(c: C, token: str, request: Request | None = None) -> Any:
                 c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id, reason=_reason(exc, "grant"))
             )
         raise
-    g.recovery_generation = c.proxy.generation
+    g.recovery_generation = generation
     return g
 
 
@@ -725,7 +734,7 @@ async def stream_hls(
     maximum = None if recording else c.sources.max_connections(await c.sources.get(g.source_id))
     try:
         if g.room:
-            sess = await c.room_playback.open(g)
+            sess = await c.room_playback.open(g, generation=g.recovery_generation)
         else:
             sess = await _start_hls(
                 c,

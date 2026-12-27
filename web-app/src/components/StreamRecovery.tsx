@@ -118,7 +118,7 @@ function AdminStreamRecovery({ profileId }: { profileId: string }) {
       <Button focusKey="recovery:stop" danger disabled={busy} onEnter={() => void open()}>Stop all streams</Button>
     </div>
     <Modal open={asking} onClose={close} title="Stop all streams?" firstFocusKey="recovery:cancel">
-      <p className="acct-note">This interrupts other Streamhub viewers and frees every source connection. Stopped streams do not come back by themselves; viewers can choose Play or Try again right away.</p>
+      <p className="acct-note">This interrupts other Streamhub viewers and frees every source connection. A TV that is still watching starts again by itself and takes its connection again; a stream nobody is watching stays stopped. Web players show Try again.</p>
       <p className="acct-note">Direct streams and external IPTV apps are not controlled by Streamhub.</p>
       <p className="acct-small" role="status" aria-live="polite">{checking ? 'Refreshing the affected session count…' : snapshot ? `${snapshot.active_sessions} Streamhub-owned media sessions/connections at the latest check. This count can change before confirmation.` : 'Current session count could not be verified.'}</p>
       {feedback?.error && <p role="alert" className="acct-error">{feedback.text}</p>}

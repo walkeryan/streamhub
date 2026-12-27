@@ -343,18 +343,24 @@ class SettingsService:
         secret_registry.add(key)
         return self.request_manager_public()
 
-    async def playback_epochs(self, *, renew: bool = False) -> tuple[str, str]:
+    async def playback_epochs(self) -> tuple[str, str]:
         """The stream-token generation and the recovery epoch players resolve against, kept across restarts.
 
         Both used to be new on every start, so a restart or an update ended everyone's playback:
         their stream tokens stopped verifying and the web player was refused when it resolved again.
-        Only "Stop all streams" (``renew``) changes them now. They are made on first use.
+        Only "Stop all streams" changes them now (``store_playback_epochs``). They are made on first use.
         """
         tokens, epoch = self.get(STREAM_TOKEN_GENERATION), self.get(PLAYBACK_EPOCH)
-        if renew or not isinstance(tokens, str) or not tokens:
+        if not isinstance(tokens, str) or not tokens:
             tokens = secrets.token_hex(16)
             await self._put(STREAM_TOKEN_GENERATION, tokens)
-        if renew or not isinstance(epoch, str) or not epoch:
+        if not isinstance(epoch, str) or not epoch:
             epoch = secrets.token_hex(16)
             await self._put(PLAYBACK_EPOCH, epoch)
         return tokens, epoch
+
+    async def store_playback_epochs(self, tokens: str, epoch: str) -> None:
+        """Keep the pair "Stop all streams" just switched to. It makes them once, in memory, before
+        anything is awaited; a second pair made here would kill what was handed out meanwhile."""
+        await self._put(STREAM_TOKEN_GENERATION, tokens)
+        await self._put(PLAYBACK_EPOCH, epoch)

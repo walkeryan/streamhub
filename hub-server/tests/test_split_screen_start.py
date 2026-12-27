@@ -18,12 +18,13 @@ from typing import Any
 import pytest
 
 from app.proxy.stream_proxy import HLS_REOPEN_DELAYS_S, StreamProxy, UpstreamRefused, Viewer
-from app.services.errors import Conflict
+from app.services.errors import Conflict, Forbidden
 from tests.conftest import Api
 from tests.test_hls_admission import Clock
 from tests.test_multiview_api import fixture_pair
 
 REFUSED = b"Error opening input files: Server returned 503 Service Unavailable\n"
+PENDING = b""  # the source has not answered yet: ``Ffmpeg.refuse`` makes it refuse later
 PLAYLIST = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg.ts\n"
 
 
@@ -36,10 +37,15 @@ class Ffmpeg:
         self.stopped = False
         if refusal is None:
             playlist.write_text(PLAYLIST)
-        else:
+        elif refusal:
             self.stderr.feed_data(refusal)
             self.stderr.feed_eof()
             self.returncode = 1
+
+    def refuse(self, refusal: bytes = REFUSED) -> None:
+        self.stderr.feed_data(refusal)
+        self.stderr.feed_eof()
+        self.returncode = 1
 
     def terminate(self) -> None:
         self.stopped = True
@@ -150,6 +156,46 @@ async def test_a_pair_takes_the_place_of_a_stream_nobody_polls_any_more(rig, cap
     await proxy.shutdown()
 
 
+async def test_a_pair_that_cannot_fit_stops_nobody(rig) -> None:
+    proxy, clock, source = rig
+    await watch(proxy, "idle", tv("ch:src:5", session="phone"))
+    clock.now += 6  # paused or stalled for a moment: not polled, not yet reaped
+    await watch(proxy, "active", tv("ch:src:6", session="tablet"))
+    stopped: list[str] = []
+    proxy._background[object()] = ("src", lambda: stopped.append("analysis"))
+    # Two connections, one watched now: stopping the idle one would still not admit two panes.
+    with pytest.raises(Conflict) as refused:
+        await reserve(proxy)
+    assert refused.value.code == "multiview_capacity"
+    assert "idle" in proxy._hls and not any(p.stopped for p in source.started) and not stopped
+    await proxy.shutdown()
+
+
+async def test_a_pair_on_a_source_with_one_connection_stops_nobody(rig) -> None:
+    proxy, clock, source = rig
+    await watch(proxy, "idle", tv("ch:src:5", session="phone"), maximum=1)
+    clock.now += 6
+    with pytest.raises(Conflict) as refused:
+        await reserve(proxy, maximum=1)
+    assert refused.value.code == "multiview_capacity"
+    assert "idle" in proxy._hls and not source.started[0].stopped
+    await proxy.shutdown()
+
+
+async def test_a_panes_channel_another_device_left_open_gives_way_to_the_pair(rig) -> None:
+    proxy, clock, source = rig
+    await watch(proxy, "one", tv("ch:src:1109", session="phone"), maximum=4)
+    # Still polled by the other device: the pair may not take it.
+    with pytest.raises(Conflict) as refused:
+        await reserve(proxy, maximum=4)
+    assert refused.value.code == "source_busy" and not source.started[0].stopped
+    clock.now += 30  # abandoned, and not reaped for another half minute
+    assert await proxy.release_replaced("p", "tv", None) == 0  # not this device's to release
+    lease = await reserve(proxy, maximum=4)
+    assert source.started[0].stopped and "one" not in proxy._hls
+    await proxy.release_pair(lease, "p", "tv")
+
+
 # ---------------------------------------------------------------- the source's teardown window
 
 
@@ -205,12 +251,109 @@ async def test_a_refused_pane_keeps_its_place_in_the_pair_while_it_is_asked_for_
     await proxy.release_pair(lease, "p", "tv")
 
 
+def second_request_asleep(proxy: StreamProxy, clock: Clock, source: Source, act: Any = None) -> None:
+    """Two requests wait on one start. The source refuses it while the second is asleep between two
+    looks, and the second looks again only once the first is waiting to ask the source again
+    (``act`` runs then, first)."""
+    reopening = asyncio.Event()
+    sleepers = 0
+
+    async def sleep(seconds: float) -> None:
+        nonlocal sleepers
+        if seconds == HLS_REOPEN_DELAYS_S[0] and not reopening.is_set():
+            if act is not None:
+                await act()
+            reopening.set()
+        elif not reopening.is_set():
+            sleepers += 1
+            if sleepers == 2:
+                source.started[0].refuse()
+                await reopening.wait()
+        await clock.sleep(seconds)
+
+    proxy._sleep = sleep
+
+
 async def test_a_second_request_waits_for_the_retry_instead_of_failing(rig) -> None:
+    proxy, clock, source = rig
+    source.refusals = [PENDING]
+    second_request_asleep(proxy, clock, source)
+    one, two = await asyncio.gather(watch(proxy, "one"), watch(proxy, "one"))
+    # One of them asked again; the other found the session gone, waited, and got the same new one.
+    assert one is two and one.proc is source.started[1] and one.proc.returncode is None
+    assert len(source.started) == 2 and not proxy._reopening
+    await proxy.shutdown()
+
+
+async def test_two_requests_that_both_ask_again_open_the_channel_once(rig) -> None:
     proxy, _, source = rig
     source.refusals = [REFUSED]
     one, two = await asyncio.gather(watch(proxy, "one"), watch(proxy, "one"))
-    assert one is two and one.proc.returncode is None
+    assert one is two and one.proc.returncode is None and not proxy._reopening
+    await proxy.shutdown()
+
+
+def during_the_wait(proxy: StreamProxy, clock: Clock, act: Any) -> None:
+    """Run ``act`` once, while a refused start waits to ask the source again."""
+    done: list[bool] = []
+
+    async def sleep(seconds: float) -> None:
+        if seconds == HLS_REOPEN_DELAYS_S[0] and not done:
+            done.append(True)
+            await act()
+        await clock.sleep(seconds)
+
+    proxy._sleep = sleep
+
+
+async def test_a_pane_whose_pair_ended_during_the_wait_is_not_opened(rig) -> None:
+    proxy, clock, source = rig
+    lease = await reserve(proxy)
+    source.refusals = [REFUSED]
+    during_the_wait(proxy, clock, lambda: proxy.release_pair(lease, "p", "tv"))
+    with pytest.raises(Forbidden) as refused:
+        await watch(proxy, "one", pair_lease_id=lease)
+    assert refused.value.code == "multiview_expired"
+    assert len(source.started) == 1 and not proxy._hls and not proxy._reopening
+
+
+async def test_a_retry_does_not_take_a_connection_someone_else_got_during_the_wait(rig) -> None:
+    proxy, clock, source = rig
+    source.refusals = [REFUSED]
+    during_the_wait(proxy, clock, lambda: watch(proxy, "other", tv("ch:src:2", session="phone"), maximum=1))
+    with pytest.raises(Conflict) as refused:
+        await watch(proxy, "one", tv("ch:src:1"), maximum=1)
+    assert refused.value.code == "source_busy"
+    assert len(source.started) == 2 and list(proxy._hls) == ["other"] and not proxy._reopening
+    await proxy.shutdown()
+
+
+async def test_a_channel_left_during_the_wait_is_not_opened_again(rig) -> None:
+    proxy, clock, source = rig
+    source.refusals = [REFUSED]
+
+    async def zap() -> None:
+        # Not in ``_hls`` while it waits, so nothing is stopped; but the device is no longer waiting.
+        assert await proxy.release_replaced("p", "tv", "ch:src:1") == 0
+        await watch(proxy, "other", tv("ch:src:2"))
+
+    during_the_wait(proxy, clock, zap)
+    with pytest.raises(ConnectionError):
+        await watch(proxy, "one", tv("ch:src:1"))
+    # The channel left is not brought back to hold a connection nobody reads.
+    assert list(proxy._hls) == ["other"] and proxy._source_use("src") == 1
     assert len(source.started) == 2 and not proxy._reopening
+    await proxy.shutdown()
+
+
+async def test_a_channel_someone_else_still_waits_for_is_opened_again(rig) -> None:
+    proxy, clock, source = rig
+    source.refusals = [PENDING]
+    second_request_asleep(proxy, clock, source, lambda: proxy.release_replaced("p", "tv", "ch:src:1"))
+    one, two = await asyncio.gather(
+        watch(proxy, "one", tv("ch:src:1")), watch(proxy, "one", tv("ch:src:1", session="phone"))
+    )
+    assert one is two and one.proc is source.started[1] and list(one.watchers) == [("p", "phone")]
     await proxy.shutdown()
 
 
@@ -273,4 +416,39 @@ async def test_split_screen_is_admitted_over_the_devices_own_lingering_channel(a
     response = await api.post("/playback/multiview", json=request)
     assert response.status_code == 200, response.text
     assert source.started[0].stopped and "lingering" not in api.c.proxy._hls
+    await api.c.proxy.shutdown()
+
+
+async def test_the_old_players_poll_while_the_panes_resolve_does_not_refuse_the_pair(
+    api: Api, source: Source, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id, request = await fixture_pair(api)
+    single = await api.post(
+        "/playback/resolve",
+        json={**request["panes"][0], "recovery_generation": request["recovery_generation"]},
+    )
+    assert single.status_code == 200, single.text
+    grant = api.c.tokens.verify(single.json()["url"].split("/stream/")[1].split("/")[0])
+    key = f"{grant.source_id}:{grant.url}:none"
+    me = Viewer(api.profile_id, "One", "channel", request["panes"][0]["id"], session_id=api.identity()["session_id"])
+
+    async def poll() -> None:
+        await api.c.proxy.hls_session(
+            key, grant.url, {}, live=True, transcode="none", source_id=source_id, max_connections=2, viewer=me
+        )
+
+    await poll()  # the channel being watched
+    real, polled = api.c.playback.resolve, []
+
+    async def resolve(*args: Any, **kwargs: Any) -> Any:
+        found = await real(*args, **kwargs)
+        if not polled:  # the single player's token still plays: one more playlist request gets in
+            polled.append(True)
+            await poll()
+        return found
+
+    monkeypatch.setattr(api.c.playback, "resolve", resolve)
+    response = await api.post("/playback/multiview", json=request)
+    assert polled and response.status_code == 200, response.text
+    assert key not in api.c.proxy._hls and all(p.stopped for p in source.started)
     await api.c.proxy.shutdown()

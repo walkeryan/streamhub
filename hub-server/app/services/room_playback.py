@@ -289,8 +289,11 @@ class RoomPlayback:
             user_id=session.user_id,
         )
 
-    async def _start(self, session: RoomSession) -> HlsSession:
-        """The room's session, started at its current offset if it is not running. Caller holds the room's lock."""
+    async def _start(self, session: RoomSession, generation: int | None = None) -> HlsSession:
+        """The room's session, started at its current offset if it is not running. Caller holds the room's lock.
+
+        ``generation``: when the request asking was let in ("Stop all streams" refuses an earlier one).
+        """
         hw = str(self._settings.get("transcode_hw") or "none") if self._settings is not None else "none"
         plan = VodPlan(
             video=session.video,
@@ -306,6 +309,7 @@ class RoomPlayback:
             session.key,
             session.url,
             session.headers,
+            generation=generation,
             live=False,
             transcode="none",
             source_id=session.source_id,
@@ -325,11 +329,11 @@ class RoomPlayback:
             raise NotFound("This room no longer exists.", code="room_not_found")
         return session
 
-    async def open(self, grant: Any) -> HlsSession:
+    async def open(self, grant: Any, generation: int | None = None) -> HlsSession:
         """The session a member's playlist request reads; started again if ffmpeg died under the room."""
         session = self._granted(grant)
         async with self._lock(session.code):
-            return await self._start(self._granted(grant))
+            return await self._start(self._granted(grant), generation)
 
     def sid(self, grant: Any) -> str:
         return self._granted(grant).sid
