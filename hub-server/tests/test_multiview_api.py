@@ -141,5 +141,5 @@ def test_a_panes_playlist_lists_half_a_minute_so_a_startup_burst_does_not_roll_p
         )
         return int(args[args.index("-hls_list_size") + 1])
 
-    assert listed() == LIVE_SEGMENTS == 6
+    assert listed() == LIVE_SEGMENTS == 15
     assert listed(window=PAIR_SEGMENTS) == 15
