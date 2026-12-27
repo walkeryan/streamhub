@@ -59,6 +59,16 @@ internal object FeedFailover {
         val exhausted: Boolean = false,
     )
 
+    /**
+     * A place in the stream, from a place in the player's list of it. The player counts positions from
+     * the start of the list it holds, and a live channel's list drops its oldest piece for every new one.
+     * So on the list a healthy channel stands still: the picture's position and the buffered position
+     * both step forward as video arrives and back again as the list moves on. [slidMs] is how far the
+     * list's start has moved along the stream since the channel started; adding it gives a position that
+     * only grows while video arrives, which is what [observe]'s progressing and arriving mean.
+     */
+    fun onStream(positionMs: Long, slidMs: Long): Long = positionMs + slidMs
+
     /** A channel the viewer chose: a fresh watch, no run. */
     fun watchChannel(channel: String, now: Long) = Watch(channel, now)
 

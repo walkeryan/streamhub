@@ -193,4 +193,32 @@ class FeedFailoverTest {
         assertTrue(FeedFailover.playedSteadily(w, STEADY_RESET_MS))
         assertFalse(FeedFailover.playedSteadily(FeedFailover.observe(w, STEADY_RESET_MS + 1_000, progressing = false, paused = false), STEADY_RESET_MS + 1_000))
     }
+
+    /**
+     * A healthy channel whose list is full: every 2 s the list drops its oldest piece and gains one, so
+     * positions counted from the list's start stand still. Measured on the stream they grow, and the
+     * channel is neither stalled nor starved, however long it plays.
+     */
+    @Test fun aHealthyChannelWhoseListSlidesIsNotTakenForADeadFeed() {
+        fun run(onStream: Boolean): Boolean {
+            var w = FeedFailover.watchChannel("ch:a", 0)
+            var last: Long? = null; var lastBuffered: Long? = null
+            for (t in 1..120) {
+                val now = t * 1_000L
+                val slid = (t / 2) * 2_000L             // the list's start moves on 2 s every 2 s
+                val listPosition = 12_000L + now - slid  // the picture, counted from the list's start
+                val listBuffered = 28_000L + (t / 2) * 2_000L - slid // a piece arrives as the list moves on
+                val position = if (onStream) FeedFailover.onStream(listPosition, slid) else listPosition
+                val buffered = if (onStream) FeedFailover.onStream(listBuffered, slid) else listBuffered
+                val progressing = last?.let { position - it in 1..3_000L } ?: false
+                val arriving = lastBuffered?.let { buffered > it } ?: false
+                last = position; lastBuffered = buffered
+                w = FeedFailover.observe(w, now, progressing, paused = false, arriving = arriving, atLiveEdge = true)
+                if (FeedFailover.shouldSwitch(w, now)) return true
+            }
+            return false
+        }
+        assertTrue("counted from the list's start the rule fires on a healthy channel: the fault this guards against", run(onStream = false))
+        assertFalse(run(onStream = true))
+    }
 }
