@@ -90,9 +90,8 @@ async def test_pair_http_release_stop_and_stale_urls(api, monkeypatch):
     start = AsyncMock(side_effect=AssertionError("released grant must not start"))
     monkeypatch.setattr(api.c.proxy, "hls_session", start)
     assert (await api.client.get(f"/api/v1/stream/{token}/index.m3u8")).status_code == 403
-    api.c.proxy.pause()
+    api.c.proxy.interrupt()
     await api.c.proxy.stop_owned()
-    api.c.proxy.paused = False
     stale = await api.post("/playback/multiview", json=request)
     assert stale.status_code == 403 and stale.json()["code"] == "playback_stopped"
     assert api.c.proxy._source_use(source) == 0

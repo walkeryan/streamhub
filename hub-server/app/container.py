@@ -504,7 +504,6 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         await c.backups.snapshot_before_migrate(await asyncio.to_thread(alembic_head))
     await c.db.migrate()
     await c.app_settings.load()
-    c.proxy.paused = bool(c.app_settings.get("playback_recovery_paused"))
     await adopt_playback_epochs(c)
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)

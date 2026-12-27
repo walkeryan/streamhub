@@ -343,9 +343,6 @@ class SettingsService:
         secret_registry.add(key)
         return self.request_manager_public()
 
-    async def set_recovery_paused(self, paused: bool) -> None:
-        await self._put("playback_recovery_paused", paused)
-
     async def playback_epochs(self, *, renew: bool = False) -> tuple[str, str]:
         """The stream-token generation and the recovery epoch players resolve against, kept across restarts.
 

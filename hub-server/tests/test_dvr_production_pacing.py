@@ -88,7 +88,7 @@ async def test_production_dvr_paces_and_stop_cleans_blocked_input(tmp_path, http
         assert len(list(volume.rglob("seg_*.ts"))) <= 8
         if http_input:
             assert requests == [b"GET /fixture.ts HTTP/1.1"]
-        proxy.pause()
+        proxy.interrupt()
         await asyncio.wait_for(proxy.stop_owned(), timeout=8)
         assert not proxy._hls and not dvr.leases and not list(volume.iterdir())
     finally:

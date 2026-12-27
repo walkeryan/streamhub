@@ -360,6 +360,12 @@ class StreamTokens:
             }
         )
 
+    def stopped(self, token: str) -> bool:
+        """A token of ours, still in date, that ``verify`` turns away only because "Stop all streams"
+        ended its generation (``revoke_all``). Its player is told so, and asks for playback again."""
+        d = self._crypto.try_decrypt_json(token, ttl=self.ttl_s)
+        return isinstance(d, dict) and "generation" in d and d["generation"] != self._generation
+
     def verify(self, token: str) -> StreamGrant | None:
         d = self._crypto.try_decrypt_json(token, ttl=self.ttl_s)
         if not isinstance(d, dict) or d.get("generation") != self._generation:

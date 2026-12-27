@@ -133,7 +133,6 @@ class RoomPlayback:
         reaches a member who may not watch the title unchanged, and nobody else is disturbed.
         What the resolution yields is the member's own stream, or a seat on the room's one session.
         """
-        self.proxy.ensure_running()
         if client == "web":
             if recovery_generation is None:
                 raise Forbidden(

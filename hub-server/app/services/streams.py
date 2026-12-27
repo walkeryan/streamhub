@@ -499,6 +499,18 @@ class StreamRegistry:
         for record in self._named(user_id, session_id, ref):
             self._records.pop(record.key, None)
 
+    def clear_served(self) -> None:
+        """Every stream this server serves was stopped ("Stop all streams"): none of them counts any more.
+
+        A stream played straight from its source was not stopped (the server cannot), so it stays
+        counted. One that comes back is counted again when it is resolved or asked for.
+        """
+        self._records = {
+            key: record
+            for key, record in self._records.items()
+            if record.delivery is not None and record.delivery.mode not in ("hls", "proxy")
+        }
+
     def note_address(self, user_id: str, session_id: str, ref: str, address: str | None, home: bool) -> None:
         """Where a stream was just resolved from (the playback router knows it, the resolver not)."""
         for record in self._named(user_id, session_id, ref):

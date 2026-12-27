@@ -1009,7 +1009,7 @@ class StreamProxy:
         self._on_start = on_start or (lambda _s: None)
         self._on_stop = on_stop or (lambda _s: None)
         self._reaper: asyncio.Task[None] | None = None
-        self.paused = False
+        # Counts "Stop all streams": what was let in before the last one may not start or go on.
         self.generation = 0
         self.recovery_epoch = secrets.token_hex(16)
         self.recovery_lock = asyncio.Lock()
@@ -1028,15 +1028,19 @@ class StreamProxy:
         self.stalls = 0  # stuck sessions stopped by the sweep since start
 
     def ensure_running(self, generation: int | None = None) -> None:
-        if self.paused or (generation is not None and generation != self.generation):
-            raise Forbidden(
-                "Playback was stopped by an administrator. Wait for playback to be resumed.", code="playback_paused"
-            )
+        """Refuse what was let in before the last "Stop all streams" (``generation`` is when it was let in).
+
+        Nothing stays refused: a request made after the stop carries the new generation and passes.
+        The code is the one players already know for a stopped stream; they ask for playback again.
+        """
+        if generation is not None and generation != self.generation:
+            raise Forbidden("Playback was stopped by an administrator. Start it again.", code="playback_paused")
 
     def recovery_status(self) -> dict[str, Any]:
         return {
-            "paused": self.paused,
-            "active_sessions": len(self._shared) + len(self._hls) + len(self._http) + len(self._captures),
+            # Always false: "Stop all streams" no longer pauses. Kept for clients that read it.
+            "paused": False,
+            "active_sessions": len(self._owned()),
             "shared_upstreams": len(self._shared),
             "hls_sessions": len(self._hls),
             "http_sessions": len(self._http),
@@ -1044,8 +1048,16 @@ class StreamProxy:
             "pair_reservations": len(self._pairs),
         }
 
-    def pause(self) -> None:
-        self.paused = True
+    def _owned(self) -> list[object]:
+        """Every media session or connection this proxy holds, as ``recovery_status`` counts them."""
+        return [*self._shared.values(), *self._hls.values(), *self._http, *self._captures]
+
+    def interrupt(self) -> None:
+        """The start of "Stop all streams": end the generation every running or starting stream belongs to.
+
+        A start that is still on its way when the stop runs is refused when it gets to its next check
+        (``ensure_running``), so it cannot slip past the stop. Playback asked for from now on is let in.
+        """
         self.generation += 1
         self.recovery_epoch = secrets.token_hex(16)
 
@@ -1069,8 +1081,12 @@ class StreamProxy:
                 self._on_stop(sess.source_id)
 
     async def stop_owned(self) -> dict[str, Any]:
-        """Caller serializes recovery and pauses first. Never inspect unrelated processes."""
-        before = self.recovery_status()["active_sessions"]
+        """Caller serializes recovery and calls ``interrupt`` first. Never inspect unrelated processes.
+
+        ``failed`` counts only what was running when the stop began and is still held: playback is
+        let in again while this runs, and a stream started meanwhile is not a stop that failed.
+        """
+        before = self._owned()
         for key, up in list(self._shared.items()):
             up.closed = True
             if up._linger is not None:
@@ -1124,11 +1140,17 @@ class StreamProxy:
                 with contextlib.suppress(Exception):
                     await self._release_pair_locked(lease_id)
         self._pins.clear()
-        status = self.recovery_status()
+        left = {id(owned) for owned in self._owned()}
+        failed = sum(id(owned) in left for owned in before)
+        if failed or self._cleanup_pending:
+            log.warning(
+                "stop all streams left sessions behind",
+                extra={"failed": failed, "cleanup_failed": len(self._cleanup_pending)},
+            )
         return {
-            **status,
-            "stopped": max(0, before - status["active_sessions"]),
-            "failed": status["active_sessions"],
+            **self.recovery_status(),
+            "stopped": len(before) - failed,
+            "failed": failed,
             "cleanup_failed": len(self._cleanup_pending),
         }
 
@@ -1496,7 +1518,6 @@ class StreamProxy:
         """Hold one of the source's connections for a media probe, admitted as a stream would be."""
         slot = object()
         async with self._hls_lock:
-            self.ensure_running()
             capacity = max_connections or 0
             if capacity > 0 and self._source_use(source_id) >= capacity:
                 await self._evict_idle_hls(source_id, capacity, self._clock())
@@ -1519,7 +1540,6 @@ class StreamProxy:
         """
         slot = object()
         async with self._hls_lock:
-            self.ensure_running()
             capacity = max_connections or 0
             if capacity > 0 and self._source_use(source_id) >= capacity:
                 raise Conflict("Source connection limit is occupied.", code="source_busy")
@@ -1545,7 +1565,6 @@ class StreamProxy:
     async def capture_slot(self, source_id: str, max_connections: int | None, viewer: Viewer | None) -> CaptureSlot:
         """Hold one of the source's connections for a recording, admitted as a stream would be."""
         async with self._hls_lock:
-            self.ensure_running()
             capacity = max_connections or 0
             if capacity > 0 and self._source_use(source_id) >= capacity:
                 await self._evict_idle_hls(source_id, capacity, self._clock())

@@ -71,12 +71,11 @@ async def test_other_session_wrong_key_and_stale_generation_rejected(harness):
             await proxy.validate_pair(lease, key, profile, session)
     with pytest.raises(Forbidden):
         await proxy.release_pair(lease, "p", "other")
-    proxy.pause()
+    proxy.interrupt()
     with pytest.raises(Forbidden):
         await pair_start(proxy, "one", lease)
     await proxy.stop_owned()
     assert not proxy._pairs
-    proxy.paused = False
     with pytest.raises(Forbidden):
         await pair_start(proxy, "one", lease)
 
@@ -182,7 +181,7 @@ async def test_http_success_failure_and_shared_viewers_count_producers(harness):
     await proxy.live_shared("channel", "https://fixture.invalid", {}, "source-a", max_connections=1)
     await proxy.live_shared("channel", "https://fixture.invalid", {}, "source-a", max_connections=1)
     assert proxy._source_use("source-a") == 1 and proxy._shared["channel"].subscribers == 2
-    proxy.pause()
+    proxy.interrupt()
     await proxy.stop_owned()
     assert proxy._source_use("source-a") == 0
 

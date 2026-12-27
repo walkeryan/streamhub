@@ -181,7 +181,7 @@ async def test_a_lingering_upstream_is_given_back_at_once_by_the_device_that_lef
         replacement = await open_shared(proxy, viewer(ref="ch:games:south"), key="games:south")
         await replacement.aclose()
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()
 
 
@@ -195,7 +195,7 @@ async def test_an_upstream_this_device_still_reads_alone_is_closed_with_its_read
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(anext(stream), 1)
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()
 
 
@@ -220,7 +220,7 @@ async def test_an_upstream_someone_else_uses_is_never_given_back(tmp_path) -> No
         assert proxy._shared["games:north"].subscribers == 1
         tap.close()
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()
 
 

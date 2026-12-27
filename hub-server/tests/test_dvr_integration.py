@@ -47,7 +47,7 @@ def dvr_harness(tmp_path, monkeypatch):
     return proxy, manager, state, processes, args_seen, now
 
 
-async def lease(proxy, profile="owner"):
+async def lease(proxy, profile="owner", generation=None):
     return await proxy.buffer_lease(
         "source:https://fixture.invalid/live:none",
         profile,
@@ -55,7 +55,7 @@ async def lease(proxy, profile="owner"):
         {},
         source_id="source",
         max_connections=1,
-        generation=proxy.generation,
+        generation=proxy.generation if generation is None else generation,
     )
 
 
@@ -102,12 +102,13 @@ async def test_quota_parent_reserve_and_recovery_stop_release_owned_process(dvr_
     assert processes[0].stopped and manager.key is None and not proxy._hls
     state["free"] = MAX_VOLUME
     await lease(proxy)
-    proxy.pause()
+    stopped = proxy.generation
+    proxy.interrupt()
     await proxy.stop_owned()
     assert manager.key is None and not manager.leases and all(p.stopped for p in processes)
     with pytest.raises(Forbidden):
-        await lease(proxy)
-    assert len(processes) == 2  # heartbeat/retry cannot restart after admin stop
+        await lease(proxy, generation=stopped)
+    assert len(processes) == 2  # a heartbeat or retry of the stopped playback cannot restart it
     await proxy.shutdown()
 
 
@@ -188,8 +189,9 @@ async def test_api_lease_requires_profile_owned_live_grant_and_stop_revokes(api,
     assert (await api.post("/playback/buffer/heartbeat", json=viewer)).status_code == 403
     assert manager.key is None and not manager.leases and processes[0].stopped
     assert len(processes) == 1
+    # Resume is a no-op now; the stopped stream's token stays dead and says why.
     assert (await api.post("/playback/recovery/resume", json={"confirm": True})).status_code == 200
-    assert (await api.post("/playback/buffer/heartbeat", json=viewer)).status_code == 401
+    assert (await api.post("/playback/buffer/heartbeat", json=viewer)).status_code == 403
     assert len(processes) == 1
     await proxy.shutdown()
 

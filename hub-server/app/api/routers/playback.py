@@ -40,7 +40,6 @@ router = APIRouter()
 
 @router.post("/playback/resolve", response_model=S.PlaybackDescriptor, tags=["playback"])
 async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict[str, Any]:
-    c.proxy.ensure_running()
     if body.multiview or body.companion_id:
         raise Conflict("Use atomic two-pane admission.", code="multiview_atomic_required")
     if body.client == "web":
@@ -149,7 +148,6 @@ async def alternates(
 
 @router.post("/playback/multiview", response_model=S.MultiviewDescriptor, tags=["playback"])
 async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
-    c.proxy.ensure_running()
     generation = c.proxy.generation
     if body.recovery_generation != c.proxy.recovery_epoch:
         raise Forbidden("Start multiview again manually.", code="playback_stopped")
@@ -323,7 +321,6 @@ async def buffer_release(body: S.BufferViewerRequest, c: C, p: P) -> Response:
 
 @router.get("/playback/generation", tags=["playback"])
 async def playback_generation(c: C, p: P) -> dict[str, str]:
-    c.proxy.ensure_running()
     return {"generation": c.proxy.recovery_epoch}
 
 
@@ -334,25 +331,35 @@ async def recovery_status(c: C, p: Admin) -> dict[str, Any]:
 
 @router.post("/playback/recovery/stop", tags=["playback"])
 async def recovery_stop(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[str, Any]:
+    """Stop all streams: end every current stream and free its source connection and stream slot.
+
+    Nothing is paused: playback can be started again at once. What makes the stop real is that every
+    stream token issued before it is dead and every start that was on its way is refused, so a
+    stuck stream cannot carry on; a viewer who is still there asks for playback again.
+    """
     async with c.proxy.recovery_lock:
-        c.proxy.pause()
+        c.proxy.interrupt()
         c.tokens.revoke_all()
-        # Persist before stopping: a restart must not silently resume playback, or let old tokens play again.
+        # Stored before stopping: a restart must not let the old tokens play again.
         await adopt_playback_epochs(c, renew=True)
-        await c.app_settings.set_recovery_paused(True)
-        return await c.proxy.stop_owned()
+        result = await c.proxy.stop_owned()
+        # The streams are gone, so they no longer count against anyone's stream limit either.
+        c.streams.clear_served()
+        log.info(
+            "stop all streams",
+            extra={
+                "stopped": result["stopped"],
+                "failed": result["failed"],
+                "cleanup_failed": result["cleanup_failed"],
+            },
+        )
+        return result
 
 
 @router.post("/playback/recovery/resume", tags=["playback"])
 async def recovery_resume(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[str, Any]:
-    async with c.proxy.recovery_lock:
-        if c.proxy.paused and c.proxy.recovery_status()["active_sessions"]:
-            raise Conflict(
-                "Some Streamhub sessions could not stop. Retry Stop all streams first.", code="recovery_incomplete"
-            )
-        await c.app_settings.set_recovery_paused(False)
-        c.proxy.paused = False
-        return c.proxy.recovery_status()
+    """Nothing to resume: "Stop all streams" no longer pauses playback. Kept for clients that still call it."""
+    return c.proxy.recovery_status()
 
 
 @router.post("/playback/progress", status_code=204, tags=["playback"])
@@ -424,9 +431,12 @@ def _pair_identity(grant: StreamGrant) -> tuple[int, str, str]:
 async def _grant(c: C, token: str, request: Request | None = None) -> Any:
     """The grant behind a stream token, checked. ``request`` is a media request that carries no
     bearer: it is held to the grant's user's ``remote.access`` here, as the API holds a session."""
-    c.proxy.ensure_running()
     g = c.tokens.verify(token)
     if g is None:
+        if c.tokens.stopped(token):
+            # A stream that "Stop all streams" ended. The address stays dead; this answer is the one
+            # players act on by asking for playback again (a plain 401 they would retry without end).
+            raise Forbidden("Playback was stopped by an administrator. Start it again.", code="playback_paused")
         raise Unauthorized("invalid or expired stream token")
     try:
         viewer = await c.guard.require_grant(g)
