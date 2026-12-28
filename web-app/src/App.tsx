@@ -42,6 +42,8 @@ import { ShellPlay } from './screens/ShellPlay'
 import { inTvShell, useShellAttention } from './shell'
 import { ShortcutHelp } from './player/ShortcutHelp'
 import { PlayerHost } from './player/PlayerHost'
+import { InboxWatch } from './api/inbox'
+import { OwnerMessages } from './components/OwnerMessages'
 import { PlayOnHost } from './cast/PlayOnHost'
 import { ErrorBoundary, ScreenCrash } from './components/ErrorBoundary'
 import { NotFound } from './screens/NotFound'
@@ -250,10 +252,11 @@ export function App() {
           </Route>
         </Routes>
         <PlayerHost key={`player:${profile.id}`} />
+        <InboxWatch key={`inbox:${profile.id}`} />
         <PlayOnHost key={`play-on:${profile.id}`} />
         {who.open && switchable.data && <WhoIsWatching users={switchable.data} />}
       </Suspense>
     )
   }
-  return <>{body}<Toasts /><ControllerHint /></>
+  return <>{body}<Toasts /><OwnerMessages /><ControllerHint /></>
 }

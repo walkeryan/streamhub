@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { api, ApiError, reportProgress, sessionStands, unwrap } from '../api/client'
 import type { PlaybackDescriptor } from '../api/types'
 import { useSession } from '../store/session'
+import { useOwnerInbox } from '../store/ownerInbox'
 import { BufferSession, bufferError, type BufferWindow } from './bufferSession'
 import { attachSource, type PlayerHandle } from './engine'
 import { audioAllowed, audioSelection, preferredAudioTrack } from './audioPolicy'
-import { AWAY_FROM_HOME, busyHeading, parseSourceBusy, streamRefusal, type SourceBusy, type StreamRefusal } from './sourceBusy'
+import { AWAY_FROM_HOME, OWNER_STOPPED, busyHeading, parseSourceBusy, stopMatches, streamRefusal, type SourceBusy, type StreamRefusal } from './sourceBusy'
 
 export type PlayState = 'resolving' | 'loading' | 'buffering' | 'playing' | 'paused' | 'reconnecting' | 'error' | 'handoff'
 
@@ -174,6 +175,20 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
     else return recheckSession()
     return true
   }, [showBusy, showDenied, recheckSession])
+
+  // The owner stopped this stream (GET /inbox). For a direct stream this is the only sign: the server serves none
+  // of its bytes. Say so and stop; nothing asks again by itself. Stops from before this player opened are not for it.
+  const ownerStops = useOwnerInbox((st) => st.stops)
+  const stopsSeen = useRef(useOwnerInbox.getState().seq)
+  const reqId = req?.id
+  useEffect(() => {
+    const fresh = ownerStops.filter((entry) => entry.seq > stopsSeen.current)
+    if (!fresh.length) return
+    stopsSeen.current = fresh[fresh.length - 1]!.seq
+    if (!reqId || terminal.current) return
+    const ids = [reqId, descRef.current?.id, descRef.current?.variant_id]
+    if (fresh.some((entry) => stopMatches(entry.stop, ids))) showDenied(OWNER_STOPPED)
+  }, [ownerStops, reqId, showDenied])
 
   // Most players only report that their stream failed, never the server's answer. When the stream is one
   // of ours, ask for it again: a 409 says who is using the source, a 403 or 401 why this user may not have it.
@@ -455,6 +470,8 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
             ? 'Playback controls have been updated. Reload Streamhub before trying again.'
             : e.code === 'remote_access_denied'
             ? AWAY_FROM_HOME
+            : e.code === 'stream_stopped'
+            ? OWNER_STOPPED
             : e.status === 401 || e.status === 403
             ? 'Playback access was denied. Check your sign-in and source access, then try again.'
             : 'This title or channel is unavailable from this source. Try another item or retry after the source is available.')

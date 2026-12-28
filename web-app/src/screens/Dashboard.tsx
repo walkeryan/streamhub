@@ -4,13 +4,15 @@ import { useQuery } from '@tanstack/react-query'
 import { api, unwrap } from '../api/client'
 import { useAccess } from '../api/me'
 import { can } from '../lib/can'
-import type { AdminDashboard, DashboardError, DashboardSession, DashboardSource } from '../api/types'
+import type { AdminDashboard, DashboardError, DashboardPerson, DashboardSession, DashboardSource } from '../api/types'
 import { Button, Empty, ErrorState, Skeleton } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { ConfirmStop, MessageDialog, type MessageTarget, type StopTarget } from '../components/OwnerControls'
 import { GlassIconButton, PageHeader, Section } from '../ds'
 import { FocusGroup, Focusable } from '../nav/Focusable'
 import { useGo, useRestoreFocus } from '../nav/back'
-import { ago } from '../lib/people'
+import { doesFocusableExist, getCurrentFocusKey, setFocus } from '../nav/spatial'
+import { STATUS, ago } from '../lib/people'
 import { useSession } from '../store/session'
 import { SERVICES } from './Sources'
 import '../styles/dashboard.css'
@@ -23,6 +25,8 @@ const MODE: Record<DashboardSession['mode'], string> = {
 }
 const LEVEL: Record<DashboardError['level'], string> = { warning: 'Warning', error: 'Error', critical: 'Critical' }
 const SOURCE_TYPE: Record<string, string> = { plex: 'Plex', jellyfin: 'Jellyfin', xtream: 'Xtream', m3u: 'M3U playlist' }
+/** The service a stream comes from, in plain words. Both kinds of IPTV source read "IPTV". */
+const SERVICE: Record<string, string> = { plex: 'Plex', jellyfin: 'Jellyfin', xtream: 'IPTV', m3u: 'IPTV' }
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9', mpeg2video: 'MPEG-2' }
 
 /** "in 4 h", "in 20 min", "due now": when something scheduled comes next. */
@@ -37,6 +41,14 @@ function inTime(iso: string | null | undefined): string | null {
 }
 const rate = (kbps: number) => (kbps >= 1000 ? `${Math.round(kbps / 100) / 10} Mbps` : `${kbps} kbps`)
 const serviceName = (key: string | null | undefined) => SERVICES.find((s) => s.key === key)?.name ?? key ?? 'another app'
+
+/** Where a stream comes from: "Plex", "IPTV (Panel)". The source's own name follows when it adds something. */
+export function serviceLine(s: Pick<DashboardSession, 'source_type' | 'source_name'>): string | null {
+  const service = s.source_type ? SERVICE[s.source_type] : undefined
+  const name = s.source_name?.trim() || null
+  if (!service) return name
+  return name && name.toLowerCase() !== service.toLowerCase() ? `${service} (${name})` : service
+}
 
 /** What happens to the stream on its way to the player, in words. */
 export function deliveryLine(s: DashboardSession): string {
@@ -55,8 +67,9 @@ export function deliveryLine(s: DashboardSession): string {
 }
 
 /**
- * The administrator's dashboard (system.manage): who is watching what and how each stream reaches them, how every
- * source is doing, and the server's recent warnings and errors. Asks again every five seconds while it is open.
+ * The administrator's dashboard (system.manage): every person and what they stream now (from which service, on
+ * which device, how it reaches them), with Stop stream and Send message; how every source is doing; and the
+ * server's recent warnings and errors. Asks again every five seconds while it is open.
  */
 export function Dashboard() {
   const access = useAccess()
@@ -75,6 +88,10 @@ export function Dashboard() {
     retry: false,
   })
   useRestoreFocus(!!snapshot.data || !!snapshot.error, 'dash:refresh')
+  const [message, setMessage] = useState<MessageTarget | null>(null)
+  const [stop, setStop] = useState<StopTarget | null>(null)
+  // After an action the page asks again at once. A stopped stream's row is gone: the cursor goes to Refresh.
+  const acted = () => void snapshot.refetch().then(() => { if (!doesFocusableExist(getCurrentFocusKey())) void setFocus('dash:refresh') })
   if (known && !allowed) return <Navigate to="/" replace />
   const data = snapshot.data
   const streams = data?.sessions.filter((s) => s.mode !== 'handoff') ?? []
@@ -83,6 +100,7 @@ export function Dashboard() {
     <div className="page-pad acct-page" data-testid="dashboard">
       <PageHeader title="Dashboard" meta={data ? `Updated ${ago(data.generated_at)}` : undefined}>
         <FocusGroup focusKey="dash:tools" className="row-actions">
+          {data && <Button focusKey="dash:message-all" className="btn-chip" onEnter={() => setMessage({ everyone: true })} testId="dash-message-all">Message everyone</Button>}
           <GlassIconButton focusKey="dash:refresh" icon="refresh" label="Refresh" tip="Ask the server again now"
             onEnter={() => void snapshot.refetch()} testId="dash-refresh" />
         </FocusGroup>
@@ -98,11 +116,13 @@ export function Dashboard() {
               <div><dt>Away from home</dt><dd>{data.sessions.filter((s) => s.at_home === false).length}</dd></div>
               <div><dt>Sources with problems</dt><dd data-tone={failing.length ? 'warn' : undefined}>{failing.length}</dd></div>
             </dl>
-            <Sessions sessions={data.sessions} />
+            <People data={data} message={setMessage} stop={setStop} />
             <Sources sources={data.sources} openSources={() => go('/sources')} />
             <Problems data={data} />
           </>}
       </div>
+      <MessageDialog target={message} onClose={() => setMessage(null)} onDone={acted} />
+      <ConfirmStop target={stop} onClose={() => setStop(null)} onDone={acted} />
     </div>
   )
 }
@@ -117,27 +137,73 @@ function DashboardSkeleton() {
   )
 }
 
-function Sessions({ sessions }: { sessions: DashboardSession[] }) {
+type Ask = { message: (t: MessageTarget) => void; stop: (t: StopTarget) => void }
+
+/** Everyone, people who stream first (the longest-running stream at the top), then the rest by name as the server lists them. */
+export function peopleInOrder(people: DashboardPerson[], sessions: DashboardSession[]): Array<{ person: DashboardPerson; sessions: DashboardSession[] }> {
+  const rows = people.map((person) => ({ person, sessions: sessions.filter((s) => s.user_id === person.user_id) }))
+  const since = (r: (typeof rows)[number]) => Math.min(...r.sessions.filter((s) => s.mode !== 'handoff').map((s) => Date.parse(s.started_at)))
+  // Array.sort is stable: people who do not stream keep the server's order.
+  return rows.sort((a, b) => {
+    const x = since(a), y = since(b)
+    return x === y ? 0 : x < y ? -1 : 1
+  })
+}
+
+function People({ data, message, stop }: { data: AdminDashboard } & Ask) {
+  const rows = peopleInOrder(data.people, data.sessions)
   return (
-    <Section title="Watching now" meta={sessions.length || undefined} className="acct-group" testId="dash-sessions">
-      {sessions.length === 0
-        ? <Empty compact icon="play" title="Nobody is watching right now" hint="Streams show here while they play, with how each one reaches its screen." />
-        : <FocusGroup focusKey="dash:sessions" className="acct-list" role="list" label="Watching now">
-          {sessions.map((s) => <SessionRow key={s.id} s={s} />)}
+    <Section title="People" meta={rows.length || undefined} className="acct-group" testId="dash-people">
+      {rows.length === 0
+        ? <Empty compact icon="play" title="Nobody here yet" hint="Everyone with an account shows here, with what they are streaming now." />
+        : <FocusGroup focusKey="dash:people" className="acct-list" role="list" label="People">
+          {rows.map((r) => <PersonRow key={r.person.user_id} person={r.person} sessions={r.sessions} message={message} stop={stop} />)}
         </FocusGroup>}
     </Section>
   )
 }
 
-function SessionRow({ s }: { s: DashboardSession }) {
+function PersonRow({ person: p, sessions, message, stop }: { person: DashboardPerson; sessions: DashboardSession[] } & Ask) {
+  const streams = sessions.filter((s) => s.mode !== 'handoff')
+  const stoppable = streams.filter((s) => s.can_stop)
+  const seen = p.screens_open > 0 ? `App open on ${p.screens_open} screen${p.screens_open === 1 ? '' : 's'}`
+    : p.last_seen_at ? `Last seen ${ago(p.last_seen_at)}` : 'Never seen'
+  const count = streams.length > 1 ? `${streams.length} streams` : null
+  return (
+    <div className="dash-person" role="listitem" data-testid="dash-person" data-streaming={streams.length > 0}>
+      <div className="acct-row person-row">
+        <span className="who">
+          <span className="acct-row-title">
+            <strong>{p.name}</strong>
+            {streams.length > 0 ? <span className="ds-pill acct-pill" data-tone="ok">Streaming</span>
+              : <span className="ds-pill acct-pill">Not streaming</span>}
+            {p.status !== 'active' && <span className="ds-pill acct-pill" data-tone={p.status === 'suspended' ? 'warn' : undefined}>{STATUS[p.status] ?? p.status}</span>}
+          </span>
+          <span className="acct-row-meta" data-testid="dash-person-seen">{[count, seen].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="row-actions">
+          <Button focusKey={`dash:p:${p.user_id}:msg`} className="btn-chip" label={`Send a message to ${p.name}`} testId="dash-message-person"
+            onEnter={() => message({ user_id: p.user_id, name: p.name })}>Send message</Button>
+          {stoppable.length > 0 && <Button focusKey={`dash:p:${p.user_id}:stop`} className="btn-chip" danger label={`Stop all of ${p.name}'s streams`} testId="dash-stop-person"
+            onEnter={() => stop({ user_id: p.user_id, name: p.name })}>Stop all of their streams</Button>}
+        </span>
+      </div>
+      {sessions.length > 0 && <div className="dash-person-streams">
+        {sessions.map((s) => <SessionRow key={s.id} s={s} message={message} stop={stop} />)}
+      </div>}
+    </div>
+  )
+}
+
+function SessionRow({ s, message, stop }: { s: DashboardSession } & Ask) {
   const title = s.title ?? 'A private title'
   const who = [s.user_name ?? 'Someone', s.profile_name && s.profile_name !== s.user_name ? s.profile_name : null].filter(Boolean).join(' · ')
   const device = s.device_label ?? (s.client === 'android_tv' ? 'TV' : s.client === 'web' ? 'Browser' : null)
   const where = s.address ? `${s.address}${s.at_home === true ? ' (home)' : s.at_home === false ? ' (away)' : ''}` : null
   const idle = s.idle_s != null && s.idle_s >= 15 ? `quiet for ${s.idle_s} s` : null
+  const screen = device ? `${who}'s ${device}` : `${who}'s screen`
   return (
-    <Focusable focusKey={`dash:s:${s.id}`} className="acct-row dash-row fx-flat" role="listitem"
-      label={`${title}, ${who}, ${MODE[s.mode]}`} data-testid="dash-session" data={{ mode: s.mode }}>
+    <div className="acct-row dash-row" role="group" aria-label={`${title}, ${who}, ${MODE[s.mode]}`} data-testid="dash-session" data-mode={s.mode}>
       <span className="dash-icon" aria-hidden="true"><Icon name={s.mode === 'handoff' ? 'external' : s.kind === 'channel' ? 'tv' : 'play'} /></span>
       <span className="acct-row-main">
         <span className="acct-row-title">
@@ -145,11 +211,17 @@ function SessionRow({ s }: { s: DashboardSession }) {
           <span className="ds-pill acct-pill dash-mode" data-mode={s.mode}>{MODE[s.mode]}</span>
           {s.at_home === false && <span className="ds-pill acct-pill" data-tone="warn">Away</span>}
         </span>
-        <span className="acct-row-meta">{[who, device, s.source_name].filter(Boolean).join(' · ')}</span>
+        <span className="acct-row-meta" data-testid="dash-service">{[serviceLine(s), device].filter(Boolean).join(' · ')}</span>
         <span className="acct-row-meta dash-delivery" data-testid="dash-delivery">{deliveryLine(s)}</span>
         <span className="acct-row-meta">{[where, `${s.mode === 'handoff' ? 'opened' : 'started'} ${ago(s.started_at)}`, idle].filter(Boolean).join(' · ')}</span>
       </span>
-    </Focusable>
+      {s.can_stop && <span className="row-actions">
+        <Button focusKey={`dash:s:${s.id}:msg`} className="btn-chip" label={`Send a message to ${screen}`} testId="dash-message-stream"
+          onEnter={() => message({ stream_id: s.id, name: screen })}>Send message</Button>
+        <Button focusKey={`dash:s:${s.id}:stop`} className="btn-chip" danger label={`Stop ${title} on ${screen}`} testId="dash-stop-stream"
+          onEnter={() => stop({ stream: s, who: screen })}>Stop stream</Button>
+      </span>}
+    </div>
   )
 }
 

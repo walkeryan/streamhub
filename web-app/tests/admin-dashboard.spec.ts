@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// The administrator's dashboard: who is watching and how each stream reaches them, how the sources are doing,
-// and the hub's recent warnings and errors. Asked for again every few seconds while it is open.
+// The administrator's dashboard: everyone and how each of their streams reaches them, how the sources are doing,
+// and the hub's recent warnings and errors. The owner's actions on it are in owner-controls.spec.ts. Asked for again every few seconds while it is open.
 const PROFILES = {
   guest: { id: 'p2', name: 'Guest', avatar: null, is_admin: false, theme_id: 'midnight', languages: ['eng', 'spa'], has_pin: false, kids: false, disclaimer_accepted_version: '1.0' },
   owner: { id: 'p1', name: 'Owner', avatar: null, is_admin: true, theme_id: 'midnight', languages: ['eng'], has_pin: false, kids: false, disclaimer_accepted_version: '1.0' },
@@ -29,7 +29,7 @@ const gets = (page: Page) => page.evaluate(() => (window as unknown as { seen: {
 test('an administrator sees who is watching, how, the sources and recent problems', async ({ page }) => {
   await enter(page, '/dashboard')
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
-  const sessions = page.getByTestId('dash-session')
+  const sessions = page.getByTestId('dash-people').getByTestId('dash-session')
   await expect(sessions).toHaveCount(3)
   const converted = sessions.filter({ hasText: 'The Long Field' })
   await expect(converted).toHaveAttribute('data-mode', 'hls')
@@ -60,12 +60,14 @@ test('it asks again while open, and is reached by keyboard', async ({ page }) =>
   await expect(page.getByTestId('dash-refresh')).toHaveAttribute('data-focused', 'true')
   await expect.poll(() => gets(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByTestId('dash-session').first()).toHaveAttribute('data-focused', 'true')
+  await expect(page.getByTestId('dash-people').locator('.fx[data-focused="true"]')).toHaveCount(1)
 })
 
 test('a quiet hub says so in each section', async ({ page }) => {
   await enter(page, '/dashboard', 'owner', true)
-  await expect(page.getByText('Nobody is watching right now')).toBeVisible()
+  await expect(page.getByTestId('dash-person')).toHaveCount(1)
+  await expect(page.getByTestId('dash-person')).toContainText('Not streaming')
+  await expect(page.getByTestId('dash-session')).toHaveCount(0)
   await expect(page.getByText('No sources connected')).toBeVisible()
   await expect(page.getByText('No warnings or errors')).toBeVisible()
 })
