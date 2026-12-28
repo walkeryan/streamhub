@@ -1813,6 +1813,7 @@ class PlayerViewModel @Inject constructor(
     private suspend fun watchFeeds() {
         var last: Long? = null
         var lastBuffered: Long? = null
+        val feedWindow = androidx.media3.common.Timeline.Window()
         var retries = 0
         var retriedChannel: String? = null
         fun recovery(left: Boolean) { if (_state.value.liveRecovery != left) _state.update { it.copy(liveRecovery = left) } }
@@ -1832,12 +1833,14 @@ class PlayerViewModel @Inject constructor(
             var w = if (failedSwitch) checkNotNull(watching) else watching?.takeIf { it.channel == d.id } ?: FeedFailover.watchChannel(d.id, now).also { last = null; lastBuffered = null }
             if (!failedSwitch && w.tried.isNotEmpty() && w.channel == d.id) feedNotice?.let { (from, to) -> feedNotice = null; flash(FeedFailover.notice(from, to)) }
             val exo = player.exoPlayer
-            val position = exo.currentPosition
+            // Measured on the stream, not on the list: see FeedFailover.onStream.
+            val slid = exo.currentTimeline.let { if (it.isEmpty) 0L else it.getWindow(exo.currentMediaItemIndex, feedWindow).positionInFirstPeriodMs }
+            val position = FeedFailover.onStream(exo.currentPosition, slid)
             val step = last?.let { position - it } ?: 0L
             last = position
             val progressing = !failedSwitch && exo.isPlaying && step in 1..MAX_FEED_STEP_MS
             // New video still coming in: the buffered position grew. A reconnecting (failed) stream is not delivering.
-            val buffered = exo.bufferedPosition
+            val buffered = FeedFailover.onStream(exo.bufferedPosition, slid)
             val grew = lastBuffered?.let { buffered > it } ?: false
             lastBuffered = buffered
             val arriving = !failedSwitch && grew && player.state.value.error == null
