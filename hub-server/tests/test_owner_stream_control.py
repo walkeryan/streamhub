@@ -17,11 +17,12 @@ import respx
 
 from app.proxy.stream_proxy import HttpSession
 from app.services.errors import Forbidden
-from app.services.inbox import MESSAGE_TTL_S, ONLINE_S, DeviceInbox
+from app.services.inbox import MESSAGE_TTL_S, ONLINE_S, STOP_TTL_S, DeviceInbox
 from app.services.playback import StreamGrant
-from app.services.streams import STOP_HOLD_S, Delivery, StreamRegistry
+from app.services.streams import DIRECT_STOP_GRACE_S, STOP_HOLD_S, Delivery, StreamRegistry
 from tests.conftest import Api
 from tests.people import Member, member, sign_in
+from tests.test_dvr_integration import dvr_harness as base_dvr_harness
 from tests.test_epg_integrity import add_source
 from tests.test_feed_failover import hls, open_shared, shared_proxy, viewer
 from tests.test_hls_admission import harness as base_harness
@@ -30,6 +31,7 @@ from tests.test_stream_sessions import ffmpeg as base_ffmpeg
 from tests.test_stream_sessions import hls_channel, resolve, segment
 
 harness = base_harness
+dvr_harness = base_dvr_harness
 ffmpeg = base_ffmpeg
 
 FILM = "http://vod.example.test/film.mkv"
@@ -221,6 +223,8 @@ async def test_a_stopped_title_is_held_for_ten_seconds_on_that_device_only(
     assert again.status_code == 200, again.text
     fresh = str(again.json()["url"]).split("/stream/", 1)[1].split("/", 1)[0]
     assert (await segment(api, fresh)).status_code == 200
+    # The notice this device never asked for was about the old stream: it must not end the new one.
+    assert (await inbox(robin))["stopped"] == []
     # The old token stays dead.
     assert (await segment(api, token)).status_code == 403
     await api.c.proxy.shutdown()
@@ -400,13 +404,66 @@ async def test_a_message_reaches_each_target_device_once(api: Api, inbox_clock: 
     assert (await inbox(robin))["messages"] == []
     assert [m["text"] for m in (await inbox(tablet))["messages"]] == ["Turn it down"]
 
-    # To everyone, the sender's own screens too; oldest first.
+    # To everyone; oldest first. The device it was sent from is not one of the screens.
     for text in ("One", "Two"):
         r = await api.post("/system/messages", json={"text": text})
-    assert r.json()["screens"] == 4
-    for device in (robin, tablet, sam, api):
+    assert r.json()["screens"] == 3
+    for device in (robin, tablet, sam):
         assert [m["text"] for m in (await inbox(device))["messages"]] == ["One", "Two"]
         assert (await inbox(device))["messages"] == []
+    assert (await inbox(api))["messages"] == []
+
+
+async def test_the_senders_own_screen_is_not_counted_and_not_shown_the_message(api: Api) -> None:
+    await inbox(api)  # the owner's Dashboard tab asks too
+    alone = await api.post("/system/messages", json={"text": "Anyone there?"})
+    assert alone.json()["screens"] == 0  # nobody else has the app open
+    owner_id = api._identity(api.headers["Authorization"].removeprefix("Bearer "))["user_id"]
+    mine = await api.post("/system/messages", json={"text": "To my other screens", "user_id": owner_id})
+    assert mine.json()["screens"] == 0
+    assert (await inbox(api))["messages"] == []
+    # Another device of the owner is a screen like any other.
+    phone = await sign_in(api, {"id": owner_id, "profile_id": api.profile_id})
+    assert [m["text"] for m in (await inbox(phone))["messages"]] == ["Anyone there?", "To my other screens"]
+    assert (await api.post("/system/messages", json={"text": "Again"})).json()["screens"] == 1
+
+
+def test_a_shared_device_does_not_give_one_users_items_to_the_next() -> None:
+    """ "Who's watching?" hands the same auth session to another user."""
+    box = DeviceInbox(clock=Clock())
+    box.collect("robin", "shared-tv")
+    box.note_stop("robin", "shared-tv", ["lib:adult:film", "tmdb:movie:9"])
+    sent = box.send("Bed time", "Owner", user_id="robin", session_id="shared-tv")
+    assert sent["screens"] == 1
+    # Sam takes the device before it asked.
+    assert box.collect("sam", "shared-tv") == {"poll_s": 10, "messages": [], "stopped": []}
+    assert box.screens(user_id="robin", session_id="shared-tv") == 0
+    # Back with Robin: both are still theirs, once.
+    got = box.collect("robin", "shared-tv")
+    assert [m["text"] for m in got["messages"]] == ["Bed time"]
+    assert [s["content_ids"] for s in got["stopped"]] == [["lib:adult:film", "tmdb:movie:9"]]
+    assert box.collect("robin", "shared-tv") == {"poll_s": 10, "messages": [], "stopped": []}
+
+
+async def test_a_message_to_a_stream_is_for_the_person_who_plays_it(api: Api) -> None:
+    robin = await member(api, "family", name="Robin")
+    admit(api, robin)
+    [session] = await sessions(api)
+    assert (await api.post("/system/messages", json={"text": "Turn it down", "stream_id": session["id"]})).is_success
+    session_id = api._identity(robin.tokens["access_token"])["session_id"]
+    # The device goes to someone else before it asked: they do not get it.
+    assert api.c.inbox.collect("someone-else", session_id)["messages"] == []
+    assert [m["text"] for m in (await inbox(robin))["messages"]] == ["Turn it down"]
+
+
+def test_a_stop_notice_is_dropped_when_the_device_starts_that_title_again() -> None:
+    box = DeviceInbox(clock=Clock())
+    box.note_stop("u", "tv", ["ch:a:1", "ch:a:1-hd"])
+    box.note_stop("u", "tv", ["ch:a:2"])
+    box.note_stop("u", "phone", ["ch:a:1"])
+    box.forget_stops("u", "tv", {"ch:a:1-hd", "ch:a:9"})
+    assert [s["content_ids"] for s in box.collect("u", "tv")["stopped"]] == [["ch:a:2"]]
+    assert [s["content_ids"] for s in box.collect("u", "phone")["stopped"]] == [["ch:a:1"]]
 
 
 async def test_a_message_waits_two_minutes_and_screens_counts_open_apps(api: Api, inbox_clock: Clock) -> None:
@@ -511,3 +568,99 @@ async def test_an_adult_title_is_stopped_without_being_named(api: Api, caplog: p
     assert "lib:shelf:private" not in logged and "A word, please" not in logged
     # Only the device that played it learns which of its titles ended.
     assert (await inbox(robin))["stopped"][0]["content_ids"] == ["lib:shelf:private"]
+
+
+# ---------------------------------------------------------------- a direct stream
+async def test_a_direct_stream_that_keeps_playing_is_listed_again(api: Api, inbox_clock: Clock) -> None:
+    """The hub serves no bytes of it: the stream only ends when its player obeys the inbox."""
+    clock = Clock()
+    api.c.streams.clock = clock
+    robin = await member(api, "family", name="Robin")
+    session_id = api._identity(robin.tokens["access_token"])["session_id"]
+    admit(api, robin, delivery=Delivery.plan("direct", source_id="shelf"))
+    [session] = await sessions(api)
+    assert (await api.post(f"/system/streams/{session['id']}/stop")).json() == {"stopped": 1}
+    assert await sessions(api) == [] and api.c.streams.active(robin.id) == []
+    # A progress report before its player could know of the stop changes nothing.
+    clock.now += DIRECT_STOP_GRACE_S - 1
+    api.c.streams.heartbeat(robin.id, session_id, "lib:shelf:film")
+    assert await sessions(api) == []
+    assert (await api.post(f"/system/streams/{session['id']}/stop")).status_code == 404
+    # Still reporting after that: it did not stop. It is listed, counted and can be stopped again.
+    clock.now += 1
+    api.c.streams.heartbeat(robin.id, session_id, "lib:shelf:film")
+    [still] = await sessions(api)
+    assert still["id"] == session["id"] and len(api.c.streams.active(robin.id)) == 1
+    assert (await api.post(f"/system/streams/{session['id']}/stop")).json() == {"stopped": 1}
+    # The notice waits for a player that does not ask (a hidden tab), and it is one notice, not two.
+    inbox_clock.now += STOP_TTL_S * 10
+    assert len((await inbox(robin))["stopped"]) == 1
+    # The player obeyed and said so: the stream is gone for good.
+    api.c.streams.release(robin.id, session_id, "lib:shelf:film")
+    clock.now += DIRECT_STOP_GRACE_S
+    api.c.streams.heartbeat(robin.id, session_id, "lib:shelf:film")
+    assert await sessions(api) == []
+
+
+async def test_a_direct_stream_started_again_is_a_new_stream(api: Api, wall: Wall) -> None:
+    robin = await member(api, "family", name="Robin")
+    direct = Delivery.plan("direct", source_id="shelf")
+    admit(api, robin, delivery=direct)
+    [session] = await sessions(api)
+    assert (await api.post(f"/system/streams/{session['id']}/stop")).json() == {"stopped": 1}
+    admit(api, robin, delivery=direct)  # the viewer's own Try again, after the hold
+    [again] = await sessions(api)
+    assert again["id"] == session["id"]
+    assert (await inbox(robin))["stopped"] == []
+
+
+def test_a_stop_notice_of_a_converted_stream_lasts_two_minutes() -> None:
+    clock = Clock()
+    box = DeviceInbox(clock=clock)
+    box.note_stop("u", "tv", ["ch:a:1"])
+    box.note_stop("u", "tv", ["lib:a:2"], direct=True)
+    clock.now += STOP_TTL_S
+    assert [s["content_ids"] for s in box.collect("u", "tv")["stopped"]] == [["lib:a:2"]]
+
+
+# ---------------------------------------------------------------- a channel with a rewind buffer
+async def buffered(proxy: Any, who: Any, profile: str = "p") -> dict[str, Any]:
+    leased: dict[str, Any] = await proxy.buffer_lease(
+        "source:https://fixture.invalid/live:none",
+        profile,
+        "https://fixture.invalid/live",
+        {},
+        source_id="source",
+        max_connections=1,
+        generation=proxy.generation,
+        viewer=who,
+    )
+    return leased
+
+
+async def test_stop_viewer_ends_a_buffered_channel_only_this_device_watches(dvr_harness) -> None:
+    proxy, manager, _, processes, _, _ = dvr_harness
+    await buffered(proxy, viewer())
+    assert proxy._source_use("source") == 1 and manager.leases
+    # Another channel, another device: nothing of theirs.
+    assert await proxy.stop_viewer("p", "tv", "ch:games:south") == 0
+    assert await proxy.stop_viewer("p", "phone", "ch:games:north") == 0
+    assert not processes[0].stopped
+    # The stopped player cannot give its lease back (its token is refused), so the stop takes it.
+    assert await proxy.stop_viewer("p", "tv", "ch:games:north") == 1
+    assert processes[0].stopped and manager.key is None and not manager.leases
+    assert proxy._source_use("source") == 0
+    await proxy.shutdown()
+
+
+async def test_stop_viewer_leaves_a_buffer_someone_else_uses(dvr_harness) -> None:
+    proxy, manager, _, processes, _, _ = dvr_harness
+    await buffered(proxy, viewer())
+    theirs = await buffered(proxy, viewer("q", "living-room"), "q")
+    assert await proxy.stop_viewer("p", "tv", "ch:games:north") == 0
+    assert not processes[0].stopped and list(manager.leases) == [theirs["lease_id"]]
+    # The same profile on another device: its lease cannot be told from this device's, so both stay.
+    await buffered(proxy, viewer("q", "bedroom"), "q")
+    assert await proxy.stop_viewer("q", "bedroom", "ch:games:north") == 0
+    assert not processes[0].stopped and len(manager.leases) == 2
+    await proxy.shutdown()

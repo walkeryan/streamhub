@@ -389,6 +389,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     sports_facts = SportsFacts(http_factory, enabled=settings.sports_facts_enabled, art=matchup_art)
     public_address = PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address")))
     inbox = DeviceInbox()
+    # A title started again on a device: a stop notice still waiting there is for the stream before it.
+    streams.on_start.append(inbox.forget_stops)
     dashboard = AdminDashboard(
         db,
         streams,

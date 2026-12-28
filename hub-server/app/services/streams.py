@@ -59,6 +59,9 @@ STOP_HOLD_S = 10.0
 # How long a stop is remembered: as long as a stream token lives (the container sets it from the settings).
 STOPPED_KEEP_S = 6 * 3600.0
 OWNER_STOPPED = "The owner stopped this stream."
+# A direct stream the owner stopped is not listed for this long: its player learns of the stop from
+# its inbox, within about ten seconds. A progress report after that means it still plays.
+DIRECT_STOP_GRACE_S = 20.0
 VALID_TTL_S = 3.0
 GUARD_INTERVAL_S = 1.0
 MAX_VALID = 4096
@@ -269,6 +272,8 @@ class StreamRecord:
     # (``note_address``), when the router recorded them.
     address: str | None = None
     home: bool | None = None
+    # When the owner stopped it, for a stream the hub cannot cut (``StreamRegistry.stop``).
+    stopping: float | None = None
 
     @property
     def key(self) -> Key:
@@ -296,13 +301,18 @@ class StreamRegistry:
         self.external: list[Callable[[str], list[StreamRecord]]] = []
         # Told the content ref of every stream resolved (background analysis gives way to it).
         self.on_admit: list[Callable[[str], None]] = []
+        # Told the user, the device and the ids of every stream resolved: a stop notice that
+        # device has not taken yet is about the stream before it (``DeviceInbox.forget_stops``).
+        self.on_start: list[Callable[[str, str, set[str]], None]] = []
         # Sources seen to be IPTV, so a grant that comes back after its record was forgotten is
         # counted as IPTV again (``touch``).
         self._iptv_sources: set[str] = set()
         self._handoffs: deque[Handoff] = deque(maxlen=MAX_HANDOFFS)
 
     def _live(self, record: StreamRecord, now: float) -> bool:
-        return not record.replaced and (now - record.started < RECENT_S or now - record.seen < RECENT_S)
+        if record.replaced or record.stopping is not None:
+            return False
+        return now - record.started < RECENT_S or now - record.seen < RECENT_S
 
     def _prune(self, now: float) -> None:
         if len(self._records) > 256:
@@ -448,6 +458,11 @@ class StreamRegistry:
                 listener(ref)
             except Exception:  # a listener never fails a playback
                 pass
+        for started in list(self.on_start):
+            try:
+                started(user_id, session_id, {ref, *record.aliases})
+            except Exception:  # nor does this one
+                pass
         if limit and slots == 1:
             # What this device was playing before gives way, oldest first.
             here = [r for r in others if r.session_id == session_id and r.key in self._records]
@@ -496,7 +511,7 @@ class StreamRegistry:
             self._records[key] = record
         if record.delivery is None:
             record.delivery = Delivery.of_grant(grant)
-        record.replaced, record.seen = False, now
+        record.replaced, record.stopping, record.seen = False, None, now
         return None
 
     def is_iptv(self, grant: Any) -> bool:
@@ -513,6 +528,11 @@ class StreamRegistry:
         """A player reported progress: its stream is alive even when no bytes pass through this server."""
         now = self.clock()
         for record in self._named(user_id, session_id, ref):
+            if record.stopping is not None:
+                if now - record.stopping < DIRECT_STOP_GRACE_S:
+                    continue  # its player has not had the time to learn of the stop yet
+                # It did not obey: it still plays, so it is listed again and can be stopped again.
+                record.stopping = None
             if not record.replaced:
                 record.seen = now
 
@@ -521,18 +541,26 @@ class StreamRegistry:
         for record in self._named(user_id, session_id, ref):
             self._records.pop(record.key, None)
 
-    def stop(self, record: StreamRecord) -> None:
+    def stop(self, record: StreamRecord) -> bool:
         """The owner stopped this one stream: it no longer counts, and its tokens stop being served.
 
         Kept in memory only, so a restart forgets it. Not a ban: a stream started after the stop
         (and after ``STOP_HOLD_S``) plays.
+
+        True for a direct stream. The hub serves no bytes of it, so it only ends when its player
+        obeys. Its record is kept, unlisted: if the player still reports progress after
+        ``DIRECT_STOP_GRACE_S`` the stream is listed again (``heartbeat``).
         """
         at = int(self.wall() * 1000)
         oldest = at - int(self.stopped_keep_s * 1000)
         self._stopped = {key: when for key, when in self._stopped.items() if when >= oldest}
         for ref in (record.ref, *record.aliases):
             self._stopped[(record.user_id, record.session_id, ref)] = at
+        if record.delivery is None or record.delivery.mode == "direct":
+            record.stopping = self.clock()
+            return True
         self._records.pop(record.key, None)
+        return False
 
     def _stopped_at(self, user_id: str, session_id: str, ref: str) -> int | None:
         at = self._stopped.get((user_id, session_id, ref))

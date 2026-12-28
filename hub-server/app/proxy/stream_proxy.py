@@ -1526,10 +1526,15 @@ class StreamProxy:
         or a live buffer still uses keeps its source connection (``release_replaced``); this device's
         requests for it are turned away by its grant check. A film passed through as it is, a paused
         one too, is closed here. Nobody else's stream ends and playback is not paused for anyone.
+
+        A channel with a rewind buffer that only this device watches is ended too. Its player holds
+        a buffer lease, and it cannot give the lease back: its token is refused from now on. Left
+        alone, the lease would keep the source connection for another 90 seconds.
         """
         if not session_id:
             return 0
-        stopped = await self.release_replaced(profile_id, session_id, ref, include_vod=True)
+        stopped = await self._stop_own_buffer(profile_id, session_id, ref)
+        stopped += await self.release_replaced(profile_id, session_id, ref, include_vod=True)
         for sess in list(self._http):
             viewer = sess.viewer
             if viewer is None or (viewer.profile_id, viewer.session_id, viewer.ref) != (profile_id, session_id, ref):
@@ -1541,6 +1546,39 @@ class StreamProxy:
             except Exception:
                 continue  # not confirmed closed: the grant check still cuts it within a second
             stopped += 1
+        return stopped
+
+    async def _stop_own_buffer(self, profile_id: str, session_id: str, ref: str) -> int:
+        """Take this device's buffer leases on ``ref`` away; end the sessions nobody else uses; how many ended."""
+        me = (profile_id, session_id)
+        stopped = 0
+        async with self._hls_lock:
+            now = self._clock()
+            reserved = {key for lease in self._pairs.values() for key in lease.members}
+            for key, sess in list(self._hls.items()):
+                state = self.buffer_state(key)
+                if state.key != key or key in self._kept or key in reserved:
+                    continue
+                entry = sess.watchers.get(me)
+                if entry is None or entry[0] != ref:
+                    continue
+                # Anyone else who asked for the playlist within the idle window is still watching.
+                others = [who for who, (_, seen) in sess.watchers.items() if who != me and now - seen <= HLS_IDLE_S]
+                if not any(who[0] == profile_id for who in others):
+                    # A lease names a profile, not a device. No other device of this profile watches,
+                    # so this profile's leases are this device's.
+                    for lease, held in list(state.leases.items()):
+                        if held.profile == profile_id:
+                            del state.leases[lease]
+                            state.tuned_at.pop(lease, None)
+                if others or state.held(key):
+                    continue  # someone else still watches or holds a lease: the buffer is theirs
+                try:
+                    await self._stop_hls(key, expected=sess)
+                except Exception:
+                    continue  # not confirmed stopped: it keeps its slot, as any failed stop does
+                self._forget_pin(sess)
+                stopped += 1
         return stopped
 
     async def _close_shared(self, key: str, up: SharedUpstream) -> bool:

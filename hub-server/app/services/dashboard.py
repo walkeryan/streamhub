@@ -270,9 +270,10 @@ class AdminDashboard:
 
     async def _stop(self, record: StreamRecord) -> None:
         """End one stream: its tokens die first, then its player is told, then its source connection goes."""
-        self._streams.stop(record)
+        direct = self._streams.stop(record)
         if self._inbox is not None:
-            self._inbox.note_stop(record.user_id, record.session_id, [record.ref, *sorted(record.aliases)])
+            ids = [record.ref, *sorted(record.aliases)]
+            self._inbox.note_stop(record.user_id, record.session_id, ids, direct=direct)
         if self._proxy is not None:
             await self._proxy.stop_viewer(record.profile_id, record.session_id, record.ref)
 
@@ -302,21 +303,33 @@ class AdminDashboard:
         return len(records)
 
     async def send_message(
-        self, sender_profile_id: str, text: str, user_id: str | None = None, stream_id: str | None = None
+        self,
+        sender_profile_id: str,
+        text: str,
+        user_id: str | None = None,
+        stream_id: str | None = None,
+        *,
+        sender_session_id: str | None = None,
     ) -> dict[str, Any]:
-        """Put a short message on one screen (``stream_id``), on a user's screens, or on everyone's."""
+        """Put a short message on one screen (``stream_id``), on a user's screens, or on everyone's.
+
+        The device it is sent from is not one of the screens.
+        """
         session_id: str | None = None
         if stream_id is not None:
             record = self.find_stream(stream_id)
             if record is None:
                 raise NotFound("That stream has already ended.", code="stream_not_found")
-            session_id = record.session_id
+            # For the person who plays it, not for whoever has that device next.
+            session_id, user_id = record.session_id, record.user_id
         elif user_id is not None:
             await self._require_user(user_id)
         async with self._db.session() as s:
             sender = await s.get(Profile, sender_profile_id)
             from_name = sender.name if sender is not None else None
-        sent: dict[str, Any] = self._inbox.send(text, from_name, user_id=user_id, session_id=session_id)
+        sent: dict[str, Any] = self._inbox.send(
+            text, from_name, user_id=user_id, session_id=session_id, sender_session_id=sender_session_id
+        )
         return {"id": sent["id"], "expires_at": sent["expires_at"], "screens": sent["screens"]}
 
     def _source_health(self, row: Source, runs: dict[tuple[str, str], list[SyncRun]]) -> dict[str, Any]:

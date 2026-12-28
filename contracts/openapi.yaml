@@ -2037,7 +2037,7 @@ components:
         stopped: {type: integer, description: "how many streams were stopped"}
     OwnerMessageRequest:
       type: object
-      description: "A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream; with neither, to everyone. Both set is 422."
+      description: "A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream, while that user is the one on it; with neither, to everyone. The device it is sent from never gets it. Both set is 422."
       required: [text]
       properties:
         text: {type: string, minLength: 1, maxLength: 200, description: "trimmed first; 1 to 200 characters after that"}
@@ -2049,7 +2049,7 @@ components:
       properties:
         id: {type: string}
         expires_at: {type: string, format: date-time, description: "120 seconds after it was sent"}
-        screens: {type: integer, description: "target devices that asked GET /inbox in the last 30 seconds; 0 means nobody has the app open right now"}
+        screens: {type: integer, description: "target devices that asked GET /inbox in the last 30 seconds, the sender's own device not counted; 0 means nobody else has the app open right now"}
     InboxMessage:
       type: object
       required: [id, text, sent_at]
@@ -2070,7 +2070,7 @@ components:
       properties:
         poll_s: {type: integer, description: "ask again after this many seconds (10)"}
         messages: { type: array, items: { $ref: '#/components/schemas/InboxMessage' }, description: oldest first }
-        stopped: { type: array, items: { $ref: '#/components/schemas/InboxStop' }, description: "streams of this device the owner stopped in the last 120 seconds" }
+        stopped: { type: array, items: { $ref: '#/components/schemas/InboxStop' }, description: "streams this user played on this device that the owner stopped and this device was not told of yet" }
     DashboardSyncRun:
       type: object
       required: [consecutive_failures]
@@ -4081,13 +4081,17 @@ paths:
       summary: Stop one stream (system.manage)
       description: >-
         Ends the one stream behind a dashboard row and frees its source connection, unless another viewer,
-        a recording, a watch room, a multiview pair or a live buffer still uses it. Not a ban: the viewer may
+        a recording, a watch room, a multiview pair or a live buffer still uses it. A live buffer only the
+        stopped device watches is ended with it. Not a ban: the viewer may
         start it again. Stream tokens of that stream issued before the stop answer 403 stream_stopped on every
         media request for as long as they live; a body already flowing is cut within about a second.
         POST /playback/resolve for the same title on the same device answers 403 stream_stopped for 10
-        seconds, so a player's own retry does not start it again. The device is also told through GET /inbox
+        seconds, so a player's own retry does not start it again; a watch room's join and descriptor answer
+        the same, and after it give the member a new stream token. The device is also told through GET /inbox
         (stopped), which is the only signal for a direct stream: the server serves no bytes of it, so its
-        player must stop itself. Kept in memory: a restart forgets the stop. Nobody else's stream ends and
+        player must stop itself. A direct stream leaves the dashboard at once; if its player still reports
+        progress 20 seconds later it did not stop, and it is listed again and can be stopped again.
+        Kept in memory: a restart forgets the stop. Nobody else's stream ends and
         playback is not paused.
       parameters:
         - { name: stream_id, in: path, required: true, schema: {type: string}, description: DashboardSession.id }
@@ -4120,8 +4124,10 @@ paths:
       summary: What the owner sent to this device since it last asked
       description: >-
         For any signed-in device. Each item is given once per signed-in device (auth session), then never
-        again. messages are kept 120 seconds after they were sent; stopped lists the streams of this device
-        the owner stopped in the last 120 seconds, by the ids its player knows them by. Clients ask every
+        again, and only to the user it was meant for (a shared device keeps its session when it changes
+        hands). messages are kept 120 seconds after they were sent. stopped lists the streams of this device
+        the owner stopped, by the ids its player knows them by: kept 120 seconds, or up to 6 hours for a
+        direct stream, and dropped when the device starts that title again. Clients ask every
         poll_s seconds while the app is on screen. On a stop the player shows "The owner stopped this
         stream", stops, and does not retry or switch feed by itself. Sent Cache-Control private, no-store.
       responses:

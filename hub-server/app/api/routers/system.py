@@ -130,7 +130,9 @@ async def stop_user_streams(user_id: str, c: C, p: Admin) -> dict[str, int]:
 @router.post("/system/messages", response_model=S.OwnerMessageResult, tags=["system"])
 async def send_message(body: S.OwnerMessageRequest, c: C, p: Admin) -> dict[str, Any]:
     """Show a short message on one user's screens, on the screen that plays one stream, or on every screen."""
-    return await c.dashboard.send_message(p.profile_id, body.text, body.user_id, body.stream_id)
+    return await c.dashboard.send_message(
+        p.profile_id, body.text, body.user_id, body.stream_id, sender_session_id=p.session_id
+    )
 
 
 @router.get("/inbox", response_model=S.Inbox, tags=["system"])

@@ -5,12 +5,14 @@ The rig of ``test_api_rooms`` and the stubbed ffmpeg and panel of ``test_room_up
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
 
 from app.infra.models import Progress
 from app.services import rooms as R
+from app.services.streams import STOP_HOLD_S
 from tests import test_api_rooms, test_room_upstream
 from tests.test_api_rooms import FILM_URL, Rig, closed_with, recv
 from tests.test_room_upstream import Ffmpeg, limit, use, wait_for
@@ -39,6 +41,31 @@ def watched(rig: Rig, profile_id: str, position_ms: int) -> None:
 
 
 # ---------------------------------------------------------------------- the descriptor
+def test_an_owner_stop_is_not_a_ban_in_a_room(rig: Rig, ffmpeg: Ffmpeg, panel: Panel) -> None:
+    """The room remembers each member's playlist URL. After a stop that one is dead for good."""
+    limit(rig)
+    code = rig.room()["code"]
+    joined = rig.join(code)
+    first = joined["descriptor"]
+    assert descriptor(rig, code, joined["member_token"]).json()["url"] == first["url"]
+    [session] = rig.req("GET", "/system/dashboard").json()["sessions"]
+    assert rig.req("POST", f"/system/streams/{session['id']}/stop").json() == {"stopped": 1}
+    assert rig.client.get(first["url"]).json()["code"] == "stream_stopped"
+    # The member's own retry is held for ten seconds, as outside a room.
+    held = descriptor(rig, code, joined["member_token"])
+    assert held.status_code == 403 and held.json()["code"] == "stream_stopped", held.text
+    ahead = STOP_HOLD_S
+    rig.c.streams.wall = lambda: time.time() + ahead
+    # After that "Try again" gets a new token, not the stopped one.
+    again = descriptor(rig, code, joined["member_token"])
+    assert again.status_code == 200, again.text
+    assert again.json()["url"] != first["url"]
+    assert rig.client.get(again.json()["url"]).status_code == 200
+    assert rig.client.get(first["url"]).status_code == 403
+    # And it is the one the room remembers from now on.
+    assert descriptor(rig, code, joined["member_token"]).json()["url"] == again.json()["url"]
+
+
 def test_descriptor_of_a_shared_stream_is_the_same_url_at_the_current_epoch(
     rig: Rig, ffmpeg: Ffmpeg, panel: Panel
 ) -> None:
