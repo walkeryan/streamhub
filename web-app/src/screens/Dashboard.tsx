@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api, unwrap } from '../api/client'
@@ -90,8 +90,16 @@ export function Dashboard() {
   useRestoreFocus(!!snapshot.data || !!snapshot.error, 'dash:refresh')
   const [message, setMessage] = useState<MessageTarget | null>(null)
   const [stop, setStop] = useState<StopTarget | null>(null)
-  // After an action the page asks again at once. A stopped stream's row is gone: the cursor goes to Refresh.
-  const acted = () => void snapshot.refetch().then(() => { if (!doesFocusableExist(getCurrentFocusKey())) void setFocus('dash:refresh') })
+  // After an action the page asks again at once.
+  const acted = () => void snapshot.refetch()
+  // A row can go while the cursor is on one of its buttons: its stream was stopped, or it ended by itself.
+  // The cursor then goes to Refresh. Without this nothing has focus, and the arrow keys and a TV remote are dead.
+  // This runs after the page has drawn the new answer, so the row is really gone when it looks.
+  const drawn = snapshot.data
+  useEffect(() => {
+    const key = getCurrentFocusKey()
+    if (drawn && key?.startsWith('dash:') && !doesFocusableExist(key)) setFocus('dash:refresh')
+  }, [drawn])
   if (known && !allowed) return <Navigate to="/" replace />
   const data = snapshot.data
   const streams = data?.sessions.filter((s) => s.mode !== 'handoff') ?? []
@@ -139,9 +147,25 @@ function DashboardSkeleton() {
 
 type Ask = { message: (t: MessageTarget) => void; stop: (t: StopTarget) => void }
 
-/** Everyone, people who stream first (the longest-running stream at the top), then the rest by name as the server lists them. */
-export function peopleInOrder(people: DashboardPerson[], sessions: DashboardSession[]): Array<{ person: DashboardPerson; sessions: DashboardSession[] }> {
-  const rows = people.map((person) => ({ person, sessions: sessions.filter((s) => s.user_id === person.user_id) }))
+type PersonGroup = { person: DashboardPerson; sessions: DashboardSession[]; gone?: boolean }
+
+/**
+ * Everyone, people who stream first (the longest-running stream at the top), then the rest by name as the server
+ * lists them. A stream of a user who is not in the list (deleted a moment ago) still gets a row of its own
+ * (`gone`), so every stream that is counted is also shown and can be stopped.
+ */
+export function peopleInOrder(people: DashboardPerson[], sessions: DashboardSession[]): PersonGroup[] {
+  const rows: PersonGroup[] = people.map((person) => ({ person, sessions: sessions.filter((s) => s.user_id === person.user_id) }))
+  const known = new Set(people.map((p) => p.user_id))
+  for (const s of sessions) {
+    if (known.has(s.user_id)) continue
+    known.add(s.user_id)
+    rows.push({
+      person: { user_id: s.user_id, name: s.user_name ?? 'Someone', profile_id: null, status: 'active', last_seen_at: null, screens_open: 0 },
+      sessions: sessions.filter((x) => x.user_id === s.user_id),
+      gone: true,
+    })
+  }
   const since = (r: (typeof rows)[number]) => Math.min(...r.sessions.filter((s) => s.mode !== 'handoff').map((s) => Date.parse(s.started_at)))
   // Array.sort is stable: people who do not stream keep the server's order.
   return rows.sort((a, b) => {
@@ -157,16 +181,17 @@ function People({ data, message, stop }: { data: AdminDashboard } & Ask) {
       {rows.length === 0
         ? <Empty compact icon="play" title="Nobody here yet" hint="Everyone with an account shows here, with what they are streaming now." />
         : <FocusGroup focusKey="dash:people" className="acct-list" role="list" label="People">
-          {rows.map((r) => <PersonRow key={r.person.user_id} person={r.person} sessions={r.sessions} message={message} stop={stop} />)}
+          {rows.map((r) => <PersonRow key={r.person.user_id} person={r.person} sessions={r.sessions} gone={r.gone} message={message} stop={stop} />)}
         </FocusGroup>}
     </Section>
   )
 }
 
-function PersonRow({ person: p, sessions, message, stop }: { person: DashboardPerson; sessions: DashboardSession[] } & Ask) {
+function PersonRow({ person: p, sessions, gone, message, stop }: { person: DashboardPerson; sessions: DashboardSession[]; gone?: boolean } & Ask) {
   const streams = sessions.filter((s) => s.mode !== 'handoff')
   const stoppable = streams.filter((s) => s.can_stop)
-  const seen = p.screens_open > 0 ? `App open on ${p.screens_open} screen${p.screens_open === 1 ? '' : 's'}`
+  // No account behind this row any more: there is nobody to message. Each stream keeps its own Stop button.
+  const seen = gone ? 'No longer has an account' : p.screens_open > 0 ? `App open on ${p.screens_open} screen${p.screens_open === 1 ? '' : 's'}`
     : p.last_seen_at ? `Last seen ${ago(p.last_seen_at)}` : 'Never seen'
   const count = streams.length > 1 ? `${streams.length} streams` : null
   return (
@@ -181,12 +206,12 @@ function PersonRow({ person: p, sessions, message, stop }: { person: DashboardPe
           </span>
           <span className="acct-row-meta" data-testid="dash-person-seen">{[count, seen].filter(Boolean).join(' · ')}</span>
         </span>
-        <span className="row-actions">
+        {!gone && <span className="row-actions">
           <Button focusKey={`dash:p:${p.user_id}:msg`} className="btn-chip" label={`Send a message to ${p.name}`} testId="dash-message-person"
             onEnter={() => message({ user_id: p.user_id, name: p.name })}>Send message</Button>
           {stoppable.length > 0 && <Button focusKey={`dash:p:${p.user_id}:stop`} className="btn-chip" danger label={`Stop all of ${p.name}'s streams`} testId="dash-stop-person"
             onEnter={() => stop({ user_id: p.user_id, name: p.name })}>Stop all of their streams</Button>}
-        </span>
+        </span>}
       </div>
       {sessions.length > 0 && <div className="dash-person-streams">
         {sessions.map((s) => <SessionRow key={s.id} s={s} message={message} stop={stop} />)}

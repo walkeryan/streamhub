@@ -180,6 +180,75 @@ test('someone without system.manage does not get the page or its actions', async
   expect(refused).toEqual([403, 403, 403])
 })
 
+test('with the keyboard: after a stop the cursor is not lost, it goes to Refresh', async ({ page }) => {
+  await dashboard(page)
+  const stop = person(page, 'Owner').getByTestId('dash-stop-stream')
+  await expect(page.getByTestId('dash-refresh')).toHaveAttribute('data-focused', 'true')
+  // Refresh -> the owner's row -> their stream's row -> its Stop button.
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight']) await page.keyboard.press(key)
+  await expect(stop).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Stop this stream?' })).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByTestId('owner-stop-confirm')).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Stopped 1 stream.', { exact: true })).toBeVisible()
+  await expect(stop).toHaveCount(0)
+  // The button the cursor was on is gone with its row. The remote must still work.
+  await expect(page.getByTestId('dash-refresh')).toHaveAttribute('data-focused', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.locator('[data-testid="dash-people"] .fx[data-focused="true"]')).toHaveCount(1)
+})
+
+test('a stream of someone who is no longer in the list is still shown and can be stopped', async ({ page }) => {
+  // The owner deleted the user a moment ago; their stream is still counted.
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const response = await original(input, init)
+      const request = new Request(input, init)
+      if (request.method !== 'GET' || !new URL(request.url).pathname.endsWith('/system/dashboard') || !response.ok) return response
+      const body = await response.json()
+      body.people = body.people.filter((p: { user_id: string }) => p.user_id !== 'u2')
+      return Response.json(body)
+    }
+  })
+  await dashboard(page)
+  await expect(page.getByTestId('dash-totals')).toContainText('Watching2')
+  await expect(page.getByTestId('dash-person')).toHaveCount(6)
+  const guest = person(page, 'Guest')
+  await expect(guest).toHaveAttribute('data-streaming', 'true')
+  await expect(guest.getByTestId('dash-person-seen')).toHaveText('No longer has an account')
+  await expect(guest.getByTestId('dash-session')).toContainText('BBC One HD')
+  // Nobody to message and no user to stop by id: the stream's own button does it.
+  await expect(guest.getByTestId('dash-message-person')).toHaveCount(0)
+  await expect(guest.getByTestId('dash-stop-person')).toHaveCount(0)
+  await guest.getByTestId('dash-stop-stream').click()
+  await page.getByTestId('owner-stop-confirm').click()
+  await expect(page.getByText('Stopped 1 stream.', { exact: true })).toBeVisible()
+  expect((await seen(page)).posts).toEqual([{ path: '/system/streams/b2c3d4e5f6071829/stop', body: null }])
+})
+
+test('inside the TV app the page does not ask the inbox: the app asks, and each item is given once', async ({ page }) => {
+  const asked: string[] = []
+  page.on('request', (r) => { if (new URL(r.url()).pathname.endsWith('/api/v1/inbox')) asked.push(r.url()) })
+  await page.addInitScript((inbox) => {
+    sessionStorage.setItem('mock.inbox', inbox)
+    ;(window as unknown as { StreamHubTV: unknown }).StreamHubTV = {
+      play: () => false, signedOut: () => {}, deliverToken: () => {},
+      capabilities: () => JSON.stringify({ bridge: 1, shell: '1.2.0', native_playback: true }),
+    }
+  }, JSON.stringify({ messages: [{ id: 'm1', text: 'For the TV app', from_name: 'Owner', sent_at: new Date().toISOString() }] }))
+  await signIn(page)
+  await expect(page.locator('html')).toHaveAttribute('data-shell', 'android-tv')
+  // Long enough for the first ask, which a browser makes at once.
+  await page.waitForTimeout(1500)
+  expect(asked).toEqual([])
+  await expect(page.getByTestId('owner-message')).toHaveCount(0)
+  // The item is still waiting on the server for the app.
+  expect(await page.evaluate(() => sessionStorage.getItem('mock.inbox'))).not.toBeNull()
+})
+
 const message = (text: string) => JSON.stringify({ messages: [{ id: 'm1', text, from_name: 'Owner', sent_at: new Date().toISOString() }] })
 
 test('a message from the owner shows once at the top and takes no focus', async ({ page }) => {

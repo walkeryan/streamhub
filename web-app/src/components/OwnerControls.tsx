@@ -83,7 +83,7 @@ export function ConfirmStop({ target, onClose, onDone }: { target: StopTarget | 
     <Modal open onClose={onClose} title={heading} firstFocusKey="owner-stop:cancel" testId="owner-stop-dialog">
       {'stream' in target && <p className="acct-note">{target.stream.title ?? 'A private title'} · {target.who}</p>}
       <p className="acct-note">They can start it again. This is not a ban.</p>
-      {one ? one.mode === 'direct' && <p className="acct-note">This one plays straight from its source. The server asks the player to stop.</p>
+      {one ? one.mode === 'direct' && <p className="acct-note">This one plays straight from its source. The server asks the player to stop. If it keeps playing, it shows here again after a short time.</p>
         : <p className="acct-note">A stream that plays straight from its source stops when its player hears of it. Titles opened in another app are not stopped.</p>}
       <div className="acct-actions">
         <Button focusKey="owner-stop:cancel" disabled={busy} onEnter={onClose}>Cancel</Button>
