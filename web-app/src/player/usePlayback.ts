@@ -450,7 +450,7 @@ export function usePlayback(pictureRef: RefObject<HTMLVideoElement | null>, req:
           setState('error')
           // A room's refusals (the room ended, it is full) are the server's own words.
           setError((descriptorSource.current && e.code?.startsWith('room_')) || (recording && e.message) ? e.message : e.code === 'canvas_unavailable' ? e.message : e.code === 'audio_selection_required' ? 'Choose an audio language and source from title details before playing.' : e.code === 'playback_paused' || e.code === 'playback_stopped'
-            ? 'Playback was stopped by an administrator. Once playback is resumed, choose Try again to start a new stream.'
+            ? 'Playback was stopped by an administrator. Choose Try again to start a new stream.'
             : e.code === 'playback_reload_required'
             ? 'Playback controls have been updated. Reload Streamhub before trying again.'
             : e.code === 'remote_access_denied'

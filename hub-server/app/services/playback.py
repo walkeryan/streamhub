@@ -307,6 +307,11 @@ class StreamTokens:
     def revoke_all(self) -> None:
         self._generation = secrets.token_hex(16)
 
+    @property
+    def generation(self) -> str:
+        """What tokens are issued under now; stored so a restart keeps it (``use_generation``)."""
+        return self._generation
+
     def use_generation(self, generation: str) -> None:
         """Adopt the stored generation, so tokens issued before a restart still play after it."""
         self._generation = generation
@@ -359,6 +364,12 @@ class StreamTokens:
                 "generation": self._generation,
             }
         )
+
+    def stopped(self, token: str) -> bool:
+        """A token of ours, still in date, that ``verify`` turns away only because "Stop all streams"
+        ended its generation (``revoke_all``). Its player is told so, and asks for playback again."""
+        d = self._crypto.try_decrypt_json(token, ttl=self.ttl_s)
+        return isinstance(d, dict) and "generation" in d and d["generation"] != self._generation
 
     def verify(self, token: str) -> StreamGrant | None:
         d = self._crypto.try_decrypt_json(token, ttl=self.ttl_s)

@@ -18,7 +18,6 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, at_home, bitrate_cap, client_ip, require_reachable
 from app.api.streaming import OwnedStreamingResponse, byte_range, file_range
-from app.container import adopt_playback_epochs
 from app.domain.ports import ImageAuthProvider
 from app.infra.image_fit import LIGHT_BYTES, fit
 from app.proxy.canvas import packed_audio
@@ -40,7 +39,6 @@ router = APIRouter()
 
 @router.post("/playback/resolve", response_model=S.PlaybackDescriptor, tags=["playback"])
 async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict[str, Any]:
-    c.proxy.ensure_running()
     if body.multiview or body.companion_id:
         raise Conflict("Use atomic two-pane admission.", code="multiview_atomic_required")
     if body.client == "web":
@@ -149,7 +147,6 @@ async def alternates(
 
 @router.post("/playback/multiview", response_model=S.MultiviewDescriptor, tags=["playback"])
 async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
-    c.proxy.ensure_running()
     generation = c.proxy.generation
     if body.recovery_generation != c.proxy.recovery_epoch:
         raise Forbidden("Start multiview again manually.", code="playback_stopped")
@@ -158,11 +155,6 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")
     if body.panes[0].id == body.panes[1].id:
         raise Conflict("Choose two different channels.", code="multiview_same_channel")
-    # A second channel added beside the one being watched: that channel's own stream on this device gives
-    # its connection back first, or the pair would be turned away as source_busy by what it replaces.
-    # Only this device's own stream is touched, so nothing here needs authorizing.
-    for pane in body.panes:
-        await c.proxy.release_replaced(p.profile_id, p.session_id, pane.id)
     descriptors = []
     grants = []
     members = {}
@@ -197,6 +189,15 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
         grant.audio_preferred = desc["preferred_audio_languages"]
         descriptors.append(desc)
         grants.append(grant)
+    # A second channel added beside the one being watched: every live stream this device has gives its
+    # connection back first. The channel being watched would turn the pair away as source_busy, and
+    # one the viewer zapped away from a moment ago (it is cleared only after a minute) would count
+    # against the source's limit as multiview_capacity. The pair takes their place on this device.
+    # Only this device's own streams are touched, so nothing here needs authorizing. Done here, after
+    # both panes resolved, with nothing awaited before the reservation takes the lock: the old
+    # player's token still plays, and one playlist request of its in between would bring the channel
+    # back and turn the pair away.
+    await c.proxy.release_replaced(p.profile_id, p.session_id, None)
     lease_id = await c.proxy.reserve_pair(p.profile_id, p.session_id, members, generation=generation)
     try:
         for desc, grant in zip(descriptors, grants, strict=True):
@@ -215,8 +216,10 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
             desc["buffer_available"] = False
         c.proxy.ensure_running(generation)
         return {"lease_id": lease_id, "expires_in_seconds": 60, "panes": descriptors}
-    except BaseException:
-        await asyncio.shield(c.proxy.release_pair(lease_id, p.profile_id, p.session_id))
+    except BaseException as exc:
+        await asyncio.shield(
+            c.proxy.release_pair(lease_id, p.profile_id, p.session_id, reason=_reason(exc, "admission"))
+        )
         raise
 
 
@@ -323,7 +326,6 @@ async def buffer_release(body: S.BufferViewerRequest, c: C, p: P) -> Response:
 
 @router.get("/playback/generation", tags=["playback"])
 async def playback_generation(c: C, p: P) -> dict[str, str]:
-    c.proxy.ensure_running()
     return {"generation": c.proxy.recovery_epoch}
 
 
@@ -334,25 +336,38 @@ async def recovery_status(c: C, p: Admin) -> dict[str, Any]:
 
 @router.post("/playback/recovery/stop", tags=["playback"])
 async def recovery_stop(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[str, Any]:
+    """Stop all streams: end every current stream and free its source connection and stream slot.
+
+    Nothing is paused: playback can be started again at once. What makes the stop real is that every
+    stream token issued before it is dead and every start that was on its way is refused, so a
+    stuck stream cannot carry on; a viewer who is still there asks for playback again.
+    """
     async with c.proxy.recovery_lock:
-        c.proxy.pause()
+        # These three with nothing awaited between them: from the first await on, playback is asked
+        # for again, and what is let in then must be neither stopped nor refused.
+        c.proxy.interrupt()
         c.tokens.revoke_all()
-        # Persist before stopping: a restart must not silently resume playback, or let old tokens play again.
-        await adopt_playback_epochs(c, renew=True)
-        await c.app_settings.set_recovery_paused(True)
-        return await c.proxy.stop_owned()
+        # The streams being stopped no longer count against anyone's stream limit either.
+        c.streams.clear_served()
+        # Stored before stopping: a restart must not let the old tokens play again. The values are
+        # the ones already in use, so a token or an epoch handed out meanwhile stays good.
+        await c.app_settings.store_playback_epochs(c.tokens.generation, c.proxy.recovery_epoch)
+        result = await c.proxy.stop_owned()
+        log.info(
+            "stop all streams",
+            extra={
+                "stopped": result["stopped"],
+                "failed": result["failed"],
+                "cleanup_failed": result["cleanup_failed"],
+            },
+        )
+        return result
 
 
 @router.post("/playback/recovery/resume", tags=["playback"])
 async def recovery_resume(body: S.StreamRecoveryConfirm, c: C, p: Admin) -> dict[str, Any]:
-    async with c.proxy.recovery_lock:
-        if c.proxy.paused and c.proxy.recovery_status()["active_sessions"]:
-            raise Conflict(
-                "Some Streamhub sessions could not stop. Retry Stop all streams first.", code="recovery_incomplete"
-            )
-        await c.app_settings.set_recovery_paused(False)
-        c.proxy.paused = False
-        return c.proxy.recovery_status()
+    """Nothing to resume: "Stop all streams" no longer pauses playback. Kept for clients that still call it."""
+    return c.proxy.recovery_status()
 
 
 @router.post("/playback/progress", status_code=204, tags=["playback"])
@@ -424,9 +439,16 @@ def _pair_identity(grant: StreamGrant) -> tuple[int, str, str]:
 async def _grant(c: C, token: str, request: Request | None = None) -> Any:
     """The grant behind a stream token, checked. ``request`` is a media request that carries no
     bearer: it is held to the grant's user's ``remote.access`` here, as the API holds a session."""
-    c.proxy.ensure_running()
+    # Read before the token is verified: "Stop all streams" moves the generation on and kills the
+    # tokens in one step, so a token that verifies here was let in under this generation. Read after
+    # the checks below (they await), a request of a token the stop killed meanwhile would pass as new.
+    generation = c.proxy.generation
     g = c.tokens.verify(token)
     if g is None:
+        if c.tokens.stopped(token):
+            # A stream that "Stop all streams" ended. The address stays dead; this answer is the one
+            # players act on by asking for playback again (a plain 401 they would retry without end).
+            raise Forbidden("Playback was stopped by an administrator. Start it again.", code="playback_paused")
         raise Unauthorized("invalid or expired stream token")
     try:
         viewer = await c.guard.require_grant(g)
@@ -443,11 +465,14 @@ async def _grant(c: C, token: str, request: Request | None = None) -> Any:
                 raise Forbidden("Multiview source or audio preferences changed.", code="multiview_expired")
             await c.playback._check_channel_audio(g.profile_id, content_ref, g.audio_variant, g.audio_consent)
             await c.proxy.validate_pair(g.pair_lease_id, f"{g.source_id}:{g.url}:none", g.profile_id, g.session_id)
-    except BaseException:
+    except BaseException as exc:
         if g.pair_lease_id:
-            await asyncio.shield(c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id))
+            # The pair's authorization no longer holds (session, policy, capacity, audio): both panes end.
+            await asyncio.shield(
+                c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id, reason=_reason(exc, "grant"))
+            )
         raise
-    g.recovery_generation = c.proxy.generation
+    g.recovery_generation = generation
     return g
 
 
@@ -669,12 +694,25 @@ def _hls_session_key(c: C, g: StreamGrant) -> tuple[str, str, VodPlan | None]:
     return f"{g.source_id}:{g.url}:{transcode}", transcode, None
 
 
+def _reason(exc: BaseException, where: str) -> str:
+    """Why a pair was ended, for the log: where it happened and the refusal's code or the error's type."""
+    return f"{where}:{exc.code if isinstance(exc, ServiceError) else type(exc).__name__}"
+
+
 async def _start_hls(c: C, g: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         return await c.proxy.hls_session(*args, **kwargs)
-    except BaseException:
+    except (ConnectionError, TimeoutError, OSError) as exc:
         if g.pair_lease_id:
-            await asyncio.shield(c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id))
+            # The source did not open for this pane. The pair stays: the pane's player asks again and
+            # may get through, and the other pane is not taken down by this one's trouble.
+            log.info("multiview pane did not start; pair kept", extra={"reason": _reason(exc, "start")})
+        raise
+    except BaseException as exc:
+        if g.pair_lease_id:
+            await asyncio.shield(
+                c.proxy.release_pair(g.pair_lease_id, g.profile_id, g.session_id, reason=_reason(exc, "start"))
+            )
         raise
 
 
@@ -696,7 +734,7 @@ async def stream_hls(
     maximum = None if recording else c.sources.max_connections(await c.sources.get(g.source_id))
     try:
         if g.room:
-            sess = await c.room_playback.open(g)
+            sess = await c.room_playback.open(g, generation=g.recovery_generation)
         else:
             sess = await _start_hls(
                 c,
@@ -722,7 +760,10 @@ async def stream_hls(
     except HlsSourceBusy as exc:
         raise await _source_busy(c, g, "Another stream is using this source. Stop it and retry.") from exc
     except (ConnectionError, TimeoutError, OSError) as exc:
-        raise await _open_failed(c, g, exc, maximum, "could not start HLS session") from exc
+        # A pane's own place in its pair is counted on the source while it starts: that is not
+        # someone else's stream at the limit, so its refusal stays an upstream error.
+        limit = None if g.pair_lease_id else maximum
+        raise await _open_failed(c, g, exc, limit, "could not start HLS session") from exc
     except ServiceError as exc:
         if exc.code != "source_busy":
             raise

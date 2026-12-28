@@ -118,6 +118,8 @@ class _Run:
     over: bool = False
     interruptions: int = 0
     lost_s: float = 0.0
+    # The proxy's generation when the recording began: "Stop all streams" moves it on.
+    generation: int = 0
 
     @property
     def recording_id(self) -> str:
@@ -262,7 +264,7 @@ class Capture:
         viewer, record = self._tagged(recording, await self._owner(recording))
         tmp = self._tmp(recording.id)
         proc, tap, slot = await self._open(recording, viewer, tmp)
-        run = _Run(recording, tmp, proc, viewer, record, tap=tap, slot=slot)
+        run = _Run(recording, tmp, proc, viewer, record, tap=tap, slot=slot, generation=self._proxy.generation)
         self._runs[recording.id] = run
         self._attach(run)
         run.tasks.append(asyncio.create_task(self._watch(run)))
@@ -347,10 +349,10 @@ class Capture:
     async def _resume(self, run: _Run) -> bool:
         """The stream dropped mid-recording: wait, then capture on into a new part until it is back or stopped.
 
-        False when the capture is over: stopped meanwhile, the channel is gone, an administrator paused
-        playback, or free space ran out.
+        False when the capture is over: stopped meanwhile, the channel is gone, an administrator stopped
+        all streams, or free space ran out.
         """
-        if self._proxy.paused:
+        if self._proxy.generation != run.generation:
             # An administrator stopped all streams: that is the end of it, not a drop to wait out.
             run.error = run.error or ADMIN_STOP
             return False
@@ -368,7 +370,7 @@ class Capture:
                 if run.stopping:
                     run.error = run.error or GONE
                     return False
-                if self._proxy.paused:
+                if self._proxy.generation != run.generation:
                     run.error = run.error or ADMIN_STOP
                     return False
                 if self._low_space():

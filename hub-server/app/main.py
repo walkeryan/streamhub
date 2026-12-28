@@ -200,10 +200,12 @@ def create_app(
     @app.exception_handler(ServiceError)
     async def service_error(req: Request, exc: ServiceError) -> JSONResponse:
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None
-        if exc.status == 401:
-            # The access log shows only "401": why (expired, stale, revoked) is what tells a client that
-            # renews as it should from one that is stuck. The path has no secrets worth more than the code.
-            log.info("refused 401 %s on %s %s", exc.code, req.method, req.url.path.split("/stream/")[0])
+        if exc.status == 401 or (exc.status in PLAYBACK_REFUSALS and _is_playback(req.url.path)):
+            # The access log shows only the status: why (expired, stale, revoked; paused, busy, at
+            # capacity, upstream down) is what tells a client that renews as it should from one that
+            # is stuck, and what an incident is read from afterwards. Only the code is logged: a
+            # message can name a title, and the path is cut before any token.
+            log.info("refused %s %s on %s %s", exc.status, exc.code, req.method, _loggable_path(req.url.path))
         if exc.status == 429 and hasattr(exc, "retry_after"):
             headers = {"Retry-After": str(exc.retry_after)}
         if isinstance(exc, PermissionDenied):
@@ -256,6 +258,25 @@ def create_app(
 
     _mount_web(app, settings.web_dist)
     return app
+
+
+# Refusals of playback and of a stream's own requests that are logged with their reason.
+PLAYBACK_REFUSALS = frozenset({403, 409, 410, 502, 503})
+
+
+def _is_playback(path: str) -> bool:
+    return path.startswith((f"{API_PREFIX}/playback/", f"{API_PREFIX}/stream/"))
+
+
+def _loggable_path(path: str) -> str:
+    """A request path without its secrets: a stream's token and what follows it are left out, except
+    which of the stream's requests it was (the playlist, a segment, a proxied piece)."""
+    head, stream, rest = path.partition("/stream/")
+    if not stream:
+        return path
+    parts = rest.split("/")
+    kind = parts[1] if len(parts) > 1 and parts[1] in ("index.m3u8", "hls", "seg") else ""
+    return f"{head}/stream/-/{kind}".rstrip("/")
 
 
 def _mount_web(app: FastAPI, dist: Path) -> None:

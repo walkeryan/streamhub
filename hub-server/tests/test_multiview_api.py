@@ -90,9 +90,8 @@ async def test_pair_http_release_stop_and_stale_urls(api, monkeypatch):
     start = AsyncMock(side_effect=AssertionError("released grant must not start"))
     monkeypatch.setattr(api.c.proxy, "hls_session", start)
     assert (await api.client.get(f"/api/v1/stream/{token}/index.m3u8")).status_code == 403
-    api.c.proxy.pause()
+    api.c.proxy.interrupt()
     await api.c.proxy.stop_owned()
-    api.c.proxy.paused = False
     stale = await api.post("/playback/multiview", json=request)
     assert stale.status_code == 403 and stale.json()["code"] == "playback_stopped"
     assert api.c.proxy._source_use(source) == 0
@@ -126,8 +125,8 @@ async def test_pair_http_frees_this_devices_own_stream_of_each_channel_first(api
     monkeypatch.setattr(api.c.proxy, "reserve_pair", reserved)
     r = await api.post("/playback/multiview", json=request)
     assert r.status_code == 200, r.text
-    # The channel already playing on this device lets go before the two are reserved together.
-    assert order == [f"release {pane['id']}" for pane in request["panes"]] + ["reserve"]
+    # Whatever is already playing on this device lets go before the two are reserved together.
+    assert order == ["release None", "reserve"]
     assert all(call.args[0] == api.profile_id for call in released.await_args_list)
     await api.post("/playback/multiview/release", json={"lease_id": r.json()["lease_id"]})
 

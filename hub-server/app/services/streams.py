@@ -25,6 +25,7 @@ are they under a rating ceiling) is remembered with the answer, so no request as
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -42,6 +43,8 @@ from app.infra.models import Profile, utcnow
 from app.proxy.stream_proxy import UpstreamRefused
 from app.services.content_policy import restricts
 from app.services.errors import BadGateway, Conflict, Forbidden, ServiceError, Unauthorized
+
+log = logging.getLogger(__name__)
 
 RECENT_S = 30.0
 # A record nobody touched for this long is dropped; its grant re-creates it if it comes back.
@@ -129,6 +132,9 @@ async def open_failed(
         METRICS.inc("streamhub_stream_open_failures_total", source=source_id, reason="busy")
         return await source_busy(c, source_id, profile_id, "The source refused another connection.")
     METRICS.inc("streamhub_stream_open_failures_total", source=source_id, reason="upstream")
+    # Why the 502: the error's kind and the source's HTTP status only (its text can hold an address).
+    status = exc.status if isinstance(exc, UpstreamRefused) else None
+    log.info("stream did not open", extra={"err": type(exc).__name__, "upstream_status": status, "source": source_id})
     return BadGateway(message)
 
 
@@ -492,6 +498,18 @@ class StreamRegistry:
         """The player stopped: the stream no longer counts."""
         for record in self._named(user_id, session_id, ref):
             self._records.pop(record.key, None)
+
+    def clear_served(self) -> None:
+        """Every stream this server serves was stopped ("Stop all streams"): none of them counts any more.
+
+        A stream played straight from its source was not stopped (the server cannot), so it stays
+        counted. One that comes back is counted again when it is resolved or asked for.
+        """
+        self._records = {
+            key: record
+            for key, record in self._records.items()
+            if record.delivery is not None and record.delivery.mode not in ("hls", "proxy")
+        }
 
     def note_address(self, user_id: str, session_id: str, ref: str, address: str | None, home: bool) -> None:
         """Where a stream was just resolved from (the playback router knows it, the resolver not)."""

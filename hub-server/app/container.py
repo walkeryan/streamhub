@@ -475,13 +475,13 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     )
 
 
-async def adopt_playback_epochs(c: Container, *, renew: bool = False) -> None:
-    """Use the stored stream-token generation and recovery epoch (new ones with ``renew``).
+async def adopt_playback_epochs(c: Container) -> None:
+    """Use the stored stream-token generation and recovery epoch.
 
     Kept in the database so a restart or an update doesn't end everyone's playback; only "Stop
-    all streams" renews them.
+    all streams" renews them (and stores the new ones itself).
     """
-    generation, epoch = await c.app_settings.playback_epochs(renew=renew)
+    generation, epoch = await c.app_settings.playback_epochs()
     c.tokens.use_generation(generation)
     c.proxy.recovery_epoch = epoch
 
@@ -504,7 +504,6 @@ async def startup(c: Container, *, start_background: bool = True) -> None:
         await c.backups.snapshot_before_migrate(await asyncio.to_thread(alembic_head))
     await c.db.migrate()
     await c.app_settings.load()
-    c.proxy.paused = bool(c.app_settings.get("playback_recovery_paused"))
     await adopt_playback_epochs(c)
     await c.service_registry.seed()
     generated = await c.auth.ensure_admin(c.settings.admin_password)

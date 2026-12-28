@@ -39,7 +39,7 @@ async def test_unstarted_shared_iterator_close_removes_subscriber(tmp_path):
         with pytest.raises(Conflict):
             await proxy.passthrough("https://fixture.invalid/other", {}, "source", max_connections=1)
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()
 
 
@@ -108,7 +108,7 @@ async def test_cancelled_shared_read_removes_only_owned_subscriber(tmp_path):
         assert proxy._shared["channel"].subscribers == 0
         assert not proxy._viewers
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()
 
 
@@ -190,5 +190,5 @@ async def test_response_start_cancellation_closes_shared_subscription(tmp_path):
             await task
         assert proxy._shared["channel"].subscribers == 0
     finally:
-        proxy.pause()
+        proxy.interrupt()
         await proxy.stop_owned()

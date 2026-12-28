@@ -351,10 +351,10 @@ async def test_an_administrators_stop_ends_a_shared_capture_for_good(rig: Rig, f
     viewer = await rig.watch(channel)
     row = await rig.recording(channel)
     await rig.capture.start(row)
-    rig.api.c.proxy.pause()  # Stop all streams pauses playback first, then stops what is running
+    rig.api.c.proxy.interrupt()  # Stop all streams ends the generation first, then stops what is running
     await rig.api.c.proxy.stop_owned()
     await until(lambda: not rig.capture.is_running(row.id))
-    assert ffmpeg[0].returncode == 0 and len(ffmpeg) == 1  # not taken up again while playback is paused
+    assert ffmpeg[0].returncode == 0 and len(ffmpeg) == 1  # not taken up again after the stop
     result = await rig.capture.stop(row)
     assert result.path is not None and "administrator" in str(result.error)
     await viewer.aclose()
@@ -654,7 +654,7 @@ async def test_recorder_runs_a_programme_through_the_capture(rig: Rig, ffmpeg: l
         rig.channels[0], "Night Film", starts_at=now, ends_at=now + timedelta(minutes=30), state="scheduled"
     )
     await recorder.tick(now)
-    rig.api.c.proxy.pause()
+    rig.api.c.proxy.interrupt()
     ffmpeg[3].end(1)
     await until(lambda: not rig.capture.is_running(lost.id))
     await recorder.tick(now + timedelta(minutes=1))

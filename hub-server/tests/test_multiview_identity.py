@@ -40,7 +40,7 @@ def grant():
 async def test_missing_pair_binding_rejects_before_session_or_audio_lookup(field, value):
     invalid = replace(grant(), **{field: value})
     c = SimpleNamespace(
-        proxy=SimpleNamespace(ensure_running=lambda: None, release_pair=AsyncMock()),
+        proxy=SimpleNamespace(release_pair=AsyncMock(), generation=0),
         tokens=SimpleNamespace(verify=lambda token: invalid),
         guard=SimpleNamespace(require_grant=AsyncMock()),
         auth=SimpleNamespace(session_valid=AsyncMock()),
@@ -51,7 +51,10 @@ async def test_missing_pair_binding_rejects_before_session_or_audio_lookup(field
     assert error.value.code == "multiview_expired"
     c.auth.session_valid.assert_not_awaited()
     c.playback._check_channel_audio.assert_not_awaited()
-    c.proxy.release_pair.assert_awaited_once_with("lease", "profile", invalid.session_id)
+    # The pair is ended, and the log is told why.
+    c.proxy.release_pair.assert_awaited_once_with(
+        "lease", "profile", invalid.session_id, reason="grant:multiview_expired"
+    )
 
 
 def test_zero_version_is_valid_and_channel_identity_is_retained():
