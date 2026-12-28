@@ -13,6 +13,11 @@
 .dash-totals dd[data-tone='warn'] { color: var(--t-danger); }
 
 .dash-row { align-items: flex-start; }
+/* A person, then what they stream under their name, set in a little. */
+.dash-person { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.dash-person-streams { display: flex; flex-direction: column; gap: 0.35rem; margin-left: 1.5rem; min-width: 0; }
+.dash-row > .row-actions { align-self: center; }
+@media (max-width: 720px) { .dash-person-streams { margin-left: 0.6rem; } }
 .dash-icon {
   flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%;
   background: var(--glass-tint-hi); color: var(--t-text-muted);

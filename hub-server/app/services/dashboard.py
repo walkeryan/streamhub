@@ -12,11 +12,17 @@ only its progress reports), ``proxy`` (passed through this server as it is), ``h
 HLS here, the video copied or encoded) or ``handoff`` (opened in another app: listed for ten
 minutes after, since the hub cannot see what happens there). A title that is never named outside
 the profile that asked for it (an adult title) is listed without its name or id.
+
+``people`` lists every user, the ones who play nothing too; a person's streams are the ``sessions``
+with their ``user_id``. The owner's controls are here as well: stop one stream, stop every stream
+of one user, and send a short message to a screen, a person or everyone (``app.services.inbox``).
+A stop names the stream by its dashboard id, which names nothing, and is not a ban.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -26,8 +32,11 @@ from sqlalchemy import select
 from app.domain.entities import SourceType
 from app.infra.logging import RecentErrors, recent_errors, redact_text
 from app.infra.models import AuthSession, Profile, Source, SyncRun, User, utcnow
+from app.services.errors import NotFound
 from app.services.network import is_home
 from app.services.streams import Delivery, Handoff, StreamRecord
+
+log = logging.getLogger(__name__)
 
 # Runs read per source to count its failures in a row (``sync_run`` keeps 14 days).
 RUNS_PER_SOURCE = 20
@@ -93,6 +102,9 @@ class AdminDashboard:
         active: Any,
         home_networks: Callable[[], str],
         errors: RecentErrors = recent_errors,
+        *,
+        proxy: Any = None,
+        inbox: Any = None,
     ) -> None:
         self._db = db
         self._streams = streams
@@ -102,6 +114,8 @@ class AdminDashboard:
         # The networks that count as home now, the household's public address included when known.
         self._home_networks = home_networks
         self.errors = errors
+        self._proxy = proxy
+        self._inbox = inbox
 
     async def snapshot(self) -> dict[str, Any]:
         records: list[StreamRecord] = self._streams.everyone()
@@ -114,7 +128,13 @@ class AdminDashboard:
         profile_ids = {r.profile_id for r in records} | {h.profile_id for h in handoffs}
         session_ids = {r.session_id for r in records} | {h.session_id for h in handoffs}
         runs: dict[tuple[str, str], list[SyncRun]] = {}
+        everyone: list[Any] = []
+        profile_of: dict[str, str] = {}
         async with self._db.session() as s:
+            people_query: Any = select(User.id, User.display_name, User.status, User.last_seen_at)
+            everyone = list((await s.execute(people_query)).all())
+            owned_query: Any = select(Profile.id, Profile.user_id)
+            profile_of = {uid: pid for pid, uid in (await s.execute(owned_query)).all() if uid}
             if user_ids:
                 found = await s.execute(select(User.id, User.display_name).where(User.id.in_(user_ids)))
                 users = {uid: name for uid, name in found.all()}
@@ -134,6 +154,7 @@ class AdminDashboard:
                     )
                     runs[(source_id, job)] = list(found_runs.scalars())
         networks = self._home_networks()
+        open_screens: dict[str, int] = self._inbox.open_by_user() if self._inbox is not None else {}
 
         def where(address: str | None, home: bool | None, device: AuthSession | None) -> tuple[str | None, bool | None]:
             if address is None and device is not None:
@@ -155,7 +176,11 @@ class AdminDashboard:
 
         def source(source_id: str | None) -> dict[str, Any]:
             row = rows.get(source_id or "")
-            return {"source_id": source_id, "source_name": row.name if row is not None else None}
+            return {
+                "source_id": source_id,
+                "source_name": row.name if row is not None else None,
+                "source_type": row.type if row is not None else None,
+            }
 
         sessions: list[dict[str, Any]] = []
         for r in records:
@@ -182,6 +207,7 @@ class AdminDashboard:
                     "at_home": home,
                     "started_at": r.since,
                     "idle_s": int(self._streams.last_seen(r)),
+                    "can_stop": True,
                 }
             )
         for h in handoffs:
@@ -206,11 +232,24 @@ class AdminDashboard:
                     "at_home": home,
                     "started_at": h.since,
                     "idle_s": None,
+                    # Opened in another app: the hub has no hand on it.
+                    "can_stop": False,
                 }
             )
         return {
             "generated_at": utcnow(),
             "sessions": sessions,
+            "people": [
+                {
+                    "user_id": uid,
+                    "name": name,
+                    "profile_id": profile_of.get(uid),
+                    "status": status,
+                    "last_seen_at": last_seen,
+                    "screens_open": open_screens.get(uid, 0),
+                }
+                for uid, name, status, last_seen in sorted(everyone, key=lambda row: (str(row[1]).casefold(), row[0]))
+            ],
             "sources": [
                 self._source_health(row, runs)
                 for row in sorted(rows.values(), key=lambda row: (row.priority, row.name.casefold()))
@@ -220,6 +259,78 @@ class AdminDashboard:
             "errors_dropped": self.errors.dropped,
             "errors_capacity": self.errors.capacity,
         }
+
+    def find_stream(self, stream_id: str) -> StreamRecord | None:
+        """The active stream behind a dashboard row's id (``sessions[].id``); a hand-off is none."""
+        for record in self._streams.everyone():
+            if _key("stream", record.user_id, record.session_id, record.ref) == stream_id:
+                found: StreamRecord = record
+                return found
+        return None
+
+    async def _stop(self, record: StreamRecord) -> None:
+        """End one stream: its tokens die first, then its player is told, then its source connection goes."""
+        direct = self._streams.stop(record)
+        if self._inbox is not None:
+            ids = [record.ref, *sorted(record.aliases)]
+            self._inbox.note_stop(record.user_id, record.session_id, ids, direct=direct)
+        if self._proxy is not None:
+            await self._proxy.stop_viewer(record.profile_id, record.session_id, record.ref)
+
+    async def stop_stream(self, stream_id: str) -> int:
+        """Stop one stream. The viewer may start it again: this is not a ban."""
+        record = self.find_stream(stream_id)
+        if record is None:
+            raise NotFound("That stream has already ended.", code="stream_not_found")
+        await self._stop(record)
+        # Who was stopped, never what they were watching.
+        log.info("owner stopped stream", extra={"user": record.user_id, "count": 1})
+        return 1
+
+    async def _require_user(self, user_id: str) -> None:
+        async with self._db.session() as s:
+            if await s.get(User, user_id) is None:
+                raise NotFound("user not found")
+
+    async def stop_user(self, user_id: str) -> int:
+        """Stop every stream one user plays, on every device; how many."""
+        await self._require_user(user_id)
+        records = [r for r in self._streams.everyone() if r.user_id == user_id]
+        for record in records:
+            await self._stop(record)
+        if records:
+            log.info("owner stopped stream", extra={"user": user_id, "count": len(records)})
+        return len(records)
+
+    async def send_message(
+        self,
+        sender_profile_id: str,
+        text: str,
+        user_id: str | None = None,
+        stream_id: str | None = None,
+        *,
+        sender_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Put a short message on one screen (``stream_id``), on a user's screens, or on everyone's.
+
+        The device it is sent from is not one of the screens.
+        """
+        session_id: str | None = None
+        if stream_id is not None:
+            record = self.find_stream(stream_id)
+            if record is None:
+                raise NotFound("That stream has already ended.", code="stream_not_found")
+            # For the person who plays it, not for whoever has that device next.
+            session_id, user_id = record.session_id, record.user_id
+        elif user_id is not None:
+            await self._require_user(user_id)
+        async with self._db.session() as s:
+            sender = await s.get(Profile, sender_profile_id)
+            from_name = sender.name if sender is not None else None
+        sent: dict[str, Any] = self._inbox.send(
+            text, from_name, user_id=user_id, session_id=session_id, sender_session_id=sender_session_id
+        )
+        return {"id": sent["id"], "expires_at": sent["expires_at"], "screens": sent["screens"]}
 
     def _source_health(self, row: Source, runs: dict[tuple[str, str], list[SyncRun]]) -> dict[str, Any]:
         catalog = run_health(runs.get((row.id, "catalog"), []))

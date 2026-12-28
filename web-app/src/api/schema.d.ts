@@ -6842,6 +6842,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/streams/{stream_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop one stream (system.manage). Not a ban: the viewer may start it again. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description DashboardSession.id */
+                    stream_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StreamStopResult"];
+                    };
+                };
+                /** @description stream_not_found: no active stream has that id (it ended, or it is a hand-off) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/users/{user_id}/streams/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop every stream of one user, on every device (system.manage) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    user_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StreamStopResult"];
+                    };
+                };
+                /** @description not_found: no such user */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show a short message on one screen, on one user's screens or on every screen (system.manage) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OwnerMessageRequest"];
+                };
+            };
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OwnerMessageResult"];
+                    };
+                };
+                /** @description not_found: no such user. stream_not_found: no active stream has that id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description text empty or longer than 200 characters after trimming, or both user_id and stream_id set */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the owner sent to this device since it last asked. Each item is given once per signed-in device. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ok */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Inbox"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/request_manager": {
         parameters: {
             query?: never;
@@ -10155,6 +10342,8 @@ export interface components {
             /** Format: date-time */
             generated_at: string;
             sessions: components["schemas"]["DashboardSession"][];
+            /** @description Every user, also those who play nothing, by name. A person's streams are the sessions with the same user_id */
+            people: components["schemas"]["DashboardPerson"][];
             /** @description Every source but streaming services, by priority then name */
             sources: components["schemas"]["DashboardSource"][];
             /** @description newest first */
@@ -10166,7 +10355,7 @@ export interface components {
         };
         /** @description One stream someone is playing, or a title opened in another app. */
         DashboardSession: {
-            /** @description stable for one stream while it plays; names nothing */
+            /** @description stable for one stream while it plays; names nothing. The stream_id of POST /system/streams/{stream_id}/stop and of POST /system/messages */
             id: string;
             user_id: string;
             user_name?: string | null;
@@ -10185,6 +10374,10 @@ export interface components {
             kind?: string | null;
             source_id?: string | null;
             source_name?: string | null;
+            /** @description the source's type: plex, jellyfin, xtream or m3u; null when the source is unknown (hand-off, recording) */
+            source_type?: string | null;
+            /** @description the owner can stop it (direct, proxy, hls); false for a hand-off to another app */
+            can_stop: boolean;
             /**
              * @description direct: from the source itself (the server sees only progress reports); proxy: through this server as it is; hls: converted here; handoff: opened in another app
              * @enum {string}
@@ -10209,6 +10402,65 @@ export interface components {
             started_at: string;
             /** @description seconds since the stream last showed activity; null for a hand-off */
             idle_s?: number | null;
+        };
+        /** @description One user of the hub, whether they play something or not. */
+        DashboardPerson: {
+            user_id: string;
+            name: string;
+            profile_id?: string | null;
+            /** @enum {string} */
+            status: "active" | "pending" | "suspended";
+            /**
+             * Format: date-time
+             * @description when a device of theirs last made a request (written at most once a minute); null when never
+             */
+            last_seen_at?: string | null;
+            /** @description their signed-in devices that asked GET /inbox in the last 30 seconds */
+            screens_open: number;
+        };
+        StreamStopResult: {
+            /** @description how many streams were stopped */
+            stopped: number;
+        };
+        /** @description A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream; with neither, to everyone. Both set is 422. */
+        OwnerMessageRequest: {
+            /** @description trimmed first; 1 to 200 characters after that */
+            text: string;
+            user_id?: string | null;
+            /** @description DashboardSession.id */
+            stream_id?: string | null;
+        };
+        OwnerMessageResult: {
+            id: string;
+            /**
+             * Format: date-time
+             * @description 120 seconds after it was sent
+             */
+            expires_at: string;
+            /** @description target devices that asked GET /inbox in the last 30 seconds; 0 means nobody has the app open right now */
+            screens: number;
+        };
+        InboxMessage: {
+            id: string;
+            text: string;
+            /** @description the sender's profile name */
+            from_name?: string | null;
+            /** Format: date-time */
+            sent_at: string;
+        };
+        InboxStop: {
+            /** @description the id that was resolved and the ids the player asked for it by */
+            content_ids: string[];
+            /** Format: date-time */
+            at: string;
+        };
+        Inbox: {
+            /** @description ask again after this many seconds (10) */
+            poll_s: number;
+            /** @description oldest first */
+            messages: components["schemas"]["InboxMessage"][];
+            /** @description streams of this device the owner stopped in the last 120 seconds */
+            stopped: components["schemas"]["InboxStop"][];
         };
         DashboardSyncRun: {
             /**

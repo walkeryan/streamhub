@@ -1972,10 +1972,11 @@ components:
           items: { type: object, required: [kind], properties: { kind: {type: string}, error: {type: string, nullable: true}, at: {type: string, nullable: true, format: date-time} } }
     AdminDashboard:
       type: object
-      required: [generated_at, sessions, sources, errors, errors_dropped, errors_capacity]
+      required: [generated_at, sessions, people, sources, errors, errors_dropped, errors_capacity]
       properties:
         generated_at: {type: string, format: date-time}
         sessions: { type: array, items: { $ref: '#/components/schemas/DashboardSession' } }
+        people: { type: array, items: { $ref: '#/components/schemas/DashboardPerson' }, description: "Every user, also those who play nothing, by name. A person's streams are the sessions with the same user_id" }
         sources: { type: array, items: { $ref: '#/components/schemas/DashboardSource' }, description: "Every source but streaming services, by priority then name" }
         errors: { type: array, items: { $ref: '#/components/schemas/DashboardError' }, description: newest first }
         errors_dropped: {type: integer, description: "older entries pushed out of the list since the server started"}
@@ -1983,9 +1984,9 @@ components:
     DashboardSession:
       type: object
       description: One stream someone is playing, or a title opened in another app.
-      required: [id, user_id, profile_id, mode, started_at]
+      required: [id, user_id, profile_id, mode, started_at, can_stop]
       properties:
-        id: {type: string, description: "stable for one stream while it plays; names nothing"}
+        id: {type: string, description: "stable for one stream while it plays; names nothing. The stream_id of POST /system/streams/{stream_id}/stop and of POST /system/messages"}
         user_id: {type: string}
         user_name: {type: string, nullable: true}
         profile_id: {type: string}
@@ -2016,6 +2017,60 @@ components:
         at_home: {type: boolean, nullable: true, description: "that address is on the home networks; null when unknown"}
         started_at: {type: string, format: date-time}
         idle_s: {type: integer, nullable: true, description: "seconds since the stream last showed activity; null for a hand-off"}
+        source_type: {type: string, nullable: true, description: "the source's type: plex, jellyfin, xtream or m3u; null when the source is unknown (hand-off, recording)"}
+        can_stop: {type: boolean, description: "the owner can stop it (direct, proxy, hls); false for a hand-off to another app"}
+    DashboardPerson:
+      type: object
+      description: One user of the hub, whether they play something or not.
+      required: [user_id, name, status, screens_open]
+      properties:
+        user_id: {type: string}
+        name: {type: string}
+        profile_id: {type: string, nullable: true}
+        status: {type: string, enum: [active, pending, suspended]}
+        last_seen_at: {type: string, format: date-time, nullable: true, description: "when a device of theirs last made a request (written at most once a minute); null when never"}
+        screens_open: {type: integer, description: "their signed-in devices that asked GET /inbox in the last 30 seconds"}
+    StreamStopResult:
+      type: object
+      required: [stopped]
+      properties:
+        stopped: {type: integer, description: "how many streams were stopped"}
+    OwnerMessageRequest:
+      type: object
+      description: "A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream, while that user is the one on it; with neither, to everyone. The device it is sent from never gets it. Both set is 422."
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 200, description: "trimmed first; 1 to 200 characters after that"}
+        user_id: {type: string, nullable: true, minLength: 1, maxLength: 64}
+        stream_id: {type: string, nullable: true, minLength: 1, maxLength: 64, description: DashboardSession.id}
+    OwnerMessageResult:
+      type: object
+      required: [id, expires_at, screens]
+      properties:
+        id: {type: string}
+        expires_at: {type: string, format: date-time, description: "120 seconds after it was sent"}
+        screens: {type: integer, description: "target devices that asked GET /inbox in the last 30 seconds, the sender's own device not counted; 0 means nobody else has the app open right now"}
+    InboxMessage:
+      type: object
+      required: [id, text, sent_at]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        from_name: {type: string, nullable: true, description: "the sender's profile name"}
+        sent_at: {type: string, format: date-time}
+    InboxStop:
+      type: object
+      required: [content_ids, at]
+      properties:
+        content_ids: { type: array, items: {type: string}, description: "the id that was resolved and the ids the player asked for it by" }
+        at: {type: string, format: date-time}
+    Inbox:
+      type: object
+      required: [poll_s, messages, stopped]
+      properties:
+        poll_s: {type: integer, description: "ask again after this many seconds (10)"}
+        messages: { type: array, items: { $ref: '#/components/schemas/InboxMessage' }, description: oldest first }
+        stopped: { type: array, items: { $ref: '#/components/schemas/InboxStop' }, description: "streams this user played on this device that the owner stopped and this device was not told of yet" }
     DashboardSyncRun:
       type: object
       required: [consecutive_failures]
@@ -3794,7 +3849,7 @@ paths:
       responses:
         '200': {description: Both slots reserved; clients may now start the returned panes, content: {application/json: {schema: {$ref: '#/components/schemas/MultiviewDescriptor'}}}}
         '401': {description: Authentication required}
-        '403': {description: Authorization or recovery generation changed}
+        '403': {description: "Authorization or recovery generation changed. stream_stopped: the owner stopped one of the two channels on this device less than 10 seconds ago"}
         '409': {description: Capacity unavailable, unsupported mode, or audio selection required}
   /playback/multiview/release:
     post:
@@ -3809,7 +3864,7 @@ paths:
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/PlaybackRequest' } } } }
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/PlaybackDescriptor' } } } }
-        '403': { description: "iptv_disabled: the title or channel comes from an IPTV source (Xtream, M3U) and the user's limits switch IPTV off (Limits.iptv false). The message reads \"Live TV isn't enabled for your account.\". Also the permission and content refusals.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "iptv_disabled: the title or channel comes from an IPTV source (Xtream, M3U) and the user's limits switch IPTV off (Limits.iptv false). The message reads \"Live TV isn't enabled for your account.\". stream_stopped: the owner stopped this title on this device less than 10 seconds ago (POST /system/streams/{stream_id}/stop); the viewer may start it again after that, by hand. Also the permission and content refusals.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "user_stream_limit: the user's other devices already play as many streams as their max_streams allows; active lists them, limit is the allowance. Resolving on a device that is already playing never counts that device's own stream: the same title is the same stream (seek, audio change, retry), another title takes its place. user_iptv_limit: the same, for the user's max_iptv_streams and their streams from IPTV sources (iptv is true). Also audio_selection_required and the other playback conflicts.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /playback/progress:
     post:
@@ -3823,7 +3878,7 @@ paths:
       parameters: [{name: token, in: path, required: true, schema: {type: string}}]
       responses:
         '200': { description: stream }
-        '403': { description: "remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. iptv_disabled: the user's IPTV access was switched off." }
+        '403': { description: "remote_access_denied: the user the token was issued to lacks remote.access and the request comes from outside home_networks. content_restricted: the content policy no longer admits it for them. iptv_disabled: the user's IPTV access was switched off. stream_stopped: the owner stopped this stream after the token was issued (POST /system/streams/{stream_id}/stop); every request made with the token, on every stream route, answers this for as long as the token lives. Show the notice, stop, do not retry by yourself." }
         '401': { description: "session_revoked | user_suspended | session_stale: the session, user or user version the token was issued to no longer stands (checked on every request and about every second of a running stream, a positive answer reused for 3 seconds). Resolve playback again. The code alone tells them apart, as on API calls, with no need to ask /auth/me. session_stale: only the URL is out of date (the user's role, overrides or limits changed since it was issued) and the session stands; refresh the tokens and resolve again. session_revoked: the session it was issued to is signed out, or, on a shared device, was handed to another user; that user's tokens answer the same. unauthorized: the token is not a stream token of this server or is past its lifetime, which says nothing about the session; resolve again." }
         '409': { description: "source_busy: every connection the source allows is in use, or the source refused this one while the others were; active says who is watching what. user_stream_limit: this stream went quiet for 30 seconds or was replaced on its device, and the user's limit is now used by other streams.", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /stream/{token}/index.m3u8:
@@ -4017,9 +4072,66 @@ paths:
         the last 30 seconds) plus hand-offs to other apps opened in the last ten minutes. Errors are the last
         200 warnings and errors logged since the server started, redacted like the log itself (credentials,
         tokens and credential-looking URL parts removed), each message cut at 500 characters. Sent
-        Cache-Control private, no-store.
+        Cache-Control private, no-store. people lists every user; a person's streams are the sessions with
+        their user_id.
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/AdminDashboard' } } } }
+  /system/streams/{stream_id}/stop:
+    post:
+      summary: Stop one stream (system.manage)
+      description: >-
+        Ends the one stream behind a dashboard row and frees its source connection, unless another viewer,
+        a recording, a watch room, a multiview pair or a live buffer still uses it. A live buffer only the
+        stopped device watches is ended with it. Not a ban: the viewer may
+        start it again. Stream tokens of that stream issued before the stop answer 403 stream_stopped on every
+        media request for as long as they live; a body already flowing is cut within about a second.
+        POST /playback/resolve for the same title on the same device answers 403 stream_stopped for 10
+        seconds, so a player's own retry does not start it again; a watch room's join and descriptor answer
+        the same, and after it give the member a new stream token. The device is also told through GET /inbox
+        (stopped), which is the only signal for a direct stream: the server serves no bytes of it, so its
+        player must stop itself. A direct stream leaves the dashboard at once; if its player still reports
+        progress 20 seconds later it did not stop, and it is listed again and can be stopped again.
+        Kept in memory: a restart forgets the stop. Nobody else's stream ends and
+        playback is not paused.
+      parameters:
+        - { name: stream_id, in: path, required: true, schema: {type: string}, description: DashboardSession.id }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/StreamStopResult' } } } }
+        '404': { description: "stream_not_found: no active stream has that id (it ended, or it is a hand-off)", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /system/users/{user_id}/streams/stop:
+    post:
+      summary: Stop every stream of one user, on every device (system.manage)
+      description: Each stream is stopped as POST /system/streams/{stream_id}/stop stops one. stopped is 0 when they play nothing.
+      parameters:
+        - { name: user_id, in: path, required: true, schema: {type: string} }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/StreamStopResult' } } } }
+        '404': { description: "not_found: no such user", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /system/messages:
+    post:
+      summary: Show a short message on one screen, on one user's screens or on every screen (system.manage)
+      description: >-
+        The message waits 120 seconds in memory. Each signed-in device it is for gets it once, from
+        GET /inbox, and shows it briefly. A device that does not ask in that time never sees it. No replies,
+        no history; a restart drops it.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerMessageRequest' } } } }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerMessageResult' } } } }
+        '404': { description: "not_found: no such user. stream_not_found: no active stream has that id", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: "text empty or longer than 200 characters after trimming, or both user_id and stream_id set" }
+  /inbox:
+    get:
+      summary: What the owner sent to this device since it last asked
+      description: >-
+        For any signed-in device. Each item is given once per signed-in device (auth session), then never
+        again, and only to the user it was meant for (a shared device keeps its session when it changes
+        hands). messages are kept 120 seconds after they were sent. stopped lists the streams of this device
+        the owner stopped, by the ids its player knows them by: kept 120 seconds, or up to 6 hours for a
+        direct stream, and dropped when the device starts that title again. Clients ask every
+        poll_s seconds while the app is on screen. On a stop the player shows "The owner stopped this
+        stream", stops, and does not retry or switch feed by itself. Sent Cache-Control private, no-store.
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Inbox' } } } }
   /settings/request_manager:
     get: { summary: The API key is write-only (system.manage), responses: { '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/RequestManagerSettings' } } } } } }
     put:

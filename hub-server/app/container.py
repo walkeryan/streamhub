@@ -51,6 +51,7 @@ from app.services.google_auth import GoogleAuthService
 from app.services.helmets import Helmets
 from app.services.home import HomeService
 from app.services.home_https import HomeHttps
+from app.services.inbox import DeviceInbox
 from app.services.intro_detection import Fingerprinter
 from app.services.invites import InvitesService
 from app.services.matchup_art import MatchupArt
@@ -166,6 +167,7 @@ class Container:
     public_address: PublicAddress
     remote_check: RemoteAccessCheck
     dashboard: AdminDashboard
+    inbox: DeviceInbox
     home_https: HomeHttps
     http_factory: Any
     loop_lag: LoopLagMonitor
@@ -295,7 +297,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     )
     playback.content_policy = content_policy
     playback.auth = auth
-    streams = StreamRegistry(db)
+    streams = StreamRegistry(db, stopped_keep_s=float(settings.stream_token_ttl_s))
     playback.streams = streams
     auth.sessions.streams = streams
 
@@ -386,6 +388,9 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
     )
     sports_facts = SportsFacts(http_factory, enabled=settings.sports_facts_enabled, art=matchup_art)
     public_address = PublicAddress(http_factory, enabled=lambda: bool(app_settings.get("home_public_address")))
+    inbox = DeviceInbox()
+    # A title started again on a device: a stop notice still waiting there is for the stream before it.
+    streams.on_start.append(inbox.forget_stops)
     dashboard = AdminDashboard(
         db,
         streams,
@@ -396,6 +401,8 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
             str(app_settings.get("home_networks") or ""),
             public_address if app_settings.get("home_public_address") else None,
         ),
+        proxy=proxy,
+        inbox=inbox,
     )
     return Container(
         settings=settings,
@@ -466,6 +473,7 @@ def build_container(settings: AppSettings, http_factory: Any = None, cache: Cach
             http_factory, trusted_proxies=settings.forwarded_allow_ips, setting=app_settings.get
         ),
         dashboard=dashboard,
+        inbox=inbox,
         home_https=HomeHttps(settings, crypto.hub_id),
         http_factory=http_factory,
         loop_lag=LoopLagMonitor(stall_s=settings.loop_stall_warn_s),

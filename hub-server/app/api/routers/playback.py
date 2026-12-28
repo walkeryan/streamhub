@@ -30,7 +30,7 @@ from app.services.errors import BadGateway, Conflict, Forbidden, Gone, NotFound,
 from app.services.media_info import within_cap
 from app.services.playback import StreamGrant, play_key
 from app.services.sports import feed_alternates
-from app.services.streams import is_recording, open_failed, panes, source_busy
+from app.services.streams import OWNER_STOPPED, is_recording, open_failed, panes, source_busy
 from app.services.visibility import require_watch
 
 log = logging.getLogger(__name__)
@@ -48,6 +48,9 @@ async def resolve(body: S.PlaybackRequest, request: Request, c: C, p: P) -> dict
             raise Forbidden(
                 "This playback attempt was stopped. Start playback again manually.", code="playback_stopped"
             )
+    if c.streams.held(p.user_id, p.session_id, body.id):
+        # The owner stopped this title here a moment ago: a player's own retry must not start it again.
+        raise Forbidden(OWNER_STOPPED, code="stream_stopped")
     tv_compatible = body.client == "android_tv" and body.prefer_hls and bool(body.variant_id)
     if body.replaces == body.id and (
         body.client == "android_tv" or (body.client == "web" and "prefer_canvas" in body.model_fields_set)
@@ -150,6 +153,9 @@ async def multiview(body: S.MultiviewRequest, c: C, p: P) -> dict[str, Any]:
     generation = c.proxy.generation
     if body.recovery_generation != c.proxy.recovery_epoch:
         raise Forbidden("Start multiview again manually.", code="playback_stopped")
+    if any(c.streams.held(p.user_id, p.session_id, pane.id) for pane in body.panes):
+        # As in ``resolve``: a pane the owner stopped a moment ago is not started again by a retry.
+        raise Forbidden(OWNER_STOPPED, code="stream_stopped")
     await c.streams.require_slot(p.user_id, p.session_id, p.limits.max_streams, slots=len(body.panes))
     if any(not pane.id.startswith("ch:") or pane.catchup_programme_id or pane.rewind_at for pane in body.panes):
         raise ServiceError("Multiview requires two live channels.", code="multiview_live_only")

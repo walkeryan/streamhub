@@ -31,7 +31,7 @@ from app.services.auth import Principal
 from app.services.errors import BadGateway, Conflict, Forbidden, NotFound, ServiceError
 from app.services.playback import PlaybackResolver, RoomScope, vod_start_s
 from app.services.rooms import Room, position_at
-from app.services.streams import open_failed, source_busy
+from app.services.streams import OWNER_STOPPED, open_failed, source_busy
 from app.services.visibility import require_watch
 
 log = logging.getLogger(__name__)
@@ -145,6 +145,12 @@ class RoomPlayback:
         generation = self.proxy.generation
         revision = room.title_revision
         room.require_revision(revision)
+        streams = self._playback.streams
+        seated = self._sessions.get(room.code)
+        titles = {room.ref, *((seated.ref, seated.variant_id) if seated is not None else ())}
+        if streams is not None and any(streams.held(principal.user_id, principal.session_id, ref) for ref in titles):
+            # As in ``POST /playback/resolve``: the owner stopped this member's stream a moment ago.
+            raise Forbidden(OWNER_STOPPED, code="stream_stopped")
         if self.db is not None:
             await require_watch(self.db, principal.permissions, room.ref)
         position = 0 if room.live else position_at(room.state, now_ms)
@@ -263,6 +269,11 @@ class RoomPlayback:
     def _granted_to(self, url: str, principal: Principal) -> bool:
         """Is this playlist URL still one the member's current session can play?"""
         grant = self._playback.tokens.verify(url.split("/stream/", 1)[-1].split("/", 1)[0])
+        streams = self._playback.streams
+        if grant is not None and streams is not None and streams.stopped(principal.user_id, grant):
+            # The owner stopped this member's stream: that token is dead. A stop is not a ban, so
+            # they get the new one this resolve made.
+            return False
         return (
             grant is not None
             and grant.session_id == principal.session_id

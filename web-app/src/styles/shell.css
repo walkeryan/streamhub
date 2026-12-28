@@ -178,6 +178,12 @@
 }
 @media (max-width: 720px) { .toasts { bottom: calc(var(--bottom-bar-h) + 0.75rem); right: 1rem; left: 1rem; max-width: none; align-items: center; } }
 
+/* ---------- a message from the owner: top centre, over everything (the player too). It only shows: no focus, no clicks. ---------- */
+.owner-messages { position: fixed; z-index: 95; top: max(1.25rem, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(40rem, calc(100vw - 2rem)); pointer-events: none; }
+.owner-message { flex-direction: column; align-items: flex-start; gap: 0.15rem; padding: 0.75rem 1.1rem; }
+.owner-message-from { font-size: var(--fs-small); font-weight: 550; color: var(--t-text-muted); }
+.owner-message-text { font-size: var(--text-body, 1rem); font-weight: 650; overflow-wrap: anywhere; }
+
 /* The clear and voice buttons beside the top bar's search box (SearchBox.tsx). */
 .rail-search-action { flex: none; }
 .rail-search-action[aria-pressed='true'] svg { color: var(--t-accent); }

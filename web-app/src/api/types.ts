@@ -54,6 +54,11 @@ export type RequestManagerSettings = S['RequestManagerSettings']
 /** The admin dashboard (GET /system/dashboard): live sessions, source health, recent errors. */
 export type AdminDashboard = S['AdminDashboard']
 export type DashboardSession = S['DashboardSession']
+export type DashboardPerson = S['DashboardPerson']
+/** What the owner sent to this device (GET /inbox): short messages and streams the owner stopped. */
+export type Inbox = S['Inbox']
+export type InboxMessage = S['InboxMessage']
+export type InboxStop = S['InboxStop']
 export type DashboardSource = S['DashboardSource']
 export type DashboardError = S['DashboardError']
 export type { paths }

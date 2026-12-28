@@ -42,6 +42,13 @@ export function busyLines(busy: SourceBusy): string[] {
 
 /** The 401 codes that are about the session a stream URL or a room seat was issued to. */
 export const SESSION_CODES: ReadonlySet<string> = new Set(['session_revoked', 'user_suspended', 'session_stale'])
+/** The owner ended this one stream (403 stream_stopped, or a stop in the inbox). Not a ban: the viewer may start it again by hand. */
+export const OWNER_STOPPED = 'The owner stopped this stream. Choose Try again to start it again.'
+/** Is this stop from the inbox about what the player plays? `ids`: the id it asked for, the id it got, the edition. */
+export function stopMatches(stop: { content_ids?: readonly string[] | null }, ids: ReadonlyArray<string | null | undefined>): boolean {
+  const stopped = stop.content_ids ?? []
+  return ids.some((id) => !!id && stopped.includes(id))
+}
 export const AWAY_FROM_HOME = 'This account can only be used on the home network. Connect to it, or ask the person who runs this StreamHub to allow watching away from home.'
 
 /**
@@ -55,6 +62,7 @@ export function streamRefusal(body: unknown): StreamRefusal | null {
   if (busy) return { busy }
   const { code, message } = (typeof body === 'object' && body !== null ? body : {}) as { code?: unknown; message?: unknown }
   if (code === 'remote_access_denied') return { denied: AWAY_FROM_HOME }
+  if (code === 'stream_stopped') return { denied: OWNER_STOPPED }
   if (code === 'iptv_disabled') return { denied: typeof message === 'string' && message ? message : "Live TV isn't enabled for your account." }
   if (code === 'content_restricted') return { denied: typeof message === 'string' && message ? message : 'This is no longer available to this account.' }
   return typeof code === 'string' && SESSION_CODES.has(code) ? { session: true } : null

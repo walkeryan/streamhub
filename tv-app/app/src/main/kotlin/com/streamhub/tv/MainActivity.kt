@@ -1,5 +1,7 @@
 package com.streamhub.tv
 
+import com.streamhub.tv.core.data.repo.DeviceSignals
+import com.streamhub.tv.core.ui.components.OwnerMessageBanner
 import kotlinx.coroutines.flow.first
 import android.content.Intent
 import android.app.PictureInPictureParams
@@ -25,6 +27,7 @@ import com.streamhub.tv.feature.player.cancelledPair
 import com.streamhub.tv.feature.player.pickedPair
 import com.streamhub.tv.core.ui.components.DeviceKind
 import com.streamhub.tv.shell.RootBack
+import com.streamhub.tv.shell.asksOwnerInbox
 import com.streamhub.tv.shell.SafeArea
 import com.streamhub.tv.shell.Bounds
 import com.streamhub.tv.shell.touchPageFrame
@@ -180,6 +183,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var api: StreamHubApi
     @Inject lateinit var playerFactory: PlayerFactory
     @Inject lateinit var watchNext: WatchNextPublisher
+    @Inject lateinit var signals: DeviceSignals
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
@@ -438,6 +442,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) takeLink(intent)
         // Whose Continue Watching the launcher's Watch Next row shows: cleared on a sign-out or a switch.
         watchNext.follow(lifecycleScope)
+
+        // The owner's messages and stops are asked for while the app is on show.
+        if (asksOwnerInbox(kind)) lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { signals.watch() } }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -853,6 +860,12 @@ class MainActivity : ComponentActivity() {
             UpdatePromptDialog(update, BuildConfig.VERSION_NAME, onInstall = updatePrompt::install, onLater = updatePrompt::later)
             val notice by vm.signedOutNotice.collectAsState()
             notice?.let { ErrorDialog(UserError("Signed out", it, canRetry = false), onRetry = {}, onDismiss = { vm.signedOutNotice.value = null }) }
+            // A message from the owner, over the web app and the native screens alike. It takes no focus.
+            // On a phone or tablet the web app shows it (see asksOwnerInbox).
+            if (asksOwnerInbox(kind)) {
+                val ownerMessage by signals.message.collectAsStateWithLifecycle()
+                OwnerMessageBanner(ownerMessage?.fromName, ownerMessage?.text)
+            }
         }
     }
 

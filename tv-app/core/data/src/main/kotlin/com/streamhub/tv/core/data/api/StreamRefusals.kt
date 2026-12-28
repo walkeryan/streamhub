@@ -23,11 +23,14 @@ object StreamRefusals {
      *    (GET /rooms/{code}/descriptor) says where the room's stream is now.
      *  - 403 `playback_paused`: the stream was issued before the server restarted, or an administrator
      *    stopped playback. The address is dead either way; a fresh resolve tells the two apart.
+     *  - 403 `stream_stopped`: the owner stopped this one stream. Not retried and not replaced by
+     *    another feed; the viewer may start it again.
      */
-    val CODES: Set<String> = setOf("session_revoked", "user_suspended", "session_stale", "remote_access_denied", "content_restricted", "user_stream_limit", "user_iptv_limit", "iptv_disabled", STREAM_EPOCH_STALE, PLAYBACK_PAUSED)
+    val CODES: Set<String> = setOf("session_revoked", "user_suspended", "session_stale", "remote_access_denied", "content_restricted", "user_stream_limit", "user_iptv_limit", "iptv_disabled", STREAM_EPOCH_STALE, PLAYBACK_PAUSED, STREAM_STOPPED)
 
     const val STREAM_EPOCH_STALE = "stream_epoch_stale"
     const val PLAYBACK_PAUSED = "playback_paused"
+    const val STREAM_STOPPED = "stream_stopped"
 
     /** Asking for the stream again is worth it once the session has been refreshed (or found to be over). */
     val ABOUT_THE_SESSION: Set<String> = setOf("session_revoked", "user_suspended", "session_stale")

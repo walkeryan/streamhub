@@ -39,6 +39,7 @@ import com.streamhub.tv.core.data.room.roomSeatRecoverable
 import com.streamhub.tv.core.data.room.roomStream
 import com.streamhub.tv.core.data.api.ApiException
 import com.streamhub.tv.core.data.api.StreamRefusals
+import com.streamhub.tv.core.data.repo.DeviceSignals
 import com.streamhub.tv.core.data.repo.SessionEnd
 import kotlinx.coroutines.flow.combine
 import androidx.lifecycle.ViewModel
@@ -270,6 +271,9 @@ data class PlayerScreenState(
  *    rating ceiling, the user's stream limit) is worded like the same refusal of a resolve. One about
  *    the session is first put to the server: refreshed and resolved again once, or, when the session
  *    really is over, left to the shell, which explains and returns to the picker or to pairing.
+ *  - A stream the owner stopped (403 `stream_stopped` on the stream or on a resolve, or the inbox naming
+ *    the title: OwnerStop) is stopped here too and said in the dialog. Nothing starts it again by
+ *    itself: no reconnect, no silent resolve, no other feed. "Try again" is the viewer's.
  *  - Feed failover: a live channel that is one of several feeds of a game in progress and whose
  *    picture stops for more than five seconds moves on to the next feed of the game (FeedFailover),
  *    naming the channel it left so the server frees that stream at once. Never in a room.
@@ -294,6 +298,7 @@ class PlayerViewModel @Inject constructor(
     private val prefs: ProfileFilterStore,
     private val local: LocalPrefs,
     private val playerFactory: PlayerFactory,
+    private val signals: DeviceSignals,
 ) : ViewModel() {
     private val key: String = checkNotNull(savedState["key"])
     /** The paired server, for a scrub thumbnail address given relative to it. */
@@ -438,7 +443,9 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { loadQualityChoice(); applyRememberedCap() }
         viewModelScope.launch { loadDisplayMatching() }
         showOsd()
-        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null && !leavingFeed) streamRefused(refusal) } }
+        viewModelScope.launch { player.state.map { it.refusal }.distinctUntilChanged().collect { refusal -> if (refusal != null && (!leavingFeed || OwnerStop.isStop(refusal))) streamRefused(refusal) } }
+        // The inbox names a stream the owner stopped: the only word of it for a stream fetched straight from its source.
+        viewModelScope.launch { signals.stops.collect { stop -> if (OwnerStop.matches(stop, playingIds()) && _state.value.failure == null) ownerStopped() } }
         if (seat == null) viewModelScope.launch {
             player.state.map { it.incompatibleVariant }.distinctUntilChanged().collect { variant ->
                 val descriptor = _state.value.descriptor
@@ -493,18 +500,37 @@ class PlayerViewModel @Inject constructor(
     private var reauthorized = false
 
     private fun streamRefused(refusal: ApiException) {
-        if (refusal.error?.code in StreamRefusals.ABOUT_THE_SESSION && !reauthorized) { reauthorize(); return }
-        if (refusal.error?.code == StreamRefusals.PLAYBACK_PAUSED) { resumeAfterPause(refusal); return }
-        // Segments of a start of the room's stream that a seek has replaced, and this member missed the
-        // `state` that said so: the room's descriptor is fetched again, a few times before the viewer is asked.
-        if (refusal.error?.code == StreamRefusals.STREAM_EPOCH_STALE && seat != null && _state.value.roomEnded == null && autoRecoveries < MAX_AUTO_RECOVERIES) {
-            autoRecoveries++
-            recoverRoom(auto = true)
-            return
+        val roomCanRecover = seat != null && _state.value.roomEnded == null && autoRecoveries < MAX_AUTO_RECOVERIES
+        when (refusalStep(refusal.error?.code, reauthorized, roomCanRecover)) {
+            RefusalStep.OwnerStopped -> ownerStopped()
+            RefusalStep.Reauthorize -> reauthorize()
+            RefusalStep.ResumeAfterPause -> resumeAfterPause(refusal)
+            // Segments of a start of the room's stream that a seek has replaced, and this member missed the
+            // `state` that said so: the room's descriptor is fetched again, a few times before the viewer is asked.
+            RefusalStep.RecoverRoom -> { autoRecoveries++; recoverRoom(auto = true) }
+            // Worded as the same refusal of a resolve would be; "Try again" resolves afresh.
+            RefusalStep.Show -> {
+                attachJob?.cancel()
+                _state.update { it.copy(failure = ApiErrors.describe(refusal), failureKeepsPlaying = false, retrying = false, roomCatchUp = false) }
+            }
         }
-        // Worded as the same refusal of a resolve would be; "Try again" resolves afresh.
-        attachJob?.cancel()
-        _state.update { it.copy(failure = ApiErrors.describe(refusal), failureKeepsPlaying = false, retrying = false, roomCatchUp = false) }
+    }
+
+    /** The ids this player knows its title by: what the server resolved, what was asked for, and the file. */
+    private fun playingIds(): List<String?> = _state.value.descriptor.let { listOf(it?.id, currentRequest?.id, it?.variantId) }
+
+    /**
+     * The owner stopped this stream. The player stops, the dialog says so, and that is all: a channel
+     * change under way is dropped, the feed watch ends, and nothing asks the server again until the
+     * viewer chooses "Try again" (an ordinary resolve).
+     */
+    private fun ownerStopped() {
+        zapJob?.cancel(); rewindJob?.cancel(); attachJob?.cancel()
+        failedRequest = null; feedWatch = null; feedNotice = null; leavingFeed = false
+        player.stop(); currentStopped = true
+        _state.update { it.copy(failure = OwnerStop.notice, failureKeepsPlaying = false, retrying = false, roomCatchUp = false, rewindLoading = false, liveRecovery = false, message = null) }
+        // The rewind buffer's lease is given back as well, so the server can free the connection.
+        attachJob = viewModelScope.launch { releaseCurrentBuffer() }
     }
 
     /**
@@ -1864,8 +1890,12 @@ class PlayerViewModel @Inject constructor(
                 }
                 continue
             }
+            // A stream the owner stopped looks like a dead feed until its next request is refused. The inbox
+            // is asked first, so the stop is never answered by moving to another feed.
+            if (signals.stopsNow().any { OwnerStop.matches(it, playingIds()) }) { ownerStopped(); continue }
+            if (feedWatch != w) continue
             val alternates = try { api.playbackAlternates(w.channel).alternates } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-            if (feedWatch != w) continue  // the viewer moved on while the server was asked
+            if (feedWatch != w) continue  // the viewer moved on (or the owner stopped the stream) while the server was asked
             val nextId = FeedFailover.nextFeed(w, alternates.map { it.channelId })
             val next = alternates.firstOrNull { it.channelId == nextId }
             if (next == null) { feedWatch = FeedFailover.giveUp(w); continue }

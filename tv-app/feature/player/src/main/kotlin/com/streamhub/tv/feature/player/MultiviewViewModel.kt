@@ -9,16 +9,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamhub.tv.core.data.api.ApiException
 import com.streamhub.tv.core.data.api.StreamHubApi
+import com.streamhub.tv.core.data.api.StreamRefusals
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.sameSwitchSession
 import com.streamhub.tv.core.data.model.AlternateFeed
+import com.streamhub.tv.core.data.model.InboxStop
 import com.streamhub.tv.core.data.model.MultiviewRequest
 import com.streamhub.tv.core.data.model.PlaybackDescriptor
 import com.streamhub.tv.core.data.model.PlaybackMode
 import com.streamhub.tv.core.data.model.PlaybackRequest
 import com.streamhub.tv.core.data.repo.AtomicMultiviewLease
 import com.streamhub.tv.core.data.repo.AudioPlaybackAttempt
+import com.streamhub.tv.core.data.repo.DeviceSignals
 import com.streamhub.tv.core.data.repo.audioPlaybackAttempt
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.player.PlayerFactory
@@ -278,8 +281,18 @@ fun multiviewFailure(code: String?): String = when (code) {
     "source_busy", "source_limit_reached", "multiview_capacity" ->
         "Your TV provider is not allowing two channels at once right now. Something else may be using it: another screen, or a recording."
     "stream_limit_reached" -> "This profile is not allowed two streams at once. The limit is in Settings, under Users."
+    // The owner stopped one of the two a moment ago. The server holds it for a few seconds.
+    StreamRefusals.STREAM_STOPPED -> OwnerStop.LINE
     else -> "The two could not be started together."
 }
+
+/**
+ * Did the owner stop one of the pair? [refused]: the server's code on each pane's stream, if it
+ * refused it. [stop]: what the inbox said, if anything. [playing]: the ids of the two pictures.
+ * The server ends both panes together, so one is enough.
+ */
+internal fun pairStoppedByOwner(refused: List<String?>, stop: InboxStop? = null, playing: List<String?> = emptyList()): Boolean =
+    refused.any { it == StreamRefusals.STREAM_STOPPED } || (stop != null && OwnerStop.matches(stop, playing))
 
 /**
  * Two pictures at once, one of them heard: two live channels, or a channel beside a film or an episode.
@@ -299,6 +312,8 @@ fun multiviewFailure(code: String?): String = when (code) {
  *     (`GET /playback/alternates`, as the ordinary player's failover does): a new pair, so both restart;
  *  3. with no other feed, the pair itself is asked for again, [MAX_RETRIES] times before the viewer is told.
  *
+ * A pair the owner stopped is not helped at all: both stop, the viewer is told, and "Try again" is theirs.
+ *
  * Both players decode their own sound and are always playing it; the one that is not heard has its
  * volume at zero, so the sound moves from one channel to the other at once.
  */
@@ -309,6 +324,7 @@ class MultiviewViewModel @Inject constructor(
     private val coordinator: PlaybackCoordinator,
     factory: PlayerFactory,
     @ApplicationContext context: Context,
+    private val signals: DeviceSignals,
 ) : ViewModel() {
     val players = listOf(factory.createPane(), factory.createPane())
     /** The layout is kept from one evening to the next, "My layout" with it. */
@@ -353,11 +369,15 @@ class MultiviewViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(players[0].state, players[1].state) { left, right -> listOf(left.error != null, right.error != null) }.collect { failed ->
-                val pane = failed.indexOf(true)
-                if (pane >= 0 && mutable.value.active) failover(pane)
+            combine(players[0].state, players[1].state) { left, right -> listOf(left, right) }.collect { panes ->
+                if (!mutable.value.active) return@collect
+                // Before anything is tried for a failed pane: a stop by the owner is not a failure to recover from.
+                if (pairStoppedByOwner(panes.map { it.refusal?.error?.code })) { ownerStopped(); return@collect }
+                val pane = panes.indexOfFirst { it.error != null }
+                if (pane >= 0) failover(pane)
             }
         }
+        viewModelScope.launch { signals.stops.collect { stop -> if (mutable.value.active && pairStoppedByOwner(emptyList(), stop, playingIds())) ownerStopped() } }
     }
 
     /** Opens with [start]'s two pictures and plays them. Once: a restored screen keeps what it had. */
@@ -547,6 +567,15 @@ class MultiviewViewModel @Inject constructor(
         }
     }
 
+    private fun playingIds(): List<String?> = mutable.value.selected.flatMap { listOf(it?.id, it?.variantId) }
+
+    /** The owner stopped one of the two: both stop and the viewer is told. Nothing is asked for again. */
+    private fun ownerStopped() {
+        wanted = false
+        failoverJob?.cancel()
+        stopThen { fail(OwnerStop.LINE) }
+    }
+
     private fun fail(message: String) = mutable.update { it.copy(active = false, busy = false, menu = false, failure = message) }
 
     /**
@@ -595,6 +624,9 @@ class MultiviewViewModel @Inject constructor(
         val channel = s.selected.getOrNull(pane)?.takeIf { it.live } ?: return recover()
         val generation = epoch
         failoverJob = viewModelScope.launch {
+            // A stream the owner stopped looks like a dead feed at first. The inbox is asked before another is tried.
+            if (signals.stopsNow().any { pairStoppedByOwner(emptyList(), it, playingIds()) }) { if (epoch == generation) ownerStopped(); return@launch }
+            if (epoch != generation) return@launch
             triedFeeds[pane] += channel.id
             val feeds = runCatching { api.playbackAlternates(channel.id).alternates }.getOrElse { if (it is CancellationException) throw it; emptyList() }
             if (epoch != generation) return@launch // The viewer did something meanwhile: theirs stands.

@@ -6,18 +6,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
 import com.streamhub.tv.core.data.auth.shellEntry
+import com.streamhub.tv.core.data.repo.DeviceSignals
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
+import com.streamhub.tv.core.ui.components.DeviceKind
+import com.streamhub.tv.core.ui.components.OwnerMessageBanner
 import com.streamhub.tv.core.ui.theme.StreamHubTheme
 import com.streamhub.tv.core.ui.theme.ThemeRepository
 import com.streamhub.tv.feature.player.MultiviewHandoff
 import com.streamhub.tv.feature.player.MultiviewScreen
 import com.streamhub.tv.feature.player.MultiviewViewModel
 import com.streamhub.tv.feature.player.PaneTitle
+import com.streamhub.tv.shell.asksOwnerInbox
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -38,6 +44,7 @@ class MultiviewActivity : ComponentActivity() {
     @Inject lateinit var themes: ThemeRepository
     @Inject lateinit var sessions: SessionStore
     @Inject lateinit var coordinator: PlaybackCoordinator
+    @Inject lateinit var signals: DeviceSignals
 
     private val vm: MultiviewViewModel by viewModels()
     private var leaving = false
@@ -53,8 +60,13 @@ class MultiviewActivity : ComponentActivity() {
             val selected by themes.selectedThemeId.collectAsStateWithLifecycle(ThemeRepository.DEFAULT_THEME)
             StreamHubTheme(tokens = themes.tokens(selected)) {
                 MultiviewScreen(onExit = ::close, onWatchOnly = ::watchOnly, onChange = ::change, vm = vm)
+                // A message from the owner, over both pictures. It takes no focus.
+                val ownerMessage by signals.message.collectAsStateWithLifecycle()
+                OwnerMessageBanner(ownerMessage?.fromName, ownerMessage?.text)
             }
         }
+        // The owner's messages and stops are asked for while this screen is on show.
+        if (asksOwnerInbox(DeviceKind.of(this, resources.configuration.smallestScreenWidthDp))) lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { signals.watch() } }
         // Signed out meanwhile: nothing here can play.
         lifecycleScope.launch { sessions.session.first { shellEntry(it) == ShellEntry.Pair }; close() }
     }
