@@ -43,6 +43,13 @@ fun shellOrientation(kind: DeviceKind, smallestWidthDp: Int, webPlayerActive: Bo
     else -> ActivityInfo.SCREEN_ORIENTATION_USER
 }
 
+/**
+ * Who asks the owner's inbox (GET /inbox) and shows what it holds. The server gives each item once,
+ * so only one of the two may ask: the app on a TV, the web app on a phone or tablet (its inbox.ts
+ * stands down in the TV shell and runs in the touch shell, where the web player plays).
+ */
+fun asksOwnerInbox(kind: DeviceKind): Boolean = !kind.isTouch
+
 /** Edge-to-edge drawing with the system bars shown (the page is told their size): touch devices only. */
 fun drawsEdgeToEdge(kind: DeviceKind): Boolean = kind.isTouch
 

@@ -26,6 +26,14 @@ internal fun streamRefusal(error: Throwable?): ApiException? {
     return null
 }
 
+/**
+ * The owner stopped this stream (403 `stream_stopped`), read from a load that failed. The player
+ * itself reports a failed load only when the picture it still holds runs out; this is known at once,
+ * so nothing reconnects and no other feed is tried in the meantime.
+ */
+internal fun ownerStop(error: Throwable?): ApiException? =
+    streamRefusal(error)?.takeIf { it.error?.code == StreamRefusals.STREAM_STOPPED }
+
 /** The HTTP status behind a player failure, if a non-2xx answer caused it. */
 @OptIn(UnstableApi::class)
 internal fun httpStatus(error: Throwable?): Int? {

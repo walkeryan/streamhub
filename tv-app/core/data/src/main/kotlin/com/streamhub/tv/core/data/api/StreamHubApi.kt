@@ -85,6 +85,9 @@ class StreamHubApi @Inject constructor(
     /** Who this TV is signed in as and what they may do. Servers without users and roles answer 404. */
     suspend fun me(): Me = get("/auth/me")
 
+    /** What the owner sent to this TV since it last asked: messages and stopped streams. Each item is given once. */
+    suspend fun inbox(): Inbox = get("/inbox")
+
     /** The people who can be picked on this shared TV. 404 = no such feature; 403 `not_shared_device` = a personal device. */
     suspend fun switchableUsers(): SwitchableUsers = get("/auth/switchable")
 

@@ -105,4 +105,16 @@ class StreamRefusalsTest {
         assertEquals("session_stale", e.error?.code)
         assertEquals("HTTP 401", e.message)
     }
+
+    @Test fun aStreamTheOwnerStoppedIsReadAndWordedPlainly() {
+        val e = StreamRefusals.parse(403, """{"code":"stream_stopped","message":"The owner stopped this stream."}""".toByteArray())!!
+        assertEquals(403, e.status)
+        assertEquals(StreamRefusals.STREAM_STOPPED, e.error?.code)
+        // Not a matter of the session: a token refresh must not start it again.
+        assertFalse(StreamRefusals.STREAM_STOPPED in StreamRefusals.ABOUT_THE_SESSION)
+        val shown = ApiErrors.describe(e)
+        assertEquals("Stream stopped", shown.title)
+        assertEquals("The owner stopped this stream. You can start it again.", shown.body)
+        assertTrue("Try again is the viewer's own choice", shown.canRetry)
+    }
 }

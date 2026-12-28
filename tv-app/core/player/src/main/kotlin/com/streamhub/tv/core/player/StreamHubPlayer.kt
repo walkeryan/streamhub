@@ -16,8 +16,12 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import com.streamhub.tv.core.data.api.StreamRefusals
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.sameSwitchSession
@@ -44,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import kotlin.math.min
 
 data class TrackOption(
@@ -178,10 +183,12 @@ class StreamHubPlayer(
             val d = current
             // The server refused the stream for a reason the same address cannot get past: say so instead
             // of reconnecting. (A two-pane player keeps its own wording and has no screen for this.)
-            val refusal = if (allowLiveReconnect) streamRefusal(error) else null
+            // A stream the owner stopped is said by every player, a pane too: none of them joins it again.
+            val refusal = if (allowLiveReconnect) streamRefusal(error) else ownerStop(error)
             if (refusal != null) {
                 reconnectJob?.cancel()
-                _state.value = _state.value.copy(error = friendly(error), refusal = refusal, reconnectAttempt = 0)
+                val text = if (refusal.error?.code == StreamRefusals.STREAM_STOPPED) OWNER_STOPPED else friendly(error)
+                _state.value = _state.value.copy(error = text, refusal = refusal, reconnectAttempt = 0)
                 return
             }
             if (d?.tvCompatibleAvailable == true && allowLiveReconnect && isCodecFailure(error.errorCode)) {
@@ -230,12 +237,23 @@ class StreamHubPlayer(
         }
     }
 
+    /** Hears a load that the server refused because the owner stopped the stream, before the picture runs out. */
+    private val stopListener = object : AnalyticsListener {
+        override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
+            val refusal = ownerStop(error) ?: return
+            if (current == null || _state.value.refusal != null) return
+            reconnectJob?.cancel()
+            _state.value = _state.value.copy(error = OWNER_STOPPED, refusal = refusal, reconnectAttempt = 0)
+        }
+    }
+
     init {
         scope.launch {sessions.session.collect {latest ->
             reportJobs.retainFor(latest)
             if(progressOwner?.let {!sameSwitchSession(it,latest)}==true) progressOwner=null
         }}
         exoPlayer.addListener(listener)
+        exoPlayer.addAnalyticsListener(stopListener)
         // Subtitles off by default (PlayerEngine); the viewer turns them on from the Menu overlay.
         // The session's token is renewed by the player itself while it plays (see PlayerToken.kt): the
         // page that owns the session is hidden behind it and cannot be relied on to answer.
@@ -585,6 +603,7 @@ class StreamHubPlayer(
         progressOwner=null
         tickerJob?.cancel();tokenJob?.cancel();progressJob?.cancel();reconnectJob?.cancel()
         exoPlayer.removeListener(listener)
+        exoPlayer.removeAnalyticsListener(stopListener)
         exoPlayer.release()
         val closing=scope
         closing.launch {
@@ -603,6 +622,7 @@ class StreamHubPlayer(
     }
 
     companion object {
+        const val OWNER_STOPPED = "The owner stopped this stream."
         const val PROGRESS_INTERVAL_MS = 10_000L
         const val TOKEN_CHECK_MS = 60_000L
         const val FINAL_REPORT_GRACE_MS = 3_000L

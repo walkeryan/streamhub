@@ -36,6 +36,7 @@ class TouchShellTest {
         assertFalse(opensOutside(tv, server, "https://www.imdb.com/title/tt1"))
         assertTrue(playsNatively(tv))
         assertEquals("tv", hostName(tv))
+        assertTrue("the TV app asks the owner's inbox itself", asksOwnerInbox(tv))
     }
 
     @Test fun aPhoneOrTabletBrowsesAndPlaysInTheWebApp() {
@@ -45,6 +46,8 @@ class TouchShellTest {
             assertEquals(false, nativeBrowseFor(kind, null))
             assertFalse(offersNativeBrowseSetting(kind))
             assertFalse(playsNatively(kind))
+            // The web app asks there. Two askers would each get only some of the items.
+            assertFalse(asksOwnerInbox(kind))
             assertTrue(drawsEdgeToEdge(kind))
             assertEquals(RootBack.MoveToBack, rootBackFor(kind))
         }
