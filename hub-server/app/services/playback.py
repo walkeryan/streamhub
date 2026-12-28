@@ -94,6 +94,16 @@ def play_key(source_id: str, url: str, profile_id: str, session_id: str | None) 
     return f"{source_id}:{url}:{profile_id}:{session_id or ''}"
 
 
+def _issued_ms(d: dict[str, Any]) -> int | None:
+    """A token's issue time in milliseconds; from its second (``iat``) when it predates ``ims``."""
+    ims, iat = d.get("ims"), d.get("iat")
+    if isinstance(ims, int) and not isinstance(ims, bool):
+        return ims
+    if isinstance(iat, int) and not isinstance(iat, bool):
+        return iat * 1000
+    return None
+
+
 @dataclass(slots=True)
 class StreamGrant:
     """Decoded contents of a /stream/{token}."""
@@ -157,6 +167,9 @@ class StreamGrant:
     canvas: bool = False
     # Older ordinary HLS tokens predate this grant. Their existing behavior is preserved.
     buffer_allowed: bool | None = None
+    # When the token was issued, in milliseconds: a stream the owner stopped is told from one started
+    # after the stop (``StreamRegistry.stopped``). Older tokens only know their second (``iat``).
+    issued_ms: int | None = None
 
 
 @dataclass(slots=True)
@@ -361,6 +374,7 @@ class StreamTokens:
                 "cl": grant.client,
                 "rm": grant.room,
                 "iat": int(time.time()),
+                "ims": int(time.time() * 1000),
                 "generation": self._generation,
             }
         )
@@ -417,6 +431,7 @@ class StreamTokens:
             user_version=d.get("uv"),
             client=d.get("cl"),
             room=d.get("rm"),
+            issued_ms=_issued_ms(d),
         )
 
 

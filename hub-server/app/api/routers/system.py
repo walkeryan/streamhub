@@ -1,5 +1,6 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
-/settings/classification/run, /settings/media_analysis, /system/dashboard, /app/tv, /connections, /direct/probe,
+/settings/classification/run, /settings/media_analysis, /system/dashboard, /system/streams/{id}/stop,
+/system/users/{id}/streams/stop, /system/messages, /inbox, /app/tv, /connections, /direct/probe,
 /health, /ready, /about."""
 
 from __future__ import annotations
@@ -112,6 +113,31 @@ async def dashboard(c: C, p: Admin, response: Response) -> dict[str, Any]:
     """Who is watching what and how, each source's health and the recent warnings and errors."""
     response.headers["Cache-Control"] = "private, no-store"
     return await c.dashboard.snapshot()
+
+
+@router.post("/system/streams/{stream_id}/stop", response_model=S.StreamStopResult, tags=["system"])
+async def stop_stream(stream_id: str, c: C, p: Admin) -> dict[str, int]:
+    """Stop one stream and free its source connection. The viewer may start it again: not a ban."""
+    return {"stopped": await c.dashboard.stop_stream(stream_id)}
+
+
+@router.post("/system/users/{user_id}/streams/stop", response_model=S.StreamStopResult, tags=["system"])
+async def stop_user_streams(user_id: str, c: C, p: Admin) -> dict[str, int]:
+    """Stop every stream one user plays, on every device."""
+    return {"stopped": await c.dashboard.stop_user(user_id)}
+
+
+@router.post("/system/messages", response_model=S.OwnerMessageResult, tags=["system"])
+async def send_message(body: S.OwnerMessageRequest, c: C, p: Admin) -> dict[str, Any]:
+    """Show a short message on one user's screens, on the screen that plays one stream, or on every screen."""
+    return await c.dashboard.send_message(p.profile_id, body.text, body.user_id, body.stream_id)
+
+
+@router.get("/inbox", response_model=S.Inbox, tags=["system"])
+async def inbox(c: C, p: P, response: Response) -> dict[str, Any]:
+    """What the owner sent to this device since it last asked. Each item is given once."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return c.inbox.collect(p.user_id, p.session_id)
 
 
 @router.get("/app/tv", response_model=S.TvAppRelease, tags=["system"])

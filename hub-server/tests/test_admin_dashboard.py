@@ -59,7 +59,15 @@ async def test_a_stream_is_listed_with_who_where_and_how(api: Api) -> None:
     )
     api.c.streams.note_address(record.user_id, record.session_id, record.ref, "203.0.113.9", False)
     body = await dashboard(api)
-    assert set(body) == {"generated_at", "sessions", "sources", "errors", "errors_dropped", "errors_capacity"}
+    assert set(body) == {
+        "generated_at",
+        "sessions",
+        "people",
+        "sources",
+        "errors",
+        "errors_dropped",
+        "errors_capacity",
+    }
     session = next(s for s in body["sessions"] if s["content_id"] == "lib:shelf:film")
     assert session["user_name"] == "Robin" and session["profile_id"] == family.profile_id
     assert session["title"] == "Harbour Lights" and session["kind"] == "movie" and session["client"] == "web"

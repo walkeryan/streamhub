@@ -1519,6 +1519,30 @@ class StreamProxy:
             log.info("released replaced stream", extra={"count": released})
         return released
 
+    async def stop_viewer(self, profile_id: str, session_id: str | None, ref: str) -> int:
+        """End what one signed-in device plays of ``ref`` (the owner stopped it); how many things stopped.
+
+        Only this viewer is cut. A channel another viewer, a recording, a watch room, a multiview pair
+        or a live buffer still uses keeps its source connection (``release_replaced``); this device's
+        requests for it are turned away by its grant check. A film passed through as it is, a paused
+        one too, is closed here. Nobody else's stream ends and playback is not paused for anyone.
+        """
+        if not session_id:
+            return 0
+        stopped = await self.release_replaced(profile_id, session_id, ref, include_vod=True)
+        for sess in list(self._http):
+            viewer = sess.viewer
+            if viewer is None or (viewer.profile_id, viewer.session_id, viewer.ref) != (profile_id, session_id, ref):
+                continue
+            if sess.task is not None and sess.task is not asyncio.current_task():
+                sess.task.cancel()
+            try:
+                await asyncio.wait_for(self._close_http(sess), 1)
+            except Exception:
+                continue  # not confirmed closed: the grant check still cuts it within a second
+            stopped += 1
+        return stopped
+
     async def _close_shared(self, key: str, up: SharedUpstream) -> bool:
         """Caller holds _hls_lock. Close one shared upstream now, as its linger would; False if it would not stop."""
         up.closed = True

@@ -16,6 +16,10 @@ previous one stopped. So a resolve is only refused for streams on the user's *ot
 the same device the new stream takes the place of the oldest one when the limit would be exceeded,
 and the replaced stream's grant stops being served. Two panes of a multiview are two streams.
 
+The owner can stop one stream (``stop``). Its record goes, and tokens issued before the stop are
+refused with ``stream_stopped`` for as long as they live; the same title is refused on that device
+for ``STOP_HOLD_S`` so that a player's own retry does not start it again. It is not a ban.
+
 ``GrantGuard`` re-validates the viewer behind a grant: session not revoked, user active, user
 version current (``AuthService.validate``). A positive answer is reused for ``VALID_TTL_S``, so a
 revocation or suspension cuts a running stream within that time plus one segment or one second of
@@ -49,6 +53,12 @@ log = logging.getLogger(__name__)
 RECENT_S = 30.0
 # A record nobody touched for this long is dropped; its grant re-creates it if it comes back.
 FORGET_S = 600.0
+# After the owner stops a stream, the same title is refused on that device for this long, so a
+# player's automatic retry does not start it again. After it the viewer may start it again.
+STOP_HOLD_S = 10.0
+# How long a stop is remembered: as long as a stream token lives (the container sets it from the settings).
+STOPPED_KEEP_S = 6 * 3600.0
+OWNER_STOPPED = "The owner stopped this stream."
 VALID_TTL_S = 3.0
 GUARD_INTERVAL_S = 1.0
 MAX_VALID = 4096
@@ -266,9 +276,21 @@ class StreamRecord:
 
 
 class StreamRegistry:
-    def __init__(self, db: Any = None, *, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        db: Any = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+        stopped_keep_s: float = STOPPED_KEEP_S,
+    ) -> None:
         self._db = db
         self.clock = clock
+        # The wall clock: stops are compared with the issue time inside a stream token.
+        self.wall = wall
+        self.stopped_keep_s = stopped_keep_s
+        # Streams the owner stopped: (user, device, title) -> when, in wall-clock milliseconds.
+        self._stopped: dict[Key, int] = {}
         self._records: dict[Key, StreamRecord] = {}
         # Streams that are not playback, by user id: recordings holding a source connection of their own.
         self.external: list[Callable[[str], list[StreamRecord]]] = []
@@ -499,6 +521,43 @@ class StreamRegistry:
         for record in self._named(user_id, session_id, ref):
             self._records.pop(record.key, None)
 
+    def stop(self, record: StreamRecord) -> None:
+        """The owner stopped this one stream: it no longer counts, and its tokens stop being served.
+
+        Kept in memory only, so a restart forgets it. Not a ban: a stream started after the stop
+        (and after ``STOP_HOLD_S``) plays.
+        """
+        at = int(self.wall() * 1000)
+        oldest = at - int(self.stopped_keep_s * 1000)
+        self._stopped = {key: when for key, when in self._stopped.items() if when >= oldest}
+        for ref in (record.ref, *record.aliases):
+            self._stopped[(record.user_id, record.session_id, ref)] = at
+        self._records.pop(record.key, None)
+
+    def _stopped_at(self, user_id: str, session_id: str, ref: str) -> int | None:
+        at = self._stopped.get((user_id, session_id, ref))
+        if at is not None and self.wall() * 1000 - at > self.stopped_keep_s * 1000:
+            del self._stopped[(user_id, session_id, ref)]
+            return None
+        return at
+
+    def stopped(self, user_id: str, grant: Any) -> bool:
+        """The grant is for a stream the owner stopped after the grant's token was issued."""
+        if not self._stopped:
+            return False
+        at = self._stopped_at(user_id, str(grant.session_id or ""), str(grant.content_ref or ""))
+        if at is None:
+            return False
+        issued = getattr(grant, "issued_ms", None)
+        return issued is None or issued <= at
+
+    def held(self, user_id: str, session_id: str, ref: str) -> bool:
+        """The owner stopped this title on this device less than ``STOP_HOLD_S`` ago."""
+        if not self._stopped:
+            return False
+        at = self._stopped_at(user_id, session_id, ref)
+        return at is not None and self.wall() * 1000 - at < STOP_HOLD_S * 1000
+
     def clear_served(self) -> None:
         """Every stream this server serves was stopped ("Stop all streams"): none of them counts any more.
 
@@ -611,6 +670,9 @@ class GrantGuard:
             )
         if not held.iptv and self._streams.is_iptv(grant):
             raise Forbidden("Live TV isn't enabled for your account.", code="iptv_disabled")
+        if self._streams.stopped(held.user_id, grant):
+            # Before ``touch``: that would count the stopped stream again.
+            raise Forbidden(OWNER_STOPPED, code="stream_stopped")
         blocking = self._streams.touch(held.user_id, grant, held.max_streams, held.max_iptv_streams)
         if blocking is not None:
             active, by_iptv = blocking

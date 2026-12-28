@@ -12,7 +12,9 @@ from pydantic import (
     Field,
     SerializerFunctionWrapHandler,
     StrictBool,
+    StringConstraints,
     model_serializer,
+    model_validator,
 )
 
 SourceTypeL = Literal["plex", "jellyfin", "xtream", "m3u", "streaming_service"]
@@ -1257,6 +1259,19 @@ class DashboardSession(_M):
     at_home: bool | None = Field(default=None, description="that address is on the home networks; null when unknown")
     started_at: datetime
     idle_s: int | None = Field(default=None, description="seconds since the stream last showed activity")
+    source_type: str | None = Field(
+        default=None, description="the source's type: plex, jellyfin, xtream or m3u; null when unknown"
+    )
+    can_stop: bool = Field(description="the owner can stop it; false for a hand-off to another app")
+
+
+class DashboardPerson(_M):
+    user_id: str
+    name: str
+    profile_id: str | None = None
+    status: Literal["active", "pending", "suspended"]
+    last_seen_at: datetime | None = None
+    screens_open: int = Field(description="signed-in devices that asked GET /inbox in the last 30 seconds")
 
 
 class DashboardSyncRun(_M):
@@ -1297,10 +1312,55 @@ class DashboardError(_M):
 class AdminDashboard(_M):
     generated_at: datetime
     sessions: list[DashboardSession]
+    people: list[DashboardPerson] = Field(
+        description="every user, by name; their streams are the sessions with the same user_id"
+    )
     sources: list[DashboardSource]
     errors: list[DashboardError] = Field(description="newest first")
     errors_dropped: int = Field(description="older entries pushed out of the list since the server started")
     errors_capacity: int
+
+
+class StreamStopResult(_M):
+    stopped: int = Field(description="how many streams were stopped")
+
+
+class OwnerMessageRequest(_M):
+    """A short message for one user's screens, for the screen that plays one stream, or for everyone."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    user_id: str | None = Field(default=None, min_length=1, max_length=64)
+    stream_id: str | None = Field(default=None, min_length=1, max_length=64, description="DashboardSession.id")
+
+    @model_validator(mode="after")
+    def _one_target(self) -> OwnerMessageRequest:
+        if self.user_id is not None and self.stream_id is not None:
+            raise ValueError("name a user or a stream, not both")
+        return self
+
+
+class OwnerMessageResult(_M):
+    id: str
+    expires_at: datetime
+    screens: int = Field(description="target devices that have the app open now")
+
+
+class InboxMessage(_M):
+    id: str
+    text: str
+    from_name: str | None = None
+    sent_at: datetime
+
+
+class InboxStop(_M):
+    content_ids: list[str] = Field(description="the id that was resolved and the ids the player asked for")
+    at: datetime
+
+
+class Inbox(_M):
+    poll_s: int = Field(description="ask again after this many seconds")
+    messages: list[InboxMessage] = Field(description="oldest first; each is given to a device once")
+    stopped: list[InboxStop] = Field(description="streams of this device the owner stopped")
 
 
 class TvAppRelease(_M):
