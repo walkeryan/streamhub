@@ -65,7 +65,7 @@ class MeRepository internal constructor(
         saveTokens = { session.saveTokens(it) },
         rememberSharedDevice = { prefs.setSharedDevice(it) },
         refreshSignals = events.refreshed,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.streamhub.tv.core.data.crash.BackgroundFailures),
     )
 
     private val _state = MutableStateFlow<MeState>(MeState.Unknown)

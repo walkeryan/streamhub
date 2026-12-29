@@ -300,8 +300,9 @@ internal fun MyListContent(
 
 @Composable
 private fun Grid(state: MyListState, noun: String, memory: FocusMemory, onOpen: (Tile) -> Unit, onPage: (Int) -> Unit, onMenu: (Tile) -> Unit) {
-    val channels = state.visible.filter { it.kind == MediaKind.CHANNEL }
-    val rest = state.visible.filter { it.kind != MediaKind.CHANNEL }
+    val visible = remember(state.visible) { state.visible.uniqueBy { it.id } }
+    val channels = visible.filter { it.kind == MediaKind.CHANNEL }
+    val rest = visible.filter { it.kind != MediaKind.CHANNEL }
     LazyVerticalGrid(
         GridCells.Adaptive(Look.PosterW + 4.dp),
         contentPadding = PaddingValues(start = Look.ContentStart, end = 40.dp, bottom = 60.dp, top = 14.dp),
@@ -342,9 +343,10 @@ private fun SectionHead(title: String, count: Int) {
 private fun Activity(state: MyListState, memory: FocusMemory, onOpen: (Tile) -> Unit, onCurrent: (Tile) -> Unit, onRate: (String) -> Unit, onSave: () -> Unit, onMenu: (Tile) -> Unit) {
     val shown = state.current?.takeIf { c -> state.visible.any { it.id == c.id } } ?: state.visible.first()
     LaunchedEffect(shown.id) { onCurrent(shown) }
+    val visible = remember(state.visible) { state.visible.uniqueBy { it.id } }
     Column(Modifier.padding(top = 18.dp)) {
         LazyRow(contentPadding = PaddingValues(start = Look.ContentStart, end = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.testTag("activity")) {
-            items(state.visible, key = { it.id }) { t -> ActivityCard(t, { onOpen(t) }, Modifier.remembered(memory, "act/${t.id}").onFocusChanged { if (it.isFocused) onCurrent(t) }.cardMenuKeys(onMenu = { onMenu(t) }, onClick = { onOpen(t) })) }
+            items(visible, key = { it.id }) { t -> ActivityCard(t, { onOpen(t) }, Modifier.remembered(memory, "act/${t.id}").onFocusChanged { if (it.isFocused) onCurrent(t) }.cardMenuKeys(onMenu = { onMenu(t) }, onClick = { onOpen(t) })) }
         }
         val f = state.feedback?.takeIf { it.id == shown.id || it.id.isEmpty() }
         Row(Modifier.padding(start = Look.ContentStart, top = 16.dp).testTag("activity-actions"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,17 +1,21 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
 /settings/classification/run, /settings/media_analysis, /system/dashboard, /system/streams/{id}/stop,
-/system/users/{id}/streams/stop, /system/messages, /inbox, /app/tv, /connections, /direct/probe,
+/system/users/{id}/streams/stop, /system/messages, /inbox, /app/tv, /app/tv/crash, /connections, /direct/probe,
 /health, /ready, /about."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from app.adapters.fanart.client import FANART_ATTRIBUTION
@@ -19,13 +23,20 @@ from app.adapters.mdblist.client import MDBLIST_ATTRIBUTION
 from app.adapters.tmdb.client import JUSTWATCH_ATTRIBUTION, TMDB_ATTRIBUTION
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, limited
+from app.infra.logging import redact_untrusted
 from app.infra.settings import APP_VERSION
 from app.services.auth import Principal
 from app.services.backups import BackupError
-from app.services.errors import NotFound, ServiceError
+from app.services.errors import NotFound, PayloadTooLarge, ServiceError
 from app.services.tv_release import read_release
 
 router = APIRouter()
+tv_app_log = logging.getLogger("streamhub.tv_app")
+
+# A report is a few kilobytes: the stack is cut at 12,000 characters by the app.
+TV_CRASH_MAX_BYTES = 32 * 1024
+# Line breaks and other control characters, the Unicode line separators included.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]+")
 
 
 @router.get("/themes", response_model=list[S.Theme], tags=["system"])
@@ -150,6 +161,84 @@ async def tv_app_release(c: C, response: Response) -> dict[str, Any]:
         raise NotFound("no TV app release is published here")
     response.headers["Cache-Control"] = "no-cache"
     return release
+
+
+def _one_line(text: str | None) -> str:
+    """Redacted, on one line: what a client sent never starts a log line of its own."""
+    return _CONTROL_RE.sub(" ", redact_untrusted(text or "")).strip()
+
+
+def _first_frames(stack: str | None, count: int = 3) -> str:
+    """The first ``count`` "at …" lines of a Java stack trace: where it failed, short enough for a list."""
+    frames = [line.strip()[3:] for line in (stack or "").splitlines() if line.strip().startswith("at ")]
+    return " < ".join(_one_line(frame) for frame in frames[:count])
+
+
+def _stack_line(stack: str | None) -> str:
+    """The whole stack on one line, its lines joined by " | ": in the text log format a value is
+    written as it is, so a line break in it would start a log line of the client's own making."""
+    return " | ".join(line for line in (_one_line(raw) for raw in (stack or "").splitlines()) if line)
+
+
+async def _capped_body(request: Request, limit: int, refusal: str) -> bytes:
+    """The request's body, read no further than ``limit`` bytes.
+
+    A body parameter would not do: FastAPI reads and parses the whole body before any check of the
+    route runs. Here a declared length over the limit is refused with nothing read, and a body that
+    is longer than it said (or says nothing) is dropped at the first byte past the limit.
+    """
+    declared = request.headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > limit):
+        raise PayloadTooLarge(refusal)
+    taken = bytearray()
+    async for chunk in request.stream():
+        taken += chunk
+        if len(taken) > limit:
+            raise PayloadTooLarge(refusal)
+    return bytes(taken)
+
+
+_TV_CRASH_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": S.TvCrashReport.model_json_schema()}},
+    }
+}
+
+
+@router.post("/app/tv/crash", status_code=204, tags=["system"], openapi_extra=_TV_CRASH_BODY)
+async def tv_app_crash(request: Request, c: C, p: P) -> Response:
+    """A TV app hands over what it wrote down when it stopped. It is logged as an error, so it is on the
+    Dashboard's error list. Nothing is stored. One device may send ten an hour, one user thirty."""
+    # In this order: who it is (``p``, before this runs), how many they sent, and only then the body.
+    c.limiter.hit("tv_crash", f"session:{p.session_id}")
+    c.limiter.hit("tv_crash_user", f"user:{p.user_id}")
+    raw = await _capped_body(request, TV_CRASH_MAX_BYTES, "a crash report is limited to 32 KB")
+    try:
+        body = S.TvCrashReport.model_validate_json(raw)
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_url=False, include_context=False, include_input=False)) from e
+    where = _first_frames(body.stack)
+    message = _one_line(body.message)
+    said = f"{_one_line(body.exception)}: {message}" if message else _one_line(body.exception)
+    tv_app_log.error(
+        "TV app %s in %s: %s%s",
+        _one_line(body.kind),
+        _one_line(body.app_version),
+        said,
+        f" | at {where}" if where else "",
+        extra={
+            "screen": _one_line(body.screen),
+            "crash_thread": _one_line(body.thread),
+            "device": _one_line(body.device),
+            "android": body.android or 0,
+            "version_code": body.version_code,
+            "happened_at": body.at.isoformat(),
+            "user_id": p.user_id,
+            "stack": _stack_line(body.stack),
+        },
+    )
+    return Response(status_code=204)
 
 
 @router.get("/connections", response_model=S.Connections, tags=["system"])

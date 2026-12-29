@@ -18,3 +18,14 @@
 -keepclassmembers class com.streamhub.tv.shell.ShellBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Crash reports (core/data .../crash/CrashReports.kt) are sent to the server as text and read there as
+# they are. So the release build shrinks and optimizes but keeps every class and method name: without
+# -dontobfuscate a report reads "at a3.b.o(SourceFile:12)" and its screen "native:a".
+# The line numbers in a report are still R8's own (it moves code between methods); README.md,
+# "Reading a crash report of a release build", says how to turn them into source lines.
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable
+# The app's own exception classes are not folded into one another either: a report names the
+# exception by its class.
+-keep,allowshrinking class com.streamhub.tv.** extends java.lang.Throwable

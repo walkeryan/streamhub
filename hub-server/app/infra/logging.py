@@ -174,6 +174,12 @@ def _shown(text: str) -> str:
     return redact_text(_NAMED_SECRET_RE.sub(r"\1\2" + REDACTED, text))
 
 
+def redact_untrusted(text: str) -> str:
+    """For text a client wrote (a TV app's crash report) before it is logged anywhere: a bearer value
+    and a value after a secret's name go too, which ``redact_text`` alone leaves in running text."""
+    return _shown(text)
+
+
 def _clip(text: str, size: int) -> str:
     return text if len(text) <= size else text[: size - 1] + "…"
 

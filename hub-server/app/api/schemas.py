@@ -1325,6 +1325,33 @@ class StreamStopResult(_M):
     stopped: int = Field(description="how many streams were stopped")
 
 
+class TvCrashReport(_M):
+    """What a TV app wrote down when it stopped by itself, sent on its next start.
+
+    It says where the code failed: no token, no address with a query, nothing a person typed or watched
+    (the app removes those before it writes the file, and the server redacts the text again).
+    """
+
+    kind: Literal["crash", "background", "page_restart", "exit"] = Field(
+        description="crash: the app stopped; background: a background job failed and the app went on; "
+        "page_restart: the app started its hidden web page again; exit: Android's own reason for the app's end"
+    )
+    app_version: str = Field(min_length=1, max_length=32)
+    version_code: int = Field(ge=0, le=10_000_000)
+    at: datetime = Field(description="when it happened, on the device's clock")
+    thread: str | None = Field(default=None, max_length=100)
+    exception: str = Field(
+        min_length=1, max_length=200, description="the exception's class name, or Android's exit reason"
+    )
+    message: str | None = Field(default=None, max_length=1000)
+    stack: str | None = Field(default=None, max_length=12_000)
+    screen: str | None = Field(
+        default=None, max_length=100, description="the kind of screen in front, e.g. native:Title"
+    )
+    device: str | None = Field(default=None, max_length=100, description="maker and model")
+    android: int | None = Field(default=None, ge=1, le=1000, description="Android API level")
+
+
 class OwnerMessageRequest(_M):
     """A short message for one user's screens, for the screen that plays one stream, or for everyone."""
 

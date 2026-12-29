@@ -12,9 +12,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -97,6 +101,76 @@ class WebSessionTokensTest {
         assertEquals(1, reported)
         assertEquals(PageAnswer.Silent, broker.ask(null))
         assertEquals("counted afresh after a report", 1, reported)
+    }
+
+    @Test fun questionsThatOnlyWaitedForAStartingPageDoNotCountAgainstIt() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 30)
+        var reported = 0
+        broker.onUnresponsive = { reported++ }
+        // The page is still starting: the shell keeps each question to ask later, and says so.
+        val waiting = mutableListOf<String>()
+        broker.attach { id, _ -> waiting += id; broker.park(id); true }
+        repeat(4) { assertNull(broker.request(null)) }
+        assertEquals("a page that was never asked is not a stuck page", 0, reported)
+        // Once a question has really been put to the page, silence counts again.
+        broker.attach { id, _ -> broker.park(id); broker.put(id); true }
+        repeat(2) { assertNull(broker.request(null)) }
+        assertEquals(1, reported)
+    }
+
+    @Test fun aParkedQuestionsTimeToAnswerStartsWhenThePageGetsIt() = runBlocking {
+        // The page needed most of the time allowed just to start. The question was put to it then, and
+        // it answered a moment later. Before, the clock ran from when the question was asked: the
+        // answer came "too late", two of those counted as a stuck page, and the page that had just
+        // come up was ended.
+        val broker = WebTokenBroker(timeoutMs = 600)
+        var reported = 0
+        broker.onUnresponsive = { reported++ }
+        broker.attach { id, _ ->
+            broker.park(id)
+            CoroutineScope(Dispatchers.Default).launch {
+                delay(450); broker.put(id)                       // the page is up
+                delay(450); broker.deliver(id, "null")            // 900 ms after the question, 450 ms after it was put
+            }
+            true
+        }
+        repeat(2) { assertEquals(PageAnswer.Answered(null), broker.ask(null)) }
+        assertEquals(0, reported)
+    }
+
+    @Test fun aPageThatFailsEndsParkedQuestionsAtOnce() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 60_000)
+        broker.attach { id, _ -> broker.park(id); CoroutineScope(Dispatchers.Default).launch { delay(50); broker.silence() }; true }
+        assertEquals(PageAnswer.Silent, withTimeout(5_000) { broker.ask(null) })
+    }
+
+    // ---- Who is watching, without waiting for the TV's own credential -----------------------------
+
+    @Test fun takingTheWebAppsPersonDoesNotWaitForTheTvsOwnCredential() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 5_000)
+        broker.attach { id, _ -> broker.deliver(id, """{"access":"token-B1-xyz","profile":{"id":"p2","name":"Barry"}}"""); true }
+        val adopted = mutableListOf<String>()
+        var ensured = 0
+        val tokens = WebSessionTokens(
+            broker,
+            adopt = { adopted += it.profile.id; true },
+            // The request for the TV's own token: on a slow server it takes seconds. It never returns here.
+            ensureNative = { ensured++; awaitCancellation() },
+            nativeToken = { error("the page answered: the TV's own credential is not asked") },
+        )
+        assertTrue(withTimeout(2_000) { tokens.adoptPerson() })
+        assertEquals(listOf("p2"), adopted)
+        assertEquals("not asked by adoptPerson; the caller settles it after", 0, ensured)
+        // An ordinary token request still makes sure of it.
+        assertNull(withTimeoutOrNull(200) { tokens.currentAccessToken(null) })
+        assertEquals(1, ensured)
+    }
+
+    @Test fun aSilentPageNamesNobody() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 30)
+        broker.attach { _, _ -> false }
+        val tokens = WebSessionTokens(broker, adopt = { error("nobody to adopt") }, ensureNative = {}, nativeToken = { null })
+        assertFalse(tokens.adoptPerson())
     }
 
     @Test fun anAnswerOrNoPageAtAllIsNotAnUnresponsivePage() = runBlocking {

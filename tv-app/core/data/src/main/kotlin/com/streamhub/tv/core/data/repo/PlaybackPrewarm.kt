@@ -44,7 +44,7 @@ class PlaybackPrewarm internal constructor(
         fetch = { id, source -> api.playbackOptions(id, source) },
         owner = { sessions.current().let { it.catalogScope() to it.generation } },
         clock = { System.nanoTime() / 1_000_000 },
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.streamhub.tv.core.data.crash.BackgroundFailures),
     )
 
     private data class Key(val owner: Any, val id: String, val sourceId: String?)

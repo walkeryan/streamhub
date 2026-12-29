@@ -140,12 +140,16 @@ class FakeSource : BrowseSource, ListsSource {
     val titleCalls = mutableListOf<String>()
     /** What Home reads: a test swaps it to stand for another person. */
     var homeResponse = Fixtures.home
-    override suspend fun home() = homeResponse
+    var homeCalls = 0
+    override suspend fun home(): HomeResponse { homeCalls++; return homeResponse }
     var feed = ForYouFeed(movies = Fixtures.recentRow)
     override suspend fun forYou() = feed
     override suspend fun popular() = listOf("Popular movies" to Fixtures.recentRow)
-    override suspend fun title(id: String): TitleDetail { titleCalls += id; return Fixtures.detail(id) }
-    override suspend fun similar(id: String) = Fixtures.recentRow.take(6)
+    /** What a title page reads: a test swaps it to stand for another person, or for odd data from the server. */
+    var detailOf: (String) -> TitleDetail = Fixtures::detail
+    var similarOf: (String) -> List<Tile> = { Fixtures.recentRow.take(6) }
+    override suspend fun title(id: String): TitleDetail { titleCalls += id; return detailOf(id) }
+    override suspend fun similar(id: String) = similarOf(id)
     /** Full plots by title id (none by default, so the other pages keep their layout). */
     override suspend fun person(id: String?, name: String) = PersonPage(
         name, null, "Acting", "1984-03-02", "Porto", "$name is an actor known for quiet, physical performances in independent drama.",

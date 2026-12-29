@@ -167,7 +167,7 @@ class DirectRoute internal constructor(
         { sessions.current().serverUrl },
         { origin, nonce, pin -> httpProbe(origin, nonce, pin) },
         { System.currentTimeMillis() },
-        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + com.streamhub.tv.core.data.crash.BackgroundFailures),
     )
 
     private val random = SecureRandom()

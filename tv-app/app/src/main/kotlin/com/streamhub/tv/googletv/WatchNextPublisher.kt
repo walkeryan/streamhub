@@ -52,7 +52,7 @@ class WatchNextPublisher @Inject constructor(
     private val sessions: SessionStore,
     private val browse: BrowseRepository,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.streamhub.tv.core.data.crash.BackgroundFailures)
     private val lock = Mutex()
     private var pending: Job? = null
     private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }

@@ -57,7 +57,7 @@ fun homeRows(home: com.streamhub.tv.core.data.model.HomeResponse): List<RowModel
     home.rows.filter { it.tiles.isNotEmpty() }.map { r ->
         val layout = if (r.layout == RowLayout.LANDSCAPE || r.layout == RowLayout.CHANNEL || r.tiles.all { it.kind == MediaKind.CHANNEL }) CardLayout.Landscape else CardLayout.Poster
         RowModel(r.id, r.title, layout, r.tiles, r.browsePath)
-    }
+    }.uniqueBy { it.id }
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(private val source: BrowseSource) : ViewModel() {
@@ -87,8 +87,9 @@ class HomeViewModel @Inject constructor(private val source: BrowseSource) : View
                     else -> emptyList()
                     })
                 }
-                val rows = content.rows
-                cache[tab] = content
+                // Two rows with one id would stop the app (see uniqueBy).
+                val rows = content.rows.uniqueBy { it.id }
+                cache[tab] = content.copy(rows = rows)
                 if (_state.value.tab == tab) _state.update { it.copy(rows = rows, featured = content.featured, note = content.note, loading = false, error = null) }
                 if (_hero.value.tile == null) rows.firstOrNull()?.tiles?.firstOrNull()?.let { focus(it, settleMs = 0) }
             } catch (e: CancellationException) { throw e }
@@ -165,6 +166,20 @@ class TitleViewModel @Inject constructor(private val source: BrowseSource) : Vie
         val cached = (source as? BrowseRepository)?.cachedTitle(id)
         _state.value = TitleState(detail = cached, seed = seed, episodes = cached?.episodes.orEmpty(), loading = cached == null)
         reload()
+    }
+
+    /** The app's refresh count as this model last saw it (see [HomeViewModel.follow]). */
+    private var seenRefresh: Int? = null
+
+    /**
+     * The app's refresh count is [key]. The page can be away when it goes up (the web app was in front
+     * to request this title, the player played it) and comes back new, but this model stays with what
+     * it read before. So the count is kept here, and a change since it was last seen reads the title again.
+     */
+    fun follow(key: Int) {
+        val last = seenRefresh
+        seenRefresh = key
+        if (last != null && last != key) reload()
     }
 
     fun reload() {

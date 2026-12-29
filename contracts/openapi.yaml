@@ -2035,6 +2035,22 @@ components:
       required: [stopped]
       properties:
         stopped: {type: integer, description: "how many streams were stopped"}
+    TvCrashReport:
+      type: object
+      description: "What a TV app wrote down when it stopped by itself. No token, no address with a query, nothing a person typed or watched."
+      required: [kind, app_version, version_code, at, exception]
+      properties:
+        kind: {type: string, enum: [crash, background, page_restart, exit], description: "crash: the app stopped; background: a background job failed and the app went on; page_restart: the app started its hidden web page again; exit: Android's own reason for the app's end"}
+        app_version: {type: string, minLength: 1, maxLength: 32, description: "e.g. 1.14.1"}
+        version_code: {type: integer, minimum: 0}
+        at: {type: string, format: date-time, description: "when it happened, on the device's clock"}
+        thread: {type: string, nullable: true, maxLength: 100}
+        exception: {type: string, minLength: 1, maxLength: 200, description: "the exception's class name; for kind exit Android's reason (CRASH_NATIVE, ANR, LOW_MEMORY, ...)"}
+        message: {type: string, nullable: true, maxLength: 1000}
+        stack: {type: string, nullable: true, maxLength: 12000, description: "the stack trace; the first three frames are in the logged message"}
+        screen: {type: string, nullable: true, maxLength: 100, description: "the kind of screen in front: native:Title, web:title, shell:Pairing; never which title"}
+        device: {type: string, nullable: true, maxLength: 100, description: maker and model}
+        android: {type: integer, nullable: true, description: Android API level}
     OwnerMessageRequest:
       type: object
       description: "A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream, while that user is the one on it; with neither, to everyone. The device it is sent from never gets it. Both set is 422."
@@ -4324,6 +4340,34 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { type: object, required: [version_code, version_name, apk_url, sha256], properties: { version_code: {type: integer}, version_name: {type: string}, apk_url: {type: string, description: "/downloads/<file>"}, sha256: {type: string, description: 64 lower-case hex digits} } } } } }
         '404': { description: No release is published here (no manifest, or an invalid one) }
+  /app/tv/crash:
+    post:
+      summary: A TV app hands over a report of its own crash
+      description: >-
+        The TV app writes a short report to its private storage when an uncaught exception stops it
+        (kind crash), when a background job fails and the app goes on (background), when it starts its
+        hidden web page again because the page stopped answering (page_restart), and, on Android 11 and
+        later, for Android's own account of an ending no exception handler sees: a crash in native code,
+        an app that stopped answering, memory running out while the app was in front (exit). On its next
+        start, once someone is signed in, it sends each report here and deletes it on 204 and on any
+        refusal that cannot change (404 from an older server, 413, 422); 401, 403, 429 and server errors
+        keep it for the next start. The app removes tokens, the query of every address and anything that
+        looks like a secret before it writes the file. The server redacts the text again as it does every
+        log line, and logs the report as an error of logger streamhub.tv_app, so it is in
+        GET /system/dashboard errors. Nothing is stored. The body is at most 32 KB: a Content-Length
+        over that is refused with 413 and nothing is read, and a body without one is dropped at the limit.
+        The server checks, in this order, who sends (401), how many they sent (429), the size (413) and
+        the fields (422). One signed-in device may send 10 an hour and one user, over all devices and
+        sign-ins, 30 an hour (429 with Retry-After).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TvCrashReport' } } }
+      responses:
+        '204': { description: logged }
+        '401': { description: not signed in, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: "payload_too_large: more than 32 KB", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: a field is missing or too long }
+        '429': { description: "rate_limited: more than 10 reports from this device, or 30 from this user, in an hour", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /connections:
     get:
       summary: Addresses a signed-in player may fetch video from directly
