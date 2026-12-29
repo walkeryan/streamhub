@@ -1,6 +1,9 @@
 package com.streamhub.tv.shell
 
+import com.streamhub.tv.feature.browse.Dest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -32,5 +35,26 @@ class CrashTrailNamesTest {
         assertNull("Android ends apps in the background all the time", exitReasonToReport(3, inFront = false))
         assertNull("the person closed it", exitReasonToReport(10, inFront = true))
         assertNull(exitReasonToReport(1, inFront = true))
+    }
+
+    @Test fun aNativeScreenIsNamedByItsKindInWordsTheReleaseBuildCannotRename() {
+        assertEquals("native:Title", nativeScreenName(Dest.Title("tmdb:movie:1581")))
+        assertEquals("native:Home", nativeScreenName(Dest.Home()))
+        assertEquals("native:Person", nativeScreenName(Dest.Person("42", "Someone Famous")))
+        assertEquals("native:Library", nativeScreenName(Dest.Library("lib:1", "Films")))
+        assertEquals("native:Live", nativeScreenName(Dest.Live))
+        assertEquals("native:Settings", nativeScreenName(Dest.Settings("profile")))
+        assertEquals("native:MyList", nativeScreenName(Dest.MyList()))
+        assertEquals("native:Requests", nativeScreenName(Dest.Requests()))
+    }
+
+    @Test fun anEndingFromBeforeThisBuildWasInstalledIsNotReportedAsThisBuilds() {
+        // 1.13.x crashed in native code at 1000; 1.14.1 was installed at 2000. Android still remembers
+        // the ending and does not say which build it was. Before, the first start of 1.14.1 sent it as
+        // "TV app exit in 1.14.1".
+        assertFalse(exitIsThisBuilds(atMs = 1_000, reportedUpToMs = 0, installedAtMs = 2_000))
+        assertTrue(exitIsThisBuilds(atMs = 3_000, reportedUpToMs = 0, installedAtMs = 2_000))
+        assertFalse("each ending is reported once", exitIsThisBuilds(atMs = 3_000, reportedUpToMs = 3_000, installedAtMs = 2_000))
+        assertTrue("install time not known: nothing is held back", exitIsThisBuilds(atMs = 3_000, reportedUpToMs = 0, installedAtMs = 0))
     }
 }

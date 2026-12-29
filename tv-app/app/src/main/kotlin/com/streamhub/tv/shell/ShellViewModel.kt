@@ -8,6 +8,7 @@ import com.streamhub.tv.core.data.auth.NativeCredential
 import com.streamhub.tv.core.data.auth.Session
 import com.streamhub.tv.core.data.auth.SessionStore
 import com.streamhub.tv.core.data.auth.ShellEntry
+import com.streamhub.tv.core.data.auth.WebSessionTokens
 import com.streamhub.tv.core.data.auth.shellEntry
 import com.streamhub.tv.core.data.repo.PlaybackCoordinator
 import com.streamhub.tv.core.data.repo.RoomRepository
@@ -43,6 +44,7 @@ fun shellScreen(session: Session?, changingServer: Boolean, pageFailed: Boolean,
 class ShellViewModel @Inject constructor(
     private val sessions: SessionStore,
     private val tokens: AccessTokenSource,
+    private val webSession: WebSessionTokens,
     val coordinator: PlaybackCoordinator,
     private val rooms: RoomRepository,
     private val native: NativeCredential,
@@ -140,9 +142,13 @@ class ShellViewModel @Inject constructor(
         viewModelScope.launch { adoptWebSessionNow() }
     }
 
-    /** The same, waited for: returns once the web app's person is this TV's (or the page did not say). */
+    /**
+     * The same, waited for: returns once the web app's person is this TV's (or the page did not say).
+     * The TV's own credential for that person is asked from the server after, and is not waited for.
+     */
     suspend fun adoptWebSessionNow() {
-        try { tokens.currentAccessToken(null) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        try { if (webSession.adoptPerson()) viewModelScope.launch { webSession.settleNative() } }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
 
     /**

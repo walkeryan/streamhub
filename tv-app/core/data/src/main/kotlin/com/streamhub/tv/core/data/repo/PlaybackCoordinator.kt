@@ -55,7 +55,8 @@ class PlaybackCoordinator @Inject constructor(
     private var inFlight: Job? = null
     /** The attempt behind the last [PlayEvent.Error], kept whole so a retry passes the same checks. */
     private var lastFailed: Attempt? = null
-    private data class Attempt(val request: PlaybackRequest, val preflight: Boolean, val expectedOwner: CatalogScope?, val startPositionMs: Long? = null)
+    /** [pressedBy]: who was watching when Play was pressed (null: not known yet when it failed). */
+    private data class Attempt(val request: PlaybackRequest, val preflight: Boolean, val expectedOwner: CatalogScope?, val startPositionMs: Long? = null, val pressedBy: CatalogScope? = null)
     private var choiceOwner: CatalogScope? = null
     private var activeOwner: String? = null
     private var stopActive: (suspend () -> Unit)? = null
@@ -96,7 +97,7 @@ class PlaybackCoordinator @Inject constructor(
     fun cancelPending() { inFlight?.cancel(); choiceOwner=null }
 
     /** "Try again" on the error dialog. A no-op once the failure has been dismissed or superseded. */
-    fun retryLast() { val attempt = lastFailed ?: return; submit(attempt.request, attempt.preflight, attempt.expectedOwner, attempt.startPositionMs) }
+    fun retryLast() { val attempt = lastFailed ?: return; submit(attempt.request, attempt.preflight, retryOwner(attempt.expectedOwner, attempt.pressedBy), attempt.startPositionMs) }
     fun dismissError() { lastFailed = null }
 
     /**
@@ -117,12 +118,30 @@ class PlaybackCoordinator @Inject constructor(
         if(activeOwner==owner) { activeOwner=null; stopActive=null }
     }
 
+    /**
+     * Someone else is watching now, by a switch made in the web app. The native switch calls
+     * [clearForProfileSwitch] before it commits. This one runs after the switch, when the new person
+     * may already have pressed Play, so it does not touch a Play in flight (one of the person before
+     * stops by itself, see [submit]) or the descriptors kept for the player. It stops the player
+     * that still plays for the person before and forgets their failed Play and audio question.
+     */
+    suspend fun releaseForPersonBefore() {
+        val now = runCatching { sessions.current().catalogScope() }.getOrNull()
+        if (!keptFor(lastFailed?.pressedBy, now)) lastFailed = null
+        if (!keptFor(choiceOwner, now)) choiceOwner = null
+        val owner = activeOwner
+        stopActive?.invoke()
+        if (activeOwner == owner) { activeOwner = null; stopActive = null }
+    }
+
     private fun submit(request: PlaybackRequest, preflight: Boolean = true, expectedOwner: CatalogScope? = null, startPositionMs: Long? = null) {
         inFlight?.cancel()
         lastFailed = null
         inFlight = scope.launch {
+            var pressedBy: CatalogScope? = null
             try {
                 val owner=sessions.current().catalogScope()
+                pressedBy = owner
                 if(expectedOwner != null && expectedOwner != owner) return@launch
                 direct.settle()
                 val result=audioPlaybackAttempt(request, preflight, prewarm::options, api::resolve, {
@@ -139,7 +158,7 @@ class PlaybackCoordinator @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lastFailed = Attempt(request, preflight, expectedOwner, startPositionMs)
+                lastFailed = Attempt(request, preflight, expectedOwner, startPositionMs, pressedBy)
                 _events.emit(PlayEvent.Error(describePlayFailure(request.id, e)))
             }
         }
@@ -173,6 +192,16 @@ class PlaybackCoordinator @Inject constructor(
 
     // Channel zapping uses the player's scoped audio preflight; no unguarded direct resolver.
 }
+
+/**
+ * Whose "Try again" a failed Play is: the person it was bound to, or else the person who pressed it.
+ * A retry for anyone else does nothing. Before, a plain Play was bound to nobody, so after a switch
+ * in the web app "Try again" played the last person's title as the new person.
+ */
+internal fun retryOwner(expectedOwner: CatalogScope?, pressedBy: CatalogScope?): CatalogScope? = expectedOwner ?: pressedBy
+
+/** Whether something kept for [owner] (a failed Play, an audio question) stays when [now] is watching: only their own. */
+internal fun keptFor(owner: CatalogScope?, now: CatalogScope?): Boolean = owner != null && owner == now
 
 /** A failed press of Play, worded by what was asked for: a recording is refused in the server's own words. */
 internal fun describePlayFailure(id: String, e: Throwable): UserError =

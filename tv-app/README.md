@@ -164,6 +164,21 @@ cp local.properties.example local.properties   # set sdk.dir to your SDK path
 ./gradlew testDebugUnitTest                     # JVM unit tests of every module (what CI runs)
 ```
 
+### Reading a crash report of a release build
+
+The app sends its own crash reports to the server (`POST /app/tv/crash`; they are on the Dashboard's
+error list, logger `streamhub.tv_app`). The release build is shrunk and optimized by R8 but not
+renamed (`-dontobfuscate` in `app/proguard-rules.pro`), so a report's exception, classes and methods
+are the real names and can be read as they are. Two things R8 still changes:
+
+- A method R8 moved into its caller is not a line of its own in the stack.
+- The file name and line number of a stack line are R8's own: `(r8-map-id-51aacec5:29)`.
+
+To turn those into source lines, keep `app/build/outputs/mapping/release/mapping.txt` of every build
+that is published (name it by `versionCode`; it is about 100 MB). The eight hex digits after
+`r8-map-id-` are the start of that file's `pg_map_id`, so a report says which file belongs to it.
+Then: `retrace mapping.txt stack.txt` (`retrace` is in the SDK's `cmdline-tools/latest/bin`).
+
 Headless SDK install (Linux):
 
 ```bash

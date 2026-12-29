@@ -8445,7 +8445,7 @@ export interface paths {
         put?: never;
         /**
          * A TV app hands over a report of its own crash
-         * @description Sent by the TV app on its next start, once someone is signed in. Logged as an error of logger streamhub.tv_app (GET /system/dashboard errors); nothing is stored. At most 32 KB, and 10 an hour for one signed-in device. The web app does not call it.
+         * @description Sent by the TV app on its next start, once someone is signed in. Logged as an error of logger streamhub.tv_app (GET /system/dashboard errors); nothing is stored. At most 32 KB (more is refused and not read), 10 an hour for one signed-in device and 30 an hour for one user. The web app does not call it.
          */
         post: {
             parameters: {
@@ -8467,7 +8467,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description payload_too_large: more than 32 KB, or no Content-Length */
+                /** @description payload_too_large: more than 32 KB */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -8476,7 +8476,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description rate_limited: more than 10 reports from this device in an hour */
+                /** @description rate_limited: more than 10 reports from this device, or 30 from this user, in an hour */
                 429: {
                     headers: {
                         [name: string]: unknown;

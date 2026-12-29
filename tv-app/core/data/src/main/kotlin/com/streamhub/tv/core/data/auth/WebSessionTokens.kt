@@ -119,17 +119,22 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
      */
     @Volatile var onUnresponsive: (() -> Unit)? = null
     private val unanswered = java.util.concurrent.atomic.AtomicInteger(0)
-    /** Questions that wait for a page that is still starting: they were not put to it yet. */
-    private val parked: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Questions that wait for a page that is still starting; each is completed when it is put to the page. */
+    private val parked = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
     /**
      * Question [id] waits for a page that is still starting (the shell asks it once the page is up).
-     * If it runs out of time while it waits, the page never had it, so that is not a page that fails
-     * to answer. Before this, two such waits ended the page's process while it was only loading.
+     * The shell calls this before it keeps the question, so [put] always comes after. While it waits,
+     * the page does not have it: running out of time here is not a page that fails to answer.
+     * Before this, two such waits ended the page's process while it was only loading.
      */
-    fun park(id: String) { if (pending.containsKey(id)) parked += id }
-    /** Question [id] has now been put to the page: from here on, no answer in time counts against the page. */
-    fun put(id: String) { parked -= id }
+    fun park(id: String) { if (pending.containsKey(id)) parked.putIfAbsent(id, CompletableDeferred()) }
+    /**
+     * Question [id] has now been put to the page. Its time to answer starts here, not when the
+     * question was asked: a page that took 14 seconds to start had one second left to answer, missed
+     * it, and was ended although it had just come up.
+     */
+    fun put(id: String) { parked[id]?.complete(Unit) }
     private val random = SecureRandom()
 
     /** [ask] sends the request to the page; false when there is no page to ask. */
@@ -137,7 +142,10 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
     fun detach() { channel = null; silence() }
 
     /** Every question still waiting ends unanswered (the page failed or went away), so its asker moves on at once. */
-    fun silence() { pending.values.forEach { it.complete(PageAnswer.Silent) }; pending.clear(); parked.clear() }
+    fun silence() {
+        pending.values.forEach { it.complete(PageAnswer.Silent) }; pending.clear()
+        parked.values.forEach { it.complete(Unit) }; parked.clear()
+    }
 
     suspend fun request(rejected: String?): WebToken? = (ask(rejected) as? PageAnswer.Answered)?.token
 
@@ -147,8 +155,11 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
         val answer = CompletableDeferred<PageAnswer>()
         pending[id] = answer
         return try {
-            if (!ask(id, rejected)) PageAnswer.Silent
-            else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent.also { if (!parked.remove(id)) timedOut() }
+            if (!ask(id, rejected)) return PageAnswer.Silent
+            // Parked: first the wait for the page to start (not counted against it), then its own time to answer.
+            val start = parked[id]
+            if (start != null && withTimeoutOrNull(timeoutMs) { start.await() } == null) return PageAnswer.Silent
+            withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent.also { timedOut() }
         } finally { pending.remove(id); parked.remove(id) }
     }
 
@@ -173,20 +184,40 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
  * own credential instead (see NativeSession.kt), which the first answer of the web app sets up.
  */
 @Singleton
-class WebSessionTokens @Inject constructor(
+class WebSessionTokens internal constructor(
     private val broker: WebTokenBroker,
-    private val store: SessionStore,
-    private val native: NativeCredential,
+    private val adopt: suspend (WebToken) -> Boolean,
+    private val ensureNative: suspend () -> Unit,
+    private val nativeToken: suspend (rejected: String?) -> String?,
 ) : AccessTokenSource {
+    @Inject constructor(broker: WebTokenBroker, store: SessionStore, native: NativeCredential) :
+        this(broker, store::adoptWebToken, native::ensure, native::accessToken)
+
     override suspend fun currentAccessToken(rejected: String?): String? {
         val answer = broker.ask(rejected)
         // A page that answered "no session" is signed out, and the shell follows it; only silence falls back.
-        if (answer is PageAnswer.Silent) return native.accessToken(rejected)
+        if (answer is PageAnswer.Silent) return nativeToken(rejected)
         val token = (answer as PageAnswer.Answered).token ?: return null
-        if (pageCouldNotRenew(token, rejected)) return native.accessToken(rejected)
-        if (!store.adoptWebToken(token)) return null
-        // Its failure changes nothing for the web app's answer: the next answer tries again.
-        try { native.ensure() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        if (pageCouldNotRenew(token, rejected)) return nativeToken(rejected)
+        if (!adopt(token)) return null
+        settleNative()
         return token.access
+    }
+
+    /**
+     * Asks the page who is watching and makes that person this TV's. True when the page answered.
+     * Unlike [currentAccessToken] it does not wait for the TV's own credential ([settleNative]): that
+     * is a request to the server, and whoever only needs to know the person (native browsing coming
+     * back in front) must not wait for it.
+     */
+    suspend fun adoptPerson(): Boolean {
+        val answer = broker.ask(null) as? PageAnswer.Answered ?: return false
+        answer.token?.let { adopt(it) }
+        return true
+    }
+
+    /** Makes sure the session has the TV's own credential. Its failure changes nothing: the next answer tries again. */
+    suspend fun settleNative() {
+        try { ensureNative() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
 }

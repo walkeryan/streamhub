@@ -143,8 +143,11 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     "remote_check": (6, 60),
     "remote_probe": (30, 60),
     # A TV app's crash reports, counted for one signed-in device (not one address): a few after a
-    # bad start are all there is to send, and a broken or hostile client cannot fill the error list.
+    # bad start are all there is to send. A device that signs in again starts a new count, so the
+    # reports of one user, over all their devices and sign-ins, are counted too: without that count
+    # anyone signed in could fill the Dashboard's error list (200 places) and push real errors out.
     "tv_crash": (10, 3600),
+    "tv_crash_user": (30, 3600),
 }
 
 

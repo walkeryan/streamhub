@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.os.Build
 import com.streamhub.tv.core.data.crash.CrashReports
+import com.streamhub.tv.shell.exitIsThisBuilds
 import com.streamhub.tv.shell.exitReasonToReport
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -45,9 +46,13 @@ class StreamHubApp : Application(), SingletonImageLoader.Factory {
         val manager = getSystemService(ActivityManager::class.java) ?: return
         val prefs = getSharedPreferences("crash_reports", MODE_PRIVATE)
         val seen = prefs.getLong("last_exit_ms", 0L)
-        val exits = manager.getHistoricalProcessExitReasons(null, 0, 5).filter { it.timestamp > seen }
-        if (exits.isEmpty()) return
-        prefs.edit().putLong("last_exit_ms", exits.maxOf { it.timestamp }).apply()
+        val all = manager.getHistoricalProcessExitReasons(null, 0, 5)
+        if (all.isEmpty()) return
+        // When this build was installed. Unknown (0): nothing is held back.
+        val installed = runCatching { packageManager.getPackageInfo(packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        val exits = all.filter { exitIsThisBuilds(it.timestamp, reportedUpToMs = seen, installedAtMs = installed) }
+        // Every ending seen is marked as seen, also those of an earlier build that are not reported.
+        prefs.edit().putLong("last_exit_ms", maxOf(seen, all.maxOf { it.timestamp })).apply()
         exits.sortedBy { it.timestamp }.forEach { exit ->
             val name = exitReasonToReport(exit.reason, inFront = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) ?: return@forEach
             CrashReports.recordExit(name, exit.description, exit.timestamp)

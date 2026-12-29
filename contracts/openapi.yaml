@@ -4354,17 +4354,20 @@ paths:
         keep it for the next start. The app removes tokens, the query of every address and anything that
         looks like a secret before it writes the file. The server redacts the text again as it does every
         log line, and logs the report as an error of logger streamhub.tv_app, so it is in
-        GET /system/dashboard errors. Nothing is stored. The body is at most 32 KB (413 beyond; a
-        Content-Length is required) and one signed-in device may send 10 an hour (429 with Retry-After).
+        GET /system/dashboard errors. Nothing is stored. The body is at most 32 KB: a Content-Length
+        over that is refused with 413 and nothing is read, and a body without one is dropped at the limit.
+        The server checks, in this order, who sends (401), how many they sent (429), the size (413) and
+        the fields (422). One signed-in device may send 10 an hour and one user, over all devices and
+        sign-ins, 30 an hour (429 with Retry-After).
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/TvCrashReport' } } }
       responses:
         '204': { description: logged }
         '401': { description: not signed in, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '413': { description: "payload_too_large: more than 32 KB, or no Content-Length", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: "payload_too_large: more than 32 KB", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: a field is missing or too long }
-        '429': { description: "rate_limited: more than 10 reports from this device in an hour", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { description: "rate_limited: more than 10 reports from this device, or 30 from this user, in an hour", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /connections:
     get:
       summary: Addresses a signed-in player may fetch video from directly
