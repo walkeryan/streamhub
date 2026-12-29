@@ -30,8 +30,6 @@ import kotlinx.serialization.json.contentOrNull
 import java.time.Instant
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -148,18 +146,19 @@ class BrowseRepository @Inject constructor(
     private val sessions: SessionStore,
     @ApplicationContext private val context: Context,
 ) : BrowseSource {
-    private val lock = Mutex()
-    private var scope: String? = null
-    private val titles = object : LinkedHashMap<String, TitleDetail>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TitleDetail>) = size > 120
-    }
-    private var homeCache: HomeResponse? = null
-
-    private suspend fun scoped() {
+    private val kept = PersonCache()
+    /** Drops what was kept for someone else. Returns the cache's epoch: an answer is kept only while it is still this. */
+    private suspend fun scoped(): Int {
         val s = sessions.current()
-        val key = "${s.serverUrl}|${s.profile?.id}"
-        lock.withLock { if (scope != key) { scope = key; titles.clear(); homeCache = null; liveScope = null } }
+        return kept.enter("${s.serverUrl}|${s.profile?.id}") { liveScope = null }
     }
+
+    /**
+     * Someone else is watching now. What was kept for the person before is dropped at once, so a
+     * screen that opens next never draws their Home or their title page first. Without this the
+     * drop waited for the next request ([scoped]), and the first frame used the old person's data.
+     */
+    fun forgetPerson() { kept.forget(); liveScope = null }
 
     /** The web app's saved Live TV choices (profile prefs `liveFilters.v1`): language and region. */
     private data class LiveScope(val languages: List<String>?, val country: String?)
@@ -180,13 +179,16 @@ class BrowseRepository @Inject constructor(
     private suspend fun recentKey() = "recent:${sessions.current().profile?.id ?: "anyone"}"
 
     /** What was last loaded for Home, for an instant first frame; null before the first load. */
-    fun cachedHome(): HomeResponse? = homeCache
-    fun cachedTitle(id: String): TitleDetail? = synchronized(titles) { titles[id] }
+    fun cachedHome(): HomeResponse? = kept.home()
+    fun cachedTitle(id: String): TitleDetail? = kept.title(id)
 
     /** Progress changed (the player closed): rows and resume points are read again. */
-    fun invalidateProgress() { homeCache = null; synchronized(titles) { titles.clear() } }
+    fun invalidateProgress() = kept.clear()
 
-    override suspend fun home(): HomeResponse { scoped(); return api.home().also { homeCache = it } }
+    override suspend fun home(): HomeResponse {
+        val asked = scoped()
+        return api.home().also { kept.putHome(asked, it) }
+    }
     override suspend fun forYou(): ForYouFeed { scoped(); return api.forYou(TimeZone.getDefault().id) }
     override suspend fun popular(): List<Pair<String, List<Tile>>> = coroutineScope {
         scoped()
@@ -195,8 +197,8 @@ class BrowseRepository @Inject constructor(
         listOf("Popular movies" to movies.await(), "Popular shows" to shows.await()).filter { it.second.isNotEmpty() }
     }
     override suspend fun title(id: String): TitleDetail {
-        scoped()
-        return api.title(id).also { synchronized(titles) { titles[id] = it } }
+        val asked = scoped()
+        return api.title(id).also { kept.putTitle(asked, it, id) }
     }
     override suspend fun similar(id: String): List<Tile> { scoped(); return api.similar(id).tiles }
     override suspend fun person(id: String?, name: String): PersonPage? {
@@ -253,10 +255,10 @@ class BrowseRepository @Inject constructor(
     override suspend fun lockAdult() { scoped(); api.adultLock() }
 
     override suspend fun mediaState(id: String): MediaState { scoped(); return api.mediaState(id) }
-    override suspend fun setSaved(id: String, saved: Boolean) { scoped(); if (saved) api.addToWatchlist(id) else api.removeFromWatchlist(id); homeCache = null }
-    override suspend fun rate(id: String, vote: String?) { scoped(); api.rate(id, vote); homeCache = null }
-    override suspend fun removeFromLibrary(id: String) { scoped(); api.removeFromLibrary(id); homeCache = null }
-    override suspend fun restoreToLibrary(id: String) { scoped(); api.restoreToLibrary(id); homeCache = null }
+    override suspend fun setSaved(id: String, saved: Boolean) { scoped(); if (saved) api.addToWatchlist(id) else api.removeFromWatchlist(id); kept.dropHome() }
+    override suspend fun rate(id: String, vote: String?) { scoped(); api.rate(id, vote); kept.dropHome() }
+    override suspend fun removeFromLibrary(id: String) { scoped(); api.removeFromLibrary(id); kept.dropHome() }
+    override suspend fun restoreToLibrary(id: String) { scoped(); api.restoreToLibrary(id); kept.dropHome() }
 
     override suspend fun search(q: String, discover: Boolean): SearchResponse { scoped(); return api.search(q, discover, people = discover) }
     override suspend fun popularSearches(): List<Tile> { scoped(); return api.discover("movies", NativeDiscoveryFilters()).tiles.take(18) }

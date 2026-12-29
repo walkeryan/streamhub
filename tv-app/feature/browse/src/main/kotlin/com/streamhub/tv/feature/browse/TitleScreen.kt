@@ -95,8 +95,7 @@ fun TitleScreen(
     active: Boolean = true,
 ) {
     LaunchedEffect(id) { vm.load(id, seed) }
-    var lastRefresh by remember { mutableIntStateOf(refreshKey) }
-    LaunchedEffect(refreshKey) { if (refreshKey != lastRefresh) { lastRefresh = refreshKey; vm.reload() } }
+    LaunchedEffect(refreshKey) { vm.follow(refreshKey) }
     val state by vm.state.collectAsStateWithLifecycle()
     TitleContent(state, memory, actions, onOpen, onPerson, onTitle, onSeason = vm::chooseSeason, active = active)
 }
@@ -221,7 +220,7 @@ internal fun TitleContent(
             }
             if (d != null && d.seasons.size > 1) item("seasons") {
                 LazyRow(contentPadding = PaddingValues(start = Look.ContentStart), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.focusRestorer().testTag("seasons")) {
-                    itemsIndexed(d.seasons, key = { _, s -> s.id }) { i, s -> Pill(s.title, i == state.seasonIndex, { onSeason(i) }, Modifier.remembered(memory, "season/${s.id}")) }
+                    itemsIndexed(d.seasons, key = { i, _ -> i }) { i, s -> Pill(s.title, i == state.seasonIndex, { onSeason(i) }, Modifier.remembered(memory, "season/${s.id}")) }
                 }
             }
             if (state.episodes.isNotEmpty() && d?.kind != MediaKind.EPISODE) item("episodes") {
@@ -236,10 +235,12 @@ internal fun TitleContent(
                 }
             }
             if (d != null && d.cast.isNotEmpty()) item("cast") {
+                // The same name can be in the cast twice (two parts): only the first is listed.
+                val cast = remember(d.cast) { d.cast.uniqueBy { it.name } }
                 Column {
                     Text("Cast & Crew", style = Look.RowTitle, modifier = Modifier.padding(start = Look.ContentStart, bottom = 8.dp))
                     LazyRow(contentPadding = PaddingValues(start = Look.ContentStart, end = 48.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.focusRestorer().testTag("cast")) {
-                        items(d.cast, key = { it.name + (it.character ?: "") }) { c ->
+                        items(cast, key = { it.name }) { c ->
                             PersonCircle(c.name, c.character, c.photo, { onPerson(c.id, c.name) }, Modifier.remembered(memory, "cast/${c.name}"))
                         }
                     }

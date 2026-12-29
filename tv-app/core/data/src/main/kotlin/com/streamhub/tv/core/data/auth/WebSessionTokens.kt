@@ -119,6 +119,17 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
      */
     @Volatile var onUnresponsive: (() -> Unit)? = null
     private val unanswered = java.util.concurrent.atomic.AtomicInteger(0)
+    /** Questions that wait for a page that is still starting: they were not put to it yet. */
+    private val parked: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Question [id] waits for a page that is still starting (the shell asks it once the page is up).
+     * If it runs out of time while it waits, the page never had it, so that is not a page that fails
+     * to answer. Before this, two such waits ended the page's process while it was only loading.
+     */
+    fun park(id: String) { if (pending.containsKey(id)) parked += id }
+    /** Question [id] has now been put to the page: from here on, no answer in time counts against the page. */
+    fun put(id: String) { parked -= id }
     private val random = SecureRandom()
 
     /** [ask] sends the request to the page; false when there is no page to ask. */
@@ -126,7 +137,7 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
     fun detach() { channel = null; silence() }
 
     /** Every question still waiting ends unanswered (the page failed or went away), so its asker moves on at once. */
-    fun silence() { pending.values.forEach { it.complete(PageAnswer.Silent) }; pending.clear() }
+    fun silence() { pending.values.forEach { it.complete(PageAnswer.Silent) }; pending.clear(); parked.clear() }
 
     suspend fun request(rejected: String?): WebToken? = (ask(rejected) as? PageAnswer.Answered)?.token
 
@@ -137,8 +148,8 @@ class WebTokenBroker internal constructor(private val timeoutMs: Long) {
         pending[id] = answer
         return try {
             if (!ask(id, rejected)) PageAnswer.Silent
-            else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent.also { timedOut() }
-        } finally { pending.remove(id) }
+            else withTimeoutOrNull(timeoutMs) { answer.await() } ?: PageAnswer.Silent.also { if (!parked.remove(id)) timedOut() }
+        } finally { pending.remove(id); parked.remove(id) }
     }
 
     /** The page's answer to request [id] (raw JSON from the bridge). False for an id nobody is waiting on. */

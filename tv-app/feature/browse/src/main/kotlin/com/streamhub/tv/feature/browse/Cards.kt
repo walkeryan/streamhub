@@ -89,12 +89,21 @@ internal fun Modifier.remembered(memory: FocusMemory?, key: String): Modifier {
     return this.focusRequester(r).onFocusChanged { if (it.isFocused) memory.last = key }
 }
 
+/**
+ * A lazy list stops the whole app when two of its items have the same key. The hub can send the same
+ * title, season or cast name twice, so every list keyed by what the hub sent keeps only the first of each.
+ */
+internal fun <T> List<T>.uniqueBy(key: (T) -> Any?): List<T> {
+    val seen = HashSet<Any?>()
+    return if (all { seen.add(key(it)) }) this else distinctBy(key)
+}
+
 /** A row of a screen: its title and the cards, scrolling so the focused card stays at the row's start. */
 @Composable
 internal fun CardRow(
     title: String,
     rowKey: String,
-    tiles: List<Tile>,
+    allTiles: List<Tile>,
     layout: CardLayout,
     memory: FocusMemory?,
     onFocus: (Tile) -> Unit,
@@ -109,6 +118,7 @@ internal fun CardRow(
 ) {
     val context = LocalContext.current
     val d = LocalDensity.current
+    val tiles = remember(allTiles) { allTiles.uniqueBy { it.id } }
     val (w, h) = layout.size()
     val wpx = with(d) { w.roundToPx() }
     val hpx = with(d) { h.roundToPx() }

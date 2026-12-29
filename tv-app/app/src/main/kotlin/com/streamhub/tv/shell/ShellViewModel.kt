@@ -137,9 +137,12 @@ class ShellViewModel @Inject constructor(
      * theirs was refused. The same person changes nothing.
      */
     fun adoptWebSession() {
-        viewModelScope.launch {
-            try { tokens.currentAccessToken(null) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-        }
+        viewModelScope.launch { adoptWebSessionNow() }
+    }
+
+    /** The same, waited for: returns once the web app's person is this TV's (or the page did not say). */
+    suspend fun adoptWebSessionNow() {
+        try { tokens.currentAccessToken(null) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
 
     /**

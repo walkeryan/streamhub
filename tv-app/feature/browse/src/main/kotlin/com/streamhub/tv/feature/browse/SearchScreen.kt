@@ -311,6 +311,7 @@ internal fun SmallPill(label: String, modifier: Modifier = Modifier, onClick: ()
 
 @Composable
 private fun Popular(tiles: List<Tile>, memory: FocusMemory, open: SearchOpen) {
+    val shown = remember(tiles) { tiles.uniqueBy { it.id } }
     Column(Modifier.fillMaxSize().testTag("search:popular")) {
         Text("You can search titles, people, genres and more…", style = Look.Caption.copy(fontSize = 14.sp, color = Color(0xE6FFFFFF)), modifier = Modifier.padding(top = 22.dp))
         Text("Popular Searches", style = Look.RowTitle, modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
@@ -321,7 +322,7 @@ private fun Popular(tiles: List<Tile>, memory: FocusMemory, open: SearchOpen) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.focusRestorer(),
         ) {
-            items(tiles, key = { it.id }) { t ->
+            items(shown, key = { it.id }) { t ->
                 PosterCard(t, open.title, onFocus = {}, Modifier.remembered(memory, "popular/${t.id}"), width = 119.dp, height = 172.dp, captioned = true)
             }
         }
@@ -366,13 +367,14 @@ private fun Results(r: SearchResults, stale: Boolean, discovering: Boolean, memo
 
 @Composable
 private fun <T> ResultRow(title: String, key: String, items: List<T>, id: (T) -> String, card: @Composable (T) -> Unit) {
+    val shown = remember(items) { items.uniqueBy(id) }
     Column(Modifier.fillMaxWidth().testTag("results:$key")) {
         Text(title, style = Look.RowTitle, modifier = Modifier.padding(bottom = 8.dp))
         LazyRow(
             contentPadding = PaddingValues(end = 48.dp, top = 2.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(Look.CardGap),
             modifier = Modifier.focusRestorer(),
-        ) { items(items, key = id) { card(it) } }
+        ) { items(shown, key = id) { card(it) } }
     }
 }
 

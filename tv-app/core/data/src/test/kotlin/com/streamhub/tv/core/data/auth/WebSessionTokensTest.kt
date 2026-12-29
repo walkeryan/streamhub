@@ -99,6 +99,21 @@ class WebSessionTokensTest {
         assertEquals("counted afresh after a report", 1, reported)
     }
 
+    @Test fun questionsThatOnlyWaitedForAStartingPageDoNotCountAgainstIt() = runBlocking {
+        val broker = WebTokenBroker(timeoutMs = 30)
+        var reported = 0
+        broker.onUnresponsive = { reported++ }
+        // The page is still starting: the shell keeps each question to ask later, and says so.
+        val waiting = mutableListOf<String>()
+        broker.attach { id, _ -> waiting += id; broker.park(id); true }
+        repeat(4) { assertNull(broker.request(null)) }
+        assertEquals("a page that was never asked is not a stuck page", 0, reported)
+        // Once a question has really been put to the page, silence counts again.
+        broker.attach { id, _ -> broker.park(id); broker.put(id); true }
+        repeat(2) { assertNull(broker.request(null)) }
+        assertEquals(1, reported)
+    }
+
     @Test fun anAnswerOrNoPageAtAllIsNotAnUnresponsivePage() = runBlocking {
         val broker = WebTokenBroker(timeoutMs = 30)
         var reported = 0

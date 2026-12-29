@@ -160,6 +160,15 @@ import com.streamhub.tv.shell.jsAnswer
 import com.streamhub.tv.shell.openRouteScript
 import com.streamhub.tv.shell.overlayDone
 import com.streamhub.tv.shell.validWebRoute
+import com.streamhub.tv.shell.webScreenName
+import com.streamhub.tv.core.data.crash.CrashReportSender
+import com.streamhub.tv.core.data.crash.CrashReports
+import com.streamhub.tv.core.data.crash.CrashTrail
+import com.streamhub.tv.core.data.crash.ShellEvent
+import com.streamhub.tv.feature.browse.PersonBrowsing
+import androidx.compose.runtime.SideEffect
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -184,12 +193,13 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var playerFactory: PlayerFactory
     @Inject lateinit var watchNext: WatchNextPublisher
     @Inject lateinit var signals: DeviceSignals
+    @Inject lateinit var crashSender: CrashReportSender
 
     private val vm: ShellViewModel by viewModels()
     private val updatePrompt: UpdatePromptViewModel by viewModels()
     private val browseVm: NativeBrowseViewModel by viewModels()
-    /** Native browsing's back stack and focus, kept while the web app or the player is in front. */
-    private val browseState = BrowseHostState()
+    /** Native browsing's back stack and focus for whoever is watching, kept while the web app or the player is in front. */
+    private val browseState: BrowseHostState get() = browseVm.people.state
     /** The web app is loaded and has installed `window.streamhubShell` (it can answer token requests). */
     private val webAppReady = MutableStateFlow(false)
     /** The page failed to load: token questions are not put to it (they end unanswered at once). */
@@ -413,7 +423,7 @@ class MainActivity : ComponentActivity() {
             if (pageDown) false
             else if (webAppReady.value) { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
             // Native browsing asks before the page has finished starting: the question waits for it.
-            else if (nativeMode) { synchronized(pendingTokenAsks) { pendingTokenAsks += id to rejected }; true }
+            else if (nativeMode) { synchronized(pendingTokenAsks) { pendingTokenAsks += id to rejected }; tokenBroker.park(id); true }
             else if (!controller.ready) false
             else { webView.post { webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }; true }
         }
@@ -459,7 +469,7 @@ class MainActivity : ComponentActivity() {
                 // The web app is up for a person (at start, after pairing, after a switch): the Watch Next row follows.
                 launch {
                     combine(webAppReady, browseVm.profileId) { ready, id -> id.takeIf { ready } }.distinctUntilChanged()
-                        .collect { if (it != null) watchNext.refreshSoon() }
+                        .collect { if (it != null) { watchNext.refreshSoon(); crashSender.sendSoon() } }
                 }
                 launch { vm.screen.collect { checkForUpdate() } }
                 launch {
@@ -534,6 +544,7 @@ class MainActivity : ComponentActivity() {
         // With native browsing the web app stays loaded (it owns the session and answers token requests)
         // but is hidden and takes no keys, unless a screen of it is shown over native browsing.
         val web = screen == ShellScreen.Web && !nativeShown
+        if (screen != ShellScreen.Web) CrashTrail.screen = "shell:$screen" else if (web && overlay.value == null) CrashTrail.screen = "web"
         webView.visibility = if (web) View.VISIBLE else View.INVISIBLE
         webView.isFocusable = web
         composeView.descendantFocusability = if (web) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -551,6 +562,8 @@ class MainActivity : ComponentActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (pageRestartedAt != 0L && now - pageRestartedAt < PAGE_RESTART_EVERY_MS) return
         pageRestartedAt = now
+        // Written down like a crash: on the screen this looks like one (the app starts again).
+        CrashReports.record("page_restart", ShellEvent("The hidden web page answered no token question in time; it was started again."))
         dropTokenAsks()
         val ended = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && runCatching { webView.webViewRenderProcess?.terminate() == true }.getOrDefault(false)
         if (!ended) vm.session.value?.let(controller::reload)
@@ -573,7 +586,7 @@ class MainActivity : ComponentActivity() {
             if (!controller.ready) return@launch
             webAppReady.value = true
             val asks = synchronized(pendingTokenAsks) { pendingTokenAsks.toList().also { pendingTokenAsks.clear() } }
-            asks.forEach { (id, rejected) -> webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }
+            asks.forEach { (id, rejected) -> tokenBroker.put(id); webView.evaluateJavascript(tokenRequestScript(id, rejected), null) }
             pendingRoute?.let { pendingRoute = null; openWebRoute(it) }
         }
     }
@@ -591,23 +604,41 @@ class MainActivity : ComponentActivity() {
             vm.retryForWeb()
             vm.session.value?.let(controller::reload)
         }
+        CrashTrail.screen = webScreenName(route)
         if (!webAppReady.value) { pendingRoute = route; overlay.value = WebOverlay(route, null); return }
         webView.evaluateJavascript(openRouteScript(route)) { base -> overlay.value = WebOverlay(route, jsAnswer(base)) }
         overlay.value = WebOverlay(route, null)
     }
 
-    private fun closeOverlay() {
+    /**
+     * The web app steps back and native browsing shows again. "Who's watching?" may have handed this TV
+     * to someone else while the web app was in front, so the web app's person is taken first and
+     * native browsing is shown after. Before, it was shown first: its first frames and first requests
+     * were still the previous person's. A page that does not say in time is not waited for; [now] does not wait at all.
+     */
+    private fun closeOverlay(now: Boolean = false) {
+        val closing = overlay.value
+        if (closing == null || now || !webAppReady.value) { showNativeAgain(); vm.adoptWebSession(); return }
+        if (closingOverlay?.isActive == true) return
+        closingOverlay = lifecycleScope.launch {
+            val adopted = withTimeoutOrNull(ADOPT_BEFORE_CLOSE_MS) { vm.adoptWebSessionNow() } != null
+            // Something else may have taken the screen meanwhile ("Who's watching?" again, another web page).
+            if (overlay.value == closing) showNativeAgain()
+            if (!adopted) vm.adoptWebSession()
+        }
+    }
+    private var closingOverlay: Job? = null
+
+    private fun showNativeAgain() {
         overlay.value = null
         refreshKey.value++
-        // "Who's watching?" may have handed this TV to someone else while the web app was in front.
-        vm.adoptWebSession()
     }
 
     /** The web app asks to be in front of native browsing ("Who's watching?"), or is done. */
     private fun attention(kind: String, on: Boolean) {
         if (!nativeMode) return
         val now = overlay.value
-        if (on) overlay.value = (now ?: WebOverlay("", null)).copy(attention = kind)
+        if (on) { CrashTrail.screen = "web:$kind"; overlay.value = (now ?: WebOverlay("", null)).copy(attention = kind) }
         else if (now?.attention == kind) closeOverlay()
     }
 
@@ -668,7 +699,7 @@ class MainActivity : ComponentActivity() {
 
     /** Native browsing at Home, the web app and the menu out of the way; its navigator, to go on from there. */
     private fun nativeHome(): BrowseNavigator {
-        if (overlay.value != null) closeOverlay()
+        if (overlay.value != null) closeOverlay(now = true)
         browseState.menuOpen.value = false
         return browseState.navigator.also { it.home() }
     }
@@ -809,6 +840,8 @@ class MainActivity : ComponentActivity() {
         const val PAGE_RESTART_EVERY_MS = 120_000L
         /** Outlives the activity: ending the page's process recreates it, and the wait must hold across that. */
         private var pageRestartedAt = 0L
+        /** How long the web app has to say who is watching before native browsing shows again anyway. */
+        private const val ADOPT_BEFORE_CLOSE_MS = 1_500L
         /** The player's final progress report is on its way when it closes; Watch Next is read after it. */
         const val WATCH_NEXT_AFTER_PLAYER_MS = 2_500L
         /** View.setPreferKeepClearRects exists from Android 13 (API 33). */
@@ -910,7 +943,13 @@ class MainActivity : ComponentActivity() {
         }
         val switching by switchProfileOpen.collectAsStateWithLifecycle()
         Box(Modifier.fillMaxSize()) {
-            BrowseHost(actions, access, state = browseState, refreshKey = refresh)
+            // Each person has their own screens and view models: after a switch nothing of the last person is drawn.
+            PersonBrowsing(browseVm.people) { state ->
+                // For a crash report: the kind of screen in front, never which title.
+                val dest = state.navigator.current::class.simpleName
+                SideEffect { CrashTrail.screen = "native:$dest" }
+                BrowseHost(actions, access, state = state, refreshKey = refresh)
+            }
             // Switch Profile: the native picker over browsing. A switch re-seeds the web app itself (see SessionStore.saveUserSwitchTokens).
             if (switching) Box(
                 Modifier.fillMaxSize()

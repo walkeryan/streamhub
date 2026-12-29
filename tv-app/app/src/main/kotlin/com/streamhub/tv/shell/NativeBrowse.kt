@@ -14,9 +14,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import com.streamhub.tv.core.data.model.Favorite
 import com.streamhub.tv.core.data.model.Tile
+import com.streamhub.tv.core.data.repo.ChannelListCache
 import com.streamhub.tv.core.data.repo.MeRepository
 import com.streamhub.tv.core.data.repo.MeState
 import com.streamhub.tv.feature.browse.BrowseAccess
+import com.streamhub.tv.feature.browse.BrowsePeople
 import com.streamhub.tv.feature.browse.BrowseRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -86,6 +88,7 @@ class NativeBrowseViewModel @Inject constructor(
     private val me: MeRepository,
     private val api: StreamHubApi,
     private val browse: BrowseRepository,
+    private val channels: ChannelListCache,
 ) : ViewModel() {
     /** Null until the setting has been read. */
     val enabled: StateFlow<Boolean?> = prefs.nativeBrowse.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -108,7 +111,19 @@ class NativeBrowseViewModel @Inject constructor(
     /** Phone control for the current person: null until it has been read (no one signed in, or just switched). */
     val phoneControl = MutableStateFlow<Boolean?>(null)
 
+    /**
+     * Whose native browsing is on screen, with its screens and view models. Kept here, so it also
+     * survives the activity being made again (the hidden web page was restarted).
+     */
+    val people = BrowsePeople()
+
     init {
+        viewModelScope.launch {
+            sessions.session.map { s -> s.profile?.id?.let { "${s.serverUrl}|$it" } }.distinctUntilChanged().collect { person ->
+                // Someone else is watching: browsing starts again for them, and nothing read for the person before is shown.
+                if (people.show(person)) forgetPerson()
+            }
+        }
         viewModelScope.launch { profileId.collect { id -> if (id != null) runCatching { me.refresh() } } }
         viewModelScope.launch {
             profileId.collect { id -> phoneControl.value = id?.let { prefs.phoneControl(it).first() } }
@@ -124,6 +139,21 @@ class NativeBrowseViewModel @Inject constructor(
     }
 
     fun invalidateProgress() = browse.invalidateProgress()
+
+    /**
+     * What the app kept for the person before goes. A switch made on the native "Who's watching?" did
+     * this already (UserSwitchRepository); a switch made in the web app did not, so their Home, their
+     * channel list and what they were allowed to do stayed until something happened to ask again.
+     */
+    private fun forgetPerson() {
+        browse.forgetPerson()
+        channels.clear()
+        me.clear()
+        // A read of /auth/me that was on its way when it was cleared is thrown away (MeRepository), so one is asked now.
+        viewModelScope.launch { runCatching { me.refresh() } }
+    }
+
+    override fun onCleared() = people.close()
 
     fun toggleFavorite(tile: Tile, add: Boolean) {
         viewModelScope.launch {
