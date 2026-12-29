@@ -8434,6 +8434,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/tv/crash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A TV app hands over a report of its own crash
+         * @description Sent by the TV app on its next start, once someone is signed in. Logged as an error of logger streamhub.tv_app (GET /system/dashboard errors); nothing is stored. At most 32 KB, and 10 an hour for one signed-in device. The web app does not call it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TvCrashReport"];
+                };
+            };
+            responses: {
+                /** @description logged */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description payload_too_large: more than 32 KB, or no Content-Length */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description rate_limited: more than 10 reports from this device in an hour */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -10421,6 +10480,34 @@ export interface components {
         StreamStopResult: {
             /** @description how many streams were stopped */
             stopped: number;
+        };
+        /** @description What a TV app wrote down when it stopped by itself. No token, no address with a query, nothing a person typed or watched. */
+        TvCrashReport: {
+            /**
+             * @description crash: the app stopped; background: a background job failed and the app went on; page_restart: the app started its hidden web page again; exit: Android's own reason for the app's end
+             * @enum {string}
+             */
+            kind: "crash" | "background" | "page_restart" | "exit";
+            /** @description e.g. 1.14.1 */
+            app_version: string;
+            version_code: number;
+            /**
+             * Format: date-time
+             * @description when it happened, on the device's clock
+             */
+            at: string;
+            thread?: string | null;
+            /** @description the exception's class name; for kind exit Android's reason (CRASH_NATIVE, ANR, LOW_MEMORY, ...) */
+            exception: string;
+            message?: string | null;
+            /** @description the stack trace; the first three frames are in the logged message */
+            stack?: string | null;
+            /** @description the kind of screen in front: native:Title, web:title, shell:Pairing; never which title */
+            screen?: string | null;
+            /** @description maker and model */
+            device?: string | null;
+            /** @description Android API level */
+            android?: number | null;
         };
         /** @description A short message. With user_id it goes to every signed-in device of that user; with stream_id only to the device that plays that stream; with neither, to everyone. Both set is 422. */
         OwnerMessageRequest: {

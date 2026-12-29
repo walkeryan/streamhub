@@ -1,17 +1,19 @@
 """/themes, /settings, /settings/tmdb_key, /settings/mdblist_key, /settings/fanart_key,
 /settings/classification/run, /settings/media_analysis, /system/dashboard, /system/streams/{id}/stop,
-/system/users/{id}/streams/stop, /system/messages, /inbox, /app/tv, /connections, /direct/probe,
+/system/users/{id}/streams/stop, /system/messages, /inbox, /app/tv, /app/tv/crash, /connections, /direct/probe,
 /health, /ready, /about."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
 from app.adapters.fanart.client import FANART_ATTRIBUTION
@@ -19,13 +21,19 @@ from app.adapters.mdblist.client import MDBLIST_ATTRIBUTION
 from app.adapters.tmdb.client import JUSTWATCH_ATTRIBUTION, TMDB_ATTRIBUTION
 from app.api import schemas as S
 from app.api.deps import Admin, C, P, limited
+from app.infra.logging import redact_text
 from app.infra.settings import APP_VERSION
 from app.services.auth import Principal
 from app.services.backups import BackupError
-from app.services.errors import NotFound, ServiceError
+from app.services.errors import NotFound, PayloadTooLarge, ServiceError
 from app.services.tv_release import read_release
 
 router = APIRouter()
+tv_app_log = logging.getLogger("streamhub.tv_app")
+
+# A report is a few kilobytes: the stack is cut at 12,000 characters by the app.
+TV_CRASH_MAX_BYTES = 32 * 1024
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 @router.get("/themes", response_model=list[S.Theme], tags=["system"])
@@ -150,6 +158,51 @@ async def tv_app_release(c: C, response: Response) -> dict[str, Any]:
         raise NotFound("no TV app release is published here")
     response.headers["Cache-Control"] = "no-cache"
     return release
+
+
+def _one_line(text: str | None) -> str:
+    """Redacted, on one line: what a client sent never starts a log line of its own."""
+    return _CONTROL_RE.sub(" ", redact_text(text or "")).strip()
+
+
+def _first_frames(stack: str | None, count: int = 3) -> str:
+    """The first ``count`` "at …" lines of a Java stack trace: where it failed, short enough for a list."""
+    frames = [line.strip()[3:] for line in (stack or "").splitlines() if line.strip().startswith("at ")]
+    return " < ".join(_one_line(frame) for frame in frames[:count])
+
+
+def _tv_crash_size(request: Request) -> None:
+    length = request.headers.get("content-length")
+    if length is None or not length.isdigit() or int(length) > TV_CRASH_MAX_BYTES:
+        raise PayloadTooLarge("a crash report is limited to 32 KB")
+
+
+@router.post("/app/tv/crash", status_code=204, tags=["system"], dependencies=[Depends(_tv_crash_size)])
+async def tv_app_crash(body: S.TvCrashReport, c: C, p: P) -> Response:
+    """A TV app hands over what it wrote down when it stopped. It is logged as an error, so it is on the
+    Dashboard's error list. Nothing is stored. One device may send ten an hour."""
+    c.limiter.hit("tv_crash", f"session:{p.session_id}")
+    where = _first_frames(body.stack)
+    message = _one_line(body.message)
+    said = f"{_one_line(body.exception)}: {message}" if message else _one_line(body.exception)
+    tv_app_log.error(
+        "TV app %s in %s: %s%s",
+        _one_line(body.kind),
+        _one_line(body.app_version),
+        said,
+        f" | at {where}" if where else "",
+        extra={
+            "screen": _one_line(body.screen),
+            "crash_thread": _one_line(body.thread),
+            "device": _one_line(body.device),
+            "android": body.android or 0,
+            "version_code": body.version_code,
+            "happened_at": body.at.isoformat(),
+            "user_id": p.user_id,
+            "stack": redact_text(body.stack or ""),
+        },
+    )
+    return Response(status_code=204)
 
 
 @router.get("/connections", response_model=S.Connections, tags=["system"])

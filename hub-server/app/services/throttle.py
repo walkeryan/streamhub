@@ -142,6 +142,9 @@ RATE_LIMITS: dict[str, tuple[int, int]] = {
     # The remote-access check (administrators) and the probes it sends itself through the proxy.
     "remote_check": (6, 60),
     "remote_probe": (30, 60),
+    # A TV app's crash reports, counted for one signed-in device (not one address): a few after a
+    # bad start are all there is to send, and a broken or hostile client cannot fill the error list.
+    "tv_crash": (10, 3600),
 }
 
 
