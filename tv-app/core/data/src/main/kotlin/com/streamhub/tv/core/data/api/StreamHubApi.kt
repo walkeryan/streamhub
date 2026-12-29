@@ -551,6 +551,8 @@ class StreamHubApi @Inject constructor(
     suspend fun settings(): Settings = get("/settings")
     /** Newest TV build on offer. Servers without the update service answer 404 (see UpdateRepository). */
     suspend fun tvAppRelease(): TvAppRelease = get("/app/tv")
+    /** Hands the server one crash report of this app (see CrashReports.kt). It shows on the Dashboard's error list. */
+    suspend fun reportTvCrash(report: com.streamhub.tv.core.data.crash.CrashReport) = client.post(url("/app/tv/crash")) { setBody(report) }.unit()
     /** Direct addresses for video and the key that proves one is this server. Older servers answer 404. */
     suspend fun connections(): com.streamhub.tv.core.data.model.Connections = get("/connections")
     suspend fun patchSettings(s: Settings) = client.patch(url("/settings")) { setBody(s) }.unit()

@@ -49,7 +49,7 @@ class PlaybackCoordinator @Inject constructor(
     /** Which address video is fetched from; looked up ahead of a press of Play. */
     private val direct: DirectRoute,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + com.streamhub.tv.core.data.crash.BackgroundFailures)
     private val cache = ConcurrentHashMap<String, PlaybackDescriptor>()
     private val requests = ConcurrentHashMap<String, PlaybackRequest>()
     private var inFlight: Job? = null

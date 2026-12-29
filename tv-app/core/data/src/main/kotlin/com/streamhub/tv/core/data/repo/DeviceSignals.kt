@@ -54,7 +54,7 @@ class DeviceSignals internal constructor(
     @Inject constructor(api: StreamHubApi, sessions: SessionStore) : this(
         fetch = { api.inbox() },
         signedIn = { shellEntry(sessions.current()) != ShellEntry.Pair },
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + com.streamhub.tv.core.data.crash.BackgroundFailures),
         now = { System.nanoTime() / 1_000_000 },
     )
 
