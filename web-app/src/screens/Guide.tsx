@@ -10,7 +10,7 @@ import { useGo, useRestoreFocus } from '../nav/back'
 import { useUi } from '../store/ui'
 import { useHistoryState } from '../nav/historyState'
 import { fmtTime, useNow } from '../lib/util'
-import { useCan } from '../api/me'
+import { useCan, useMe } from '../api/me'
 import { recordingOf, recordingStateLabel } from '../lib/recordings'
 import { SLOT_MS, extendedEnd, openingSpan, programmeAt, spanChunks, type TimeSpan } from '../lib/guideWindow'
 import { RecordDialog } from '../recordings/RecordDialog'
@@ -72,6 +72,8 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
   const setChannelList = useUi((s) => s.setChannelList)
   const toast = useUi((s) => s.toast)
   const go = useGo()
+  // A person who sees only what has a rating: a guide without ratings shows them no channel at all.
+  const ratedOnly = useMe().data?.limits?.allow_unrated === false
   const [catchup, setCatchup] = useState<{ ch: Channel; p: Programme } | null>(null)
   // Recording: where the server has it on and this profile may schedule, OK on a programme that is on or still to come opens Record.
   const recordings = useRecordings(useCan('recordings'), false)
@@ -233,9 +235,14 @@ export function Guide({ filters, scheduledOnly, onShowAll, selectedChannelId, on
     <div data-testid="guide" className="epg-view" aria-label="Programme guide">
       {wide ? detailsSlot && createPortal(<GuideDetailsPanel {...details} />, detailsSlot) : <GuideDetailsLine {...details} />}
       {failed ? <ErrorState error={failed} onRetry={() => { if (ch.error && !pages) void ch.refetch(); else epg.retryFailed() }} /> : ch.isLoading ? <GuideSkeleton /> : count === 0 ? (
-        <Empty icon="guide" title="No channels match" hint={scheduledOnly ? 'No current schedules match these filters. Try All channels, another language, or a different search.' : 'Try another language or a different channel name.'}>
-          {scheduledOnly && <Button focusKey="guide:show-all" onEnter={onShowAll}>Show channels without schedules</Button>}
-        </Empty>
+        // With a rating limit the filters are not the reason: a channel shows only while its programme has a rating inside the limit.
+        ratedOnly ? (
+          <Empty icon="guide" title="No channels for this profile right now" hint="This profile has a rating limit, so a channel shows here only while its programme has a rating inside that limit. Nothing on now has one. The owner can allow unrated channels for this profile under Users." />
+        ) : (
+          <Empty icon="guide" title="No channels match" hint={scheduledOnly ? 'No current schedules match these filters. Try All channels, another language, or a different search.' : 'Try another language or a different channel name.'}>
+            {scheduledOnly && <Button focusKey="guide:show-all" onEnter={onShowAll}>Show channels without schedules</Button>}
+          </Empty>
+        )
       ) : (
         <div ref={gridRef} className="epg" data-testid="guide-grid" onScroll={onScroll} onPointerMoveCapture={onPointerMove}>
           <FocusGroup focusKey="guide:grid" className="epg-canvas" remember preferred={home} style={{ width: `calc(${minutes * REM_PER_MIN}rem + var(--epg-ch))`, height: `${HEAD_REM + count * ROW_REM + 2}rem` }}>

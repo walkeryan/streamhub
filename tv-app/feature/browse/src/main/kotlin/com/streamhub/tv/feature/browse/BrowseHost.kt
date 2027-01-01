@@ -91,6 +91,8 @@ data class BrowseAccess(
     val liveTv: Boolean = true,
     /** The household's owner (GET /auth/me role.id "owner"): may take titles out of the library. */
     val owner: Boolean = false,
+    /** This person sees only what has a rating (GET /auth/me limits.allow_unrated false): a guide without ratings shows them no channel. */
+    val ratedOnly: Boolean = false,
 ) {
     fun can(permission: String) = permission in permissions
 }
@@ -228,6 +230,7 @@ fun BrowseHost(
                         previewAllowed = { access.liveTv && access.can("watch.live") && actions.previewAllowed() },
                         refreshKey = refreshKey,
                         active = !menuOpen,
+                        ratedOnly = access.ratedOnly,
                     )
                 }
                 Dest.Sports -> SportsScreen(

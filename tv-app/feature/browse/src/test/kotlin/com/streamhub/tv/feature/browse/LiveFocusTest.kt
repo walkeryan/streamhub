@@ -5,7 +5,12 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -101,6 +106,37 @@ class LiveFocusTest {
         press(Key.DirectionUp)
         press(Key.DirectionUp)
         assertTrue(focusedTag().startsWith("livetab:"))
+    }
+
+    /**
+     * A sports feed's guide is one programme for the whole day. It began hours before the view, and it
+     * must fill its row in the view with its title at the left: a guide of such channels showed nothing.
+     */
+    @Test fun aProgrammeThatBeganHoursAgoFillsItsRowInTheView() {
+        source.gameFeeds = setOf(1, 2)
+        show()
+        assertEquals("cell:ch:1:feed:1", selected())
+        for (n in 1..2) {
+            val row = rule.onNodeWithTag("row:ch:$n").fetchSemanticsNode().boundsInRoot
+            val cell = rule.onNodeWithTag("cell:ch:$n:feed:$n")
+            cell.assertIsDisplayed()
+            val seen = cell.fetchSemanticsNode().boundsInRoot
+            assertTrue("channel $n: the programme covers its row, $seen in $row", seen.width > row.width * 0.75f && seen.right > row.right - 24f)
+            rule.onNode(hasText("Game feed $n: Harbour at Summit") and hasParent(hasTestTag("cell:ch:$n:feed:$n")), useUnmergedTree = true).assertIsDisplayed()
+        }
+        // A channel with an ordinary evening below them is as it was.
+        rule.onNodeWithTag("cell:ch:3:${onNow(3)}").assertIsDisplayed()
+        // Later in the same programme, and back to now: still there.
+        press(Key.DirectionDown)
+        assertEquals("cell:ch:2:feed:2", selected())
+        rule.onNodeWithTag("cell:ch:2:feed:2").assertIsDisplayed()
+    }
+
+    /** A child with a rating limit and a guide without ratings gets no channel: the screen says why, not "try other filters". */
+    @Test fun aPersonWithARatingLimitIsToldWhyThereAreNoChannels() {
+        source.channelCount = 0
+        show(BrowseAccess("Sam", permissions = setOf("watch.live"), ratedOnly = true))
+        rule.onNodeWithTag("guide:empty").assertTextEquals(RATED_ONLY_EMPTY)
     }
 
     @Test fun downPastTheScreenScrollsAndKeepsTheTimeOfDay() {

@@ -95,6 +95,12 @@ object Fixtures {
         now = programmes(n, now).firstOrNull { epochOf(it.start) <= now && epochOf(it.stop) > now },
     )
 
+    /** A game feed's guide: one programme for the whole window it is open, begun hours before [now]. */
+    fun gameFeed(n: Int, now: Long) = Programme(
+        id = "feed:$n", channelId = "ch:$n", start = Instant.ofEpochMilli(now - 4 * 3_600_000L).toString(), stop = Instant.ofEpochMilli(now + 8 * 3_600_000L).toString(),
+        title = "Game feed $n: Harbour at Summit", category = "Sport", description = "One programme for as long as the feed is open.",
+    )
+
     /** A channel's day: programmes of 30, 60 or 90 minutes from an hour before [now]; every 7th channel has no guide. */
     fun programmes(n: Int, now: Long): List<Programme> {
         if (n % 7 == 0) return emptyList()
@@ -174,10 +180,12 @@ class FakeSource : BrowseSource, ListsSource {
 
     // Live TV.
     var channelCount = 30
+    /** Channels (by number) whose guide is one programme that began hours ago, as a sports feed's is. */
+    var gameFeeds = emptySet<Int>()
     override suspend fun channelGroups() = Fixtures.groups
     override suspend fun channels(filter: LiveFilter, offset: Int, limit: Int, hasEpg: Boolean?): ChannelList {
         val now = System.currentTimeMillis()
-        val all = (1..channelCount).map { Fixtures.channel(it, now) }
+        val all = (1..channelCount).map { n -> Fixtures.channel(n, now).let { if (n in gameFeeds) it.copy(now = Fixtures.gameFeed(n, now)) else it } }
             .filter { filter.group == null || it.group == filter.group }
             .filter { !filter.favorites || it.number % 4 == 1 }
             .filter { hasEpg != true || it.now != null }
@@ -185,7 +193,7 @@ class FakeSource : BrowseSource, ListsSource {
     }
     override suspend fun epg(ids: List<String>, fromMs: Long, toMs: Long): Map<String, List<Programme>> {
         val now = System.currentTimeMillis()
-        return ids.associateWith { id -> Fixtures.programmes(id.removePrefix("ch:").toInt(), now) }
+        return ids.associateWith { id -> id.removePrefix("ch:").toInt().let { n -> if (n in gameFeeds) listOf(Fixtures.gameFeed(n, now)) else Fixtures.programmes(n, now) } }
     }
     var recordable = true
     val recorded = mutableListOf<String>()
