@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -126,6 +127,7 @@ fun LiveScreen(
     previewAllowed: () -> Boolean,
     refreshKey: Int = 0,
     active: Boolean = true,
+    ratedOnly: Boolean = false,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var resumed by remember { mutableStateOf(true) }
@@ -148,6 +150,7 @@ fun LiveScreen(
     val entries by vm.entries.collectAsStateWithLifecycle()
     LiveContent(
         state, memory, active,
+        ratedOnly = ratedOnly,
         previewState = previewState,
         previewSurface = { m -> vm.backend.Surface(m) },
         onView = vm::show,
@@ -190,6 +193,7 @@ internal fun LiveContent(
     state: LiveState,
     memory: FocusMemory,
     active: Boolean = true,
+    ratedOnly: Boolean = false,
     previewState: PreviewState = PreviewState.Idle,
     previewSurface: @Composable (Modifier) -> Unit = {},
     onView: (LiveView) -> Unit = {},
@@ -280,6 +284,7 @@ internal fun LiveContent(
                     state, now, active, Modifier.padding(start = GuideLook.GridStart, top = GuideLook.HeaderTop),
                     gridFocus,
                     nowTick = nowTick,
+                    ratedOnly = ratedOnly,
                     onUp = { pills.requestFocusSafely() },
                     onLeft = { groupsFocus.requestFocusSafely() },
                     onSelect = { ch, cell, focused -> heroChannel = ch; heroCell = cell; onFocusCell(ch, cell, focused); },
@@ -481,6 +486,7 @@ private fun Guide(
     modifier: Modifier,
     focus: FocusRequester,
     nowTick: Int,
+    ratedOnly: Boolean,
     onUp: () -> Unit,
     onLeft: () -> Unit,
     onSelect: (Channel?, GuideCell?, Boolean) -> Unit,
@@ -641,6 +647,7 @@ private fun Guide(
             when {
                 state.loading -> "Loading the guide…"
                 state.error != null -> state.error
+                ratedOnly -> RATED_ONLY_EMPTY
                 state.filter.scheduledOnly -> "No current schedules match these filters. Try All channels in Options, another language, or a different search."
                 else -> "No channels match. Try another language or a different channel name."
             },
@@ -654,6 +661,11 @@ private fun Guide(
         focus.requestFocusSafely()
     }
 }
+
+/** Why a person with a rating limit sees no channel: the filters are not the reason, so it does not send them to the filters. */
+internal const val RATED_ONLY_EMPTY =
+    "This profile has a rating limit, so a channel shows here only while its programme has a rating inside that limit. " +
+        "Nothing on now has one. The owner can allow unrated channels for this profile under Users."
 
 private val OK_KEYS = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 private val GRID_KEYS = setOf(Key.DirectionRight, Key.DirectionLeft, Key.DirectionUp, Key.DirectionDown, Key.DirectionCenter, Key.Enter, Key.NumPadEnter,
@@ -734,15 +746,22 @@ private fun GuideRow(
             val lo = (page - 1) * viewPx
             val hi = (page + 2) * viewPx
             cells.forEach { c ->
-                val left = max(0f, (c.start - from) / 60_000f * pxPerMin)
-                val right = (c.stop - from) / 60_000f * pxPerMin
-                if (right < lo || left > hi) return@forEach
+                val start = max(0f, (c.start - from) / 60_000f * pxPerMin)
+                val stop = (c.stop - from) / 60_000f * pxPerMin
+                if (stop < lo || start > hi) return@forEach
+                // A programme is drawn for the part of it near the view, and may be wider than the row.
+                // Drawn whole from its start, a box was cut to the row's width: a game feed's twelve-hour
+                // programme ended one screen after it began, hours to the left of the view, and a guide
+                // of such channels showed nothing at all.
+                val left = max(start, lo)
+                val right = minOf(stop, hi)
                 val chosen = c.id == selectedId
                 val widthPx = right - left
                 val past = c.stop <= now
                 Box(
                     Modifier
                         .offset { IntOffset((left - scroll.value).roundToInt(), 0) }
+                        .wrapContentWidth(Alignment.Start, unbounded = true)
                         .width(with(d) { widthPx.toDp() } - 4.dp).fillMaxHeight()
                         .clip(RoundedCornerShape(4.dp))
                         .background(if (chosen) GuideLook.CellFocused else if (past) GuideLook.CellPast else GuideLook.Cell)
