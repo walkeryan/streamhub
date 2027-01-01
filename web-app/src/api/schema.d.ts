@@ -1267,7 +1267,7 @@ export interface paths {
         put?: never;
         /**
          * Hand a shared device to another user
-         * @description Keeps the device's session and re-binds it to the target, with fresh tokens; the previous user's tokens for this device stop working. A target with a PIN needs it. A target with more access than the current user must have one. Switching to oneself hands nothing over and answers with fresh tokens for the same session; sent with a PIN it is a PIN check: the current user's PIN is verified (pin_invalid when wrong, counted against the same five guesses), and a user without a PIN has nothing to check. When the current user has been suspended the device can still be handed over (see GET /auth/switchable): to anyone listed, by the same PIN rules, a target's access being compared with what the suspended user held. The suspended user is not a target (404), and their tokens for this device stop working with the hand-over like anyone's.
+         * @description Keeps the device's session and re-binds it to the target, with fresh tokens; the previous user's tokens for this device stop working. A target with a PIN needs it. A target with more access than the current user must have one, unless the target has a rating ceiling on films and on TV: children are open to one another without a PIN, and the locks are on the people whose catalogue is open. Switching to oneself hands nothing over and answers with fresh tokens for the same session; sent with a PIN it is a PIN check: the current user's PIN is verified (pin_invalid when wrong, counted against the same five guesses), and a user without a PIN has nothing to check. When the current user has been suspended the device can still be handed over (see GET /auth/switchable): to anyone listed, by the same PIN rules, a target's access being compared with what the suspended user held. The suspended user is not a target (404), and their tokens for this device stop working with the hand-over like anyone's.
          */
         post: {
             parameters: {
@@ -1316,7 +1316,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description pin_setup_required (the target has more access and no PIN) | switch_conflict (retry) */
+                /** @description pin_setup_required (the target has more access, no rating ceiling on both films and TV, and no PIN) | switch_conflict (retry) */
                 409: {
                     headers: {
                         [name: string]: unknown;

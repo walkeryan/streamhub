@@ -23,7 +23,7 @@ from app.infra.crypto import verify_secret
 from app.infra.db import Database
 from app.infra.models import AuthSession, Profile, RevokedSession, Role, User, utcnow
 from app.services.errors import Conflict, Forbidden, NotFound, PermissionDenied, ServiceError, Unauthorized
-from app.services.permissions import OWNER_ROLE, is_wider
+from app.services.permissions import OWNER_ROLE, is_wider, rating_limited
 from app.services.users import access, audit, shown_arrows, shown_kind
 
 SESSION_KINDS = ("browser", "tv", "api")
@@ -300,9 +300,13 @@ class SessionsService:
         """Hand this shared device to another user: the same ``auth_session`` row, re-bound.
 
         A target with a PIN is only reached with it. A target with more access than the
-        current user must have one, so a child cannot step into a parent. The re-bind is a
-        compare-and-set on the row as this request saw it, and bumps its generation, so the
-        previous user's tokens for this device are dead from the commit on.
+        current user must have one, so a child cannot step into a parent. That holds for a
+        target whose catalogue is open: one with a rating ceiling on films and on TV is a child
+        too, and children are open to one another without a PIN, a higher ceiling or not. The
+        household's locks are on the parents; a child's own PIN, where the owner sets one, is
+        asked for like anybody's. The re-bind is a compare-and-set on the row as this request
+        saw it, and bumps its generation, so the previous user's tokens for this device are
+        dead from the commit on.
 
         Switching to oneself hands nothing over. With a PIN it is the device asking "is this
         their PIN?": checked like any other target's, against the same budget of guesses.
@@ -326,8 +330,12 @@ class SessionsService:
                     self._switch_budget(user.id)
                     raise Unauthorized("Enter this user's PIN", code="pin_required")
                 await self._check_switch_pin(user.id, pin, profile.pin_hash)
-            elif is_wider(*access(user, role), frozenset(actor.permissions), actor.limits):
-                raise Conflict("That user needs a PIN before this device can switch to them", code="pin_setup_required")
+            else:
+                held, limits = access(user, role)
+                if not rating_limited(limits) and is_wider(held, limits, frozenset(actor.permissions), actor.limits):
+                    raise Conflict(
+                        "That user needs a PIN before this device can switch to them", code="pin_setup_required"
+                    )
             claimed = await s.execute(
                 update(AuthSession)
                 .where(

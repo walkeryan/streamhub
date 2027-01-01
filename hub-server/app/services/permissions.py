@@ -168,6 +168,11 @@ def _rank(order: tuple[str, ...], code: str | None) -> int:
     return order.index(code) if code in order else len(order)  # no ceiling outranks every ceiling
 
 
+def rating_limited(limits: Limits) -> bool:
+    """Is there a ceiling on films and on TV both? That is a child's catalogue, whoever opens it."""
+    return limits.rating_ceiling_movie is not None and limits.rating_ceiling_tv is not None
+
+
 def is_wider(a: frozenset[str], a_limits: Limits, b: frozenset[str], b_limits: Limits) -> bool:
     """Does access ``a`` exceed access ``b`` in any respect: a permission, a looser limit?"""
     if a - b:

@@ -40,7 +40,8 @@ the upgrade checklist for an existing installation. Design: `docs/superpowers/sp
    the one user who owns that Plex account.
 4. **Requests.** Settings → Playback → request manager URL and API key (Overseerr, Jellyseerr or Seerr).
 5. **People.** Choose approval or invite-only sign-up (Users → Invites). Approve people as they sign in, add
-   managed users for children, set PINs for anyone with wider access than a child, and mark the living-room TV as
+   managed users for children, set PINs for the adults (anyone without a rating ceiling on films and TV; children
+   need none to switch between each other), and mark the living-room TV as
    a shared household device when pairing it.
 6. **Ratings.** With a TMDB key set, a background job classifies titles so rating ceilings work without waiting
    for first view. A new installation needs a while to work through a large catalog.

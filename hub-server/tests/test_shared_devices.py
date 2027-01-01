@@ -286,6 +286,51 @@ async def test_wider_target_needs_a_pin(api: Api) -> None:
     assert (await switch(api, as_parent, kid["id"])).status_code == 200
 
 
+OLDER = {"limits": {"rating_ceiling_movie": "PG-13", "rating_ceiling_tv": "TV-14"}}
+
+
+async def test_children_switch_between_each_other_without_a_pin(api: Api) -> None:
+    """The household's locks are on the parents: a higher ceiling does not close one child to another."""
+    younger = await user(api, "Younger", "kid")
+    older = await user(api, "Older", "kid", **OLDER)
+    parent = await user(api, "Parent", "family")
+    tv = await pair(api, shared_device=True)
+    as_younger = (await switch(api, tv, younger["id"])).json()
+
+    # Older may watch more and has no PIN: open to the younger one all the same, and back again.
+    r = await switch(api, as_younger, older["id"])
+    assert r.status_code == 200, r.text
+    as_older = r.json()
+    me = (await api.client.get("/api/v1/auth/me", headers=bearer(as_older))).json()
+    assert me["user"]["id"] == older["id"] and me["limits"]["rating_ceiling_movie"] == "PG-13"
+    r = await switch(api, as_older, younger["id"])
+    assert r.status_code == 200, r.text
+
+    # A parent's catalogue is open, so a parent without a PIN stays closed to a child.
+    r = await switch(api, r.json(), parent["id"])
+    assert r.status_code == 409 and r.json()["code"] == "pin_setup_required"
+
+
+async def test_a_ceiling_on_films_alone_is_not_a_childs_catalogue(api: Api) -> None:
+    """All of TV is open to such a person: they need a PIN before a child can step into them."""
+    kid = await user(api, "Kid", "kid")
+    half = await user(api, "Half", "family", limits={"rating_ceiling_movie": "PG-13"})
+    tv = await pair(api, shared_device=True)
+    as_kid = (await switch(api, tv, kid["id"])).json()
+    r = await switch(api, as_kid, half["id"])
+    assert r.status_code == 409 and r.json()["code"] == "pin_setup_required"
+
+
+async def test_a_childs_own_pin_is_asked_for_by_another_child(api: Api) -> None:
+    younger = await user(api, "Younger", "kid")
+    older = await user(api, "Older", "kid", pin="1357", **OLDER)
+    tv = await pair(api, shared_device=True)
+    as_younger = (await switch(api, tv, younger["id"])).json()
+    r = await switch(api, as_younger, older["id"])
+    assert r.status_code == 401 and r.json()["code"] == "pin_required"
+    assert (await switch(api, as_younger, older["id"], "1357")).status_code == 200
+
+
 async def test_a_target_with_a_pin_always_needs_it(api: Api) -> None:
     kid = await user(api, "Kid", "kid", pin="1111")
     tv = await pair(api, shared_device=True)
