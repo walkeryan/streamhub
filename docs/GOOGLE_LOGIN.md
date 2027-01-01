@@ -99,7 +99,8 @@ phone/computer, visit the displayed pairing page, sign in with Google, and appro
 TV is then signed in as the approving user and receives the normal app JWT; it does not need an
 embedded Google login. Someone holding `users.manage` can instead approve it as a **shared household
 device**: it then opens on "Who's watching?" and switches between the household's users, asking for
-a user's PIN where one is set or where that user has more access than the current one.
+a user's PIN where one is set. A user with more access than the current one must have a PIN, unless they
+have a rating ceiling on films and on TV: children switch between each other without one.
 Pairing stays on `/pair` across Google redirects. A valid six-character TV code is retained in the
 server-side OAuth transaction and restored to the fixed pairing screen; it is never sent to Google.
 
