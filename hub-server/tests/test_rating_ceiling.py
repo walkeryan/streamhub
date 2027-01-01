@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.domain.entities import MetaTitle
 from app.infra.models import AgeClassification, Channel, ChannelGroup, Profile, Programme, Source, Title
-from app.services.classification import MOVIE_CODES, TV_CODES, classification_record, summarize
-from app.services.content_policy import active_principal
+from app.services import classification, content_policy
+from app.services.classification import MOVIE_CODES, TV_CODES, ClassificationStore, classification_record, summarize
+from app.services.content_policy import active_policy, active_principal
 from app.services.errors import Forbidden
 from app.services.ids import normalise_title
 from app.services.image_grants import image_payload, validate_image_grant
@@ -235,6 +238,145 @@ async def test_a_new_rating_reaches_a_kids_next_request(seeded: Api) -> None:
     fresh = {**evidence("tmdb:movie:103", "PG"), "retrieved_at": datetime.now(UTC).isoformat()}
     await ClassificationStore(api.c.db).record("tmdb:movie:103", fresh)
     assert await movies(kid) == {G, PG, PG13, UNRATED}
+
+
+def judged(api: Api, monkeypatch: pytest.MonkeyPatch, *, takes_s: float = 0.0) -> list[set[str] | None]:
+    """What each working-out of a key set covers from here on: None for every row, else the rows judged alone.
+
+    ``takes_s`` makes it take as long as it does on a real catalog, where other requests arrive meanwhile.
+    """
+    policy = api.c.content_policy
+    calls: list[set[str] | None] = []
+    real = policy._judge
+
+    async def spy(session: Any, profile: Profile, now: datetime, keys: set[str] | None) -> Any:
+        calls.append(None if keys is None else set(keys))
+        await asyncio.sleep(takes_s)
+        return await real(session, profile, now, keys)
+
+    monkeypatch.setattr(policy, "_judge", spy)
+    return calls
+
+
+def observed_now(key: str, code: str) -> dict[str, Any]:
+    """Evidence as the metadata client hands it to the store: looked up just now."""
+    return {**evidence(key, code), "retrieved_at": datetime.now(UTC).isoformat()}
+
+
+async def test_a_screen_of_requests_works_out_the_key_set_once(seeded: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A screen asks many things at once. One of those requests reads the ratings; the rest wait for it."""
+    api = seeded
+    policy = api.c.content_policy
+    kid = await member(api, "kid", "Kid")
+    policy._keys.clear()
+    calls = judged(api, monkeypatch, takes_s=0.05)
+    loaded = await asyncio.gather(*(policy.profile(kid.profile_id) for _ in range(8)))
+    assert calls == [None]
+    keys = [getattr(profile, content_policy._KEYS) for profile in loaded]
+    assert all(each[0] is keys[0][0] and each[1] is keys[0][1] for each in keys)
+    answers = await asyncio.gather(*(movies(kid) for _ in range(8)))
+    assert all(answer == {G, PG} for answer in answers)
+    assert calls == [None]
+
+
+async def test_a_rewritten_rating_has_its_own_row_judged_again(seeded: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The background job rewrites a rating every two seconds. That must not cost a read of every row."""
+    api = seeded
+    policy, store = api.c.content_policy, ClassificationStore(api.c.db)
+    kid = await member(api, "kid", "Kid")
+    assert await movies(kid) == {G, PG}
+    before = getattr(await policy.profile(kid.profile_id), content_policy._KEYS)
+    calls = judged(api, monkeypatch)
+    # Looked up again: the same rating, a newer observation.
+    await store.record("tmdb:movie:101", observed_now("tmdb:movie:101", "G"))
+    assert await movies(kid) == {G, PG}
+    assert calls == [{"tmdb:movie:101"}]
+    # The same answer is the same two strings, so the filter built from them stands too.
+    after = getattr(await policy.profile(kid.profile_id), content_policy._KEYS)
+    assert after[0] is before[0] and after[1] is before[1]
+    # A rating that did change, and one for a title that had none: each its own row, each at once.
+    await store.record("tmdb:movie:101", observed_now("tmdb:movie:101", "R"))
+    assert await movies(kid) == {PG}
+    await store.record("tmdb:movie:105", observed_now("tmdb:movie:105", "G"))
+    assert await movies(kid) == {PG, UNRATED}
+    assert calls == [{"tmdb:movie:101"}, {"tmdb:movie:101"}, {"tmdb:movie:105"}]
+    # With unknown ratings allowed, the same rows decide what is refused.
+    teen = await member(api, "kid", "Teen", limits={"rating_ceiling_movie": "PG-13", "allow_unrated": True})
+    assert await movies(teen) == {G, PG, PG13, UNRATED, NO_ID, STALE} - {G}
+    await store.record("tmdb:movie:101", observed_now("tmdb:movie:101", "PG"))
+    assert await movies(teen) == {G, PG, PG13, UNRATED, NO_ID, STALE}
+
+
+async def test_proof_that_gets_too_old_stops_counting_on_time(seeded: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    api = seeded
+    kid = await member(api, "kid", "Kid")
+    async with api.c.db.session() as s:
+        s.add(rated("tmdb:movie:105", "G", age_days=6))
+        await s.commit()
+    assert await movies(kid) == {G, PG, UNRATED}
+    calls = judged(api, monkeypatch)
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime.now(tz) + timedelta(days=1, hours=1)
+
+    monkeypatch.setattr(content_policy, "datetime", Tomorrow)
+    assert await movies(kid) == {G, PG}
+    assert calls == [{"tmdb:movie:105"}]
+
+
+async def test_a_table_that_does_not_add_up_has_every_row_judged(seeded: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Row by row only while the store's log accounts for every change. Otherwise: read them all."""
+    api = seeded
+    kid = await member(api, "kid", "Kid")
+    assert await movies(kid) == {G, PG}
+    calls = judged(api, monkeypatch)
+    # A row removed behind the store's back.
+    async with api.c.db.session() as s:
+        await s.execute(delete(AgeClassification).where(AgeClassification.subject_key == "tmdb:movie:101"))
+        await s.commit()
+    assert await movies(kid) == {PG}
+    assert calls == [None]
+    # A row whose observation moved back in time (here: the newest one, made too old to count).
+    async with api.c.db.session() as s:
+        for row in (await s.execute(select(AgeClassification))).scalars():
+            if row.subject_key != "tmdb:movie:106":
+                row.observed_at = NOW - timedelta(days=9)
+        await s.commit()
+    assert await movies(kid) == set()
+    assert calls == [None, None]
+    # Writes the log no longer holds.
+    await ClassificationStore(api.c.db).record("tmdb:movie:102", observed_now("tmdb:movie:102", "PG"))
+    classification.CHANGED.clear()
+    assert await movies(kid) == {PG}
+    assert calls == [None, None, None]
+    # And after ``KEYS_TTL_S`` in any case.
+    monkeypatch.setattr(content_policy, "KEYS_TTL_S", 0.0)
+    assert await movies(kid) == {PG}
+    assert calls[3:] and set(calls[3:]) == {None}
+
+
+async def test_a_request_loads_its_profile_once_and_reuses_the_built_filter(seeded: Api) -> None:
+    api = seeded
+    policy = api.c.content_policy
+    kid = await member(api, "kid", "Kid")
+    profile = await policy.profile(kid.profile_id)
+    # Outside a request every lookup reads the profile anew; inside one, the request's own row answers.
+    assert await policy.profile(kid.profile_id) is not profile
+    reset = active_policy.set((policy, profile))
+    try:
+        assert await policy.profile(kid.profile_id) is profile
+        assert await policy.profile(api.profile_id) is not profile
+    finally:
+        active_policy.reset(reset)
+    # One built filter serves every query of a rule set, until the keys it was built from change.
+    built = policy._loader_criteria(profile)
+    assert policy._loader_criteria(profile) is built
+    assert policy._loader_criteria(await policy.profile(kid.profile_id)) is built
+    await ClassificationStore(api.c.db).record("tmdb:movie:103", observed_now("tmdb:movie:103", "PG"))
+    assert policy._loader_criteria(await policy.profile(kid.profile_id)) is not built
+    assert await movies(kid) == {G, PG, PG13}
 
 
 async def test_kid_search_and_home(seeded: Api) -> None:

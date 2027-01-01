@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,6 +13,10 @@ from app.infra.models import AgeClassification
 
 # Bumped whenever a classification is written, so caches built from them know to rebuild.
 CHANGES = [0]
+# The latest writes: (its number in ``CHANGES``, the subject key, was the row new). The background
+# job rewrites a rating every two seconds for hours on end; with this a cache judges the written
+# rows again and keeps the rest, instead of reading every row again each time.
+CHANGED: deque[tuple[int, str, bool]] = deque(maxlen=16384)
 
 MOVIE_CODES = {"G", "PG", "PG-13", "R", "NC-17"}
 TV_CODES = {"TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA"}
@@ -163,3 +168,4 @@ class ClassificationStore:
             await session.commit()
         # The content policy keeps the keys a rating ceiling admits; a new rating makes them stale.
         CHANGES[0] += 1
+        CHANGED.append((CHANGES[0], subject_key, existing is None))

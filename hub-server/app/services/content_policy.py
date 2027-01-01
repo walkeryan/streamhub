@@ -9,10 +9,12 @@ only runs for a user those limits restrict. ``applies_to`` is the one question a
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -53,8 +55,19 @@ active_policy: ContextVar[tuple[ContentPolicy, Profile] | None] = ContextVar("co
 _LIMITS = "_policy_limits"
 # The subject keys a profile's ceiling admits and refuses, attached by ``profile`` for one request.
 _KEYS = "_policy_keys"
-# How long a built key set is reused before it is checked against the clock (evidence ages out).
+# How long a built key set is kept up to date row by row before every row is judged again. Ratings
+# the store writes and proof that gets too old are both followed exactly meanwhile; this is the net
+# under anything that edits a row in place behind the store's back (nothing in the server does).
 KEYS_TTL_S = 300.0
+# More rewritten rows than this and judging every row again is the cheaper way.
+JUDGE_ALONE_MAX = 2000
+# How long a profile loaded for a request answers the later lookups of that same request.
+REQUEST_REUSE_S = 2.0
+# When ``ContentPolicy.profile`` loaded the row it returned (monotonic seconds).
+_LOADED = "_policy_loaded_at"
+# How long the built filter of one rule set is reused. It holds "now" (which programme is on air),
+# so this is also how late a listing may notice that a channel's programme changed.
+CRITERIA_TTL_S = 1.0
 
 
 def restricts(limits: Limits) -> bool:
@@ -70,6 +83,29 @@ def rating_key(principal: Any) -> tuple[str | None, str | None, bool] | None:
     return limits.rating_ceiling_movie, limits.rating_ceiling_tv, limits.allow_unrated
 
 
+@dataclass(frozen=True, slots=True)
+class _KeySet:
+    """What one rule set admits and refuses, and what that answer was worked out from."""
+
+    built: float  # when every row was last judged (monotonic seconds)
+    changes: int  # the store's write counter it is up to date with
+    count: int  # the rows in the table then
+    newest: datetime | None  # and the newest observation among them
+    judged_at: datetime  # the "now" its freshness test last ran with
+    next_aging: datetime | None  # when the next proof gets too old to count
+    admitted: frozenset[str]
+    refused: frozenset[str]
+    admitted_json: str
+    refused_json: str
+
+
+def _same_keys(a: Any, b: Any) -> bool:
+    """Are two attached key sets the very same build? (``_attach_keys`` hands out the same two strings.)"""
+    if a is None or b is None:
+        return a is b
+    return a[0] is b[0] and a[1] is b[1]
+
+
 def _up_to(order: tuple[str, ...], ceiling: str | None) -> list[str]:
     return list(order[: order.index(ceiling) + 1]) if ceiling in order else list(order)
 
@@ -78,8 +114,12 @@ class ContentPolicy:
     def __init__(self, db: Database, settings: Any) -> None:
         self.db, self.settings = db, settings
         self.owner_pin: Any = None
-        # rule signature -> (built at, what it was built from, admitted keys JSON, refused keys JSON)
-        self._keys: dict[tuple[Any, ...], tuple[float, tuple[Any, ...], str, str]] = {}
+        # rule signature -> what it admits and refuses
+        self._keys: dict[tuple[Any, ...], _KeySet] = {}
+        # rule signature -> the lock one request holds while it works that out (and the loop it is for)
+        self._locks: dict[tuple[Any, ...], tuple[Any, asyncio.Lock]] = {}
+        # rule signature -> (built at, the key set it was built from, the filter's loader options)
+        self._criteria: dict[tuple[Any, ...], tuple[float, Any, tuple[Any, ...]]] = {}
 
     @property
     def enabled(self) -> bool:
@@ -102,7 +142,19 @@ class ContentPolicy:
 
         ``limits`` skips the lookup for a caller that already validated them this request.
         A profile no user owns yet has nothing to derive a ceiling from.
+
+        A request loads its caller's profile once (``acting_as``) and then asks again for every
+        reference it checks and every payload it filters: four queries each time, for an answer
+        that cannot have changed. Those lookups get the request's own row while it is fresh. A
+        scope that stays open for long (a recording) outlives ``REQUEST_REUSE_S`` and is read anew.
         """
+        if limits is None:
+            active = active_policy.get()
+            held = active[1] if active is not None else None
+            loaded = getattr(held, _LOADED, None)
+            fresh = loaded is not None and time.monotonic() - loaded < REQUEST_REUSE_S
+            if held is not None and held.id == profile_id and fresh:
+                return held
         async with self.db.session() as session:
             row = await session.get(Profile, profile_id)
             if row is None:
@@ -115,6 +167,7 @@ class ContentPolicy:
         setattr(row, _LIMITS, limits)
         if self.restricts(row):
             await self._attach_keys(row)
+        setattr(row, _LOADED, time.monotonic())
         return row
 
     async def _attach_keys(self, profile: Profile) -> None:
@@ -123,45 +176,163 @@ class ContentPolicy:
         The rating clause would otherwise rebuild the same set inside every query: a subquery that
         parses the JSON evidence of every classification row, tens of thousands of them, for each of
         the thirty or so queries a page makes. The set depends only on the rules and the
-        classifications, so it is built once and reused until a classification changes (counted,
-        and noticed in the table itself) or ``KEYS_TTL_S`` passes (evidence ages out with time). Only the
-        classification store writes ratings; a row edited in place by anything else is picked up when the
-        set next expires.
+        classifications, so it is held per rule set and kept up to date: a rating that is written
+        (counted by the store, and noticed in the table itself) or a proof that gets too old has its
+        own row judged again, and the answer for every other row stands. Every row is judged again
+        when the table changed in a way that does not tell which rows (see ``_rewritten``), and
+        each ``KEYS_TTL_S`` in any case: a row edited in place by anything but the store is picked
+        up then.
+
+        One request at a time works this out for a rule set. A screen asks a dozen things at once,
+        and the background job rewrites a rating every two seconds: each of those requests used to
+        read every row for itself, which took the whole server with it for half a minute.
         """
-        values = self.values(profile)
-        signature = (
-            self.enabled,
-            tuple(values["allowed_movie_codes"]),
-            tuple(values["allowed_tv_codes"]),
-            bool(values["allow_unknown"]),
-        )
+        signature = self._signature(profile)
         reset = active_policy.set(None)
         try:
-            async with self.db.session() as session:
-                count, newest = (
-                    await session.execute(select(func.count(), func.max(AgeClassification.observed_at)))
-                ).one()
-                stamp = (_classification.CHANGES[0], int(count or 0), str(newest))
-                now = time.monotonic()
-                held = self._keys.get(signature)
-                if held is None or held[1] != stamp or now - held[0] >= KEYS_TTL_S:
-                    admitted = (
-                        await session.execute(select(AgeClassification.subject_key).where(*self._proven(profile)))
-                    ).scalars()
-                    refused = (
-                        await session.execute(
-                            select(AgeClassification.subject_key).where(
-                                *self._typed(), self.above_clause(AgeClassification.evidence, profile)
-                            )
-                        )
-                    ).scalars()
-                    held = (now, stamp, json.dumps(sorted(admitted)), json.dumps(sorted(refused)))
-                    if len(self._keys) >= 64:
-                        self._keys.clear()
-                    self._keys[signature] = held
+            held = await self._current(signature)
+            if held is None:
+                async with self._building(signature):  # waiting here holds no database connection
+                    held = await self._current(signature)  # the request ahead may have done the work
+                    if held is None:
+                        held = await self._bring_up_to_date(signature, profile)
         finally:
             active_policy.reset(reset)
-        setattr(profile, _KEYS, (held[2], held[3]))
+        setattr(profile, _KEYS, (held.admitted_json, held.refused_json))
+
+    def _building(self, signature: tuple[Any, ...]) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        held = self._locks.get(signature)
+        if held is None or held[0] is not loop:
+            if len(self._locks) >= 64:
+                self._locks.clear()
+            held = (loop, asyncio.Lock())
+            self._locks[signature] = held
+        return held[1]
+
+    @staticmethod
+    async def _stamp(session: Any) -> tuple[int, datetime | None]:
+        """How many classifications there are and the newest observation: both read from an index."""
+        count, newest = (await session.execute(select(func.count(), func.max(AgeClassification.observed_at)))).one()
+        return int(count or 0), newest
+
+    async def _current(self, signature: tuple[Any, ...]) -> _KeySet | None:
+        """The held key set of a rule set, when nothing it was worked out from has changed since."""
+        held = self._keys.get(signature)
+        if held is None or time.monotonic() - held.built >= KEYS_TTL_S:
+            return None
+        if held.next_aging is not None and datetime.now(UTC) >= held.next_aging:
+            return None
+        async with self.db.session() as session:
+            count, newest = await self._stamp(session)
+        if (_classification.CHANGES[0], count, newest) != (held.changes, held.count, held.newest):
+            return None
+        return held
+
+    async def _bring_up_to_date(self, signature: tuple[Any, ...], profile: Profile) -> _KeySet:
+        held = self._keys.get(signature)
+        now = datetime.now(UTC)
+        # Read together, with no await between: the counter and the log agree. A rating written while
+        # the rows are read has a higher number, so its row is judged again the next time.
+        changes, written = _classification.CHANGES[0], list(_classification.CHANGED)
+        at = AgeClassification.observed_at
+        async with self.db.session() as session:
+            count, newest = await self._stamp(session)
+            keys = None
+            if held is not None:
+                keys = await self._rewritten(session, held, changes, written, count, newest, now)
+            admitted: frozenset[str] | set[str]
+            refused: frozenset[str] | set[str]
+            if held is None or keys is None:
+                admitted, refused = await self._judge(session, profile, now, None)
+                built = time.monotonic()
+            else:
+                again = await self._judge(session, profile, now, keys) if keys else (set(), set())
+                admitted, refused = (held.admitted - keys) | again[0], (held.refused - keys) | again[1]
+                built = held.built
+            oldest_fresh = (await session.execute(select(func.min(at)).where(at >= now - EVIDENCE_FRESH))).scalar()
+        if held is not None and admitted == held.admitted and refused == held.refused:
+            # The same answer keeps the same two strings: the built filter (and SQLite's plan for it) stand.
+            admitted_json, refused_json = held.admitted_json, held.refused_json
+        else:
+            admitted_json, refused_json = json.dumps(sorted(admitted)), json.dumps(sorted(refused))
+        current = _KeySet(
+            built=built,
+            changes=changes,
+            count=count,
+            newest=newest,
+            judged_at=now,
+            next_aging=oldest_fresh + EVIDENCE_FRESH if oldest_fresh is not None else None,
+            admitted=frozenset(admitted),
+            refused=frozenset(refused),
+            admitted_json=admitted_json,
+            refused_json=refused_json,
+        )
+        if len(self._keys) >= 64:
+            self._keys.clear()
+        self._keys[signature] = current
+        return current
+
+    @staticmethod
+    async def _rewritten(
+        session: Any,
+        held: _KeySet,
+        changes: int,
+        written: list[tuple[int, str, bool]],
+        count: int,
+        newest: datetime | None,
+        now: datetime,
+    ) -> set[str] | None:
+        """The rows to judge again since ``held`` was brought up to date. None: judge every row.
+
+        Rows the store wrote are in its log. Rows written any other way show as observations newer
+        than the newest one held, and proof that got too old since is found by its date. Every row
+        is judged when the set is past ``KEYS_TTL_S``, when the log no longer reaches back, and when
+        the table does not add up: rows came or went that the log does not account for, or the
+        newest observation moved back.
+        """
+        if time.monotonic() - held.built >= KEYS_TTL_S:
+            return None
+        if held.newest is None or newest is None or newest < held.newest:
+            return None
+        keys: set[str] = set()
+        added = 0
+        if changes != held.changes:
+            if not written or written[0][0] > held.changes + 1:
+                return None
+            for number, key, new in written:
+                if held.changes < number <= changes:
+                    keys.add(key)
+                    added += new
+        if count != held.count + added:
+            return None
+        at = AgeClassification.observed_at
+        aged = and_(at >= held.judged_at - EVIDENCE_FRESH, at < now - EVIDENCE_FRESH)
+        rows = await session.execute(select(AgeClassification.subject_key).where(or_(at > held.newest, aged)))
+        keys.update(rows.scalars())
+        return keys if len(keys) <= JUDGE_ALONE_MAX else None
+
+    async def _judge(
+        self, session: Any, profile: Profile, now: datetime, keys: set[str] | None
+    ) -> tuple[set[str], set[str]]:
+        """The classified titles the profile's ceiling admits and those it refuses: of ``keys``, or of all.
+
+        Two queries, not one that answers both: each stops reading a row at its first failed test.
+        """
+        admits = select(AgeClassification.subject_key).where(*self._proven(profile, now))
+        refuses = select(AgeClassification.subject_key).where(
+            *self._typed(), self.above_clause(AgeClassification.evidence, profile)
+        )
+        if keys is None:
+            admitted = set((await session.execute(admits)).scalars())
+            return admitted, set((await session.execute(refuses)).scalars())
+        wanted = sorted(keys)
+        admitted, refused = set(), set()
+        for i in range(0, len(wanted), 500):
+            these = AgeClassification.subject_key.in_(wanted[i : i + 500])
+            admitted.update((await session.execute(admits.where(these))).scalars())
+            refused.update((await session.execute(refuses.where(these))).scalars())
+        return admitted, refused
 
     @staticmethod
     def _listed(keys_json: str) -> Any:
@@ -270,10 +441,10 @@ class ContentPolicy:
             ),
         ]
 
-    def _proven(self, profile: Profile) -> list[Any]:
+    def _proven(self, profile: Profile, now: datetime | None = None) -> list[Any]:
         return [
             *self._typed(),
-            AgeClassification.observed_at >= datetime.now(UTC) - EVIDENCE_FRESH,
+            AgeClassification.observed_at >= (now or datetime.now(UTC)) - EVIDENCE_FRESH,
             self.evidence_clause(AgeClassification.evidence, profile),
         ]
 
@@ -349,16 +520,46 @@ class ContentPolicy:
             return nothing_refused
         return and_(exists(select(1).select_from(p).where(current, allowed)), nothing_refused)
 
+    def _signature(self, profile: Profile) -> tuple[Any, ...]:
+        """What a profile's filter depends on besides the classifications: the rule set alone."""
+        values = self.values(profile)
+        return (
+            self.enabled,
+            tuple(values["allowed_movie_codes"]),
+            tuple(values["allowed_tv_codes"]),
+            bool(values["allow_unknown"]),
+        )
+
+    def _loader_criteria(self, profile: Profile) -> tuple[Any, ...]:
+        """The filter for a profile's rule set, built once and reused for ``CRITERIA_TTL_S``.
+
+        Every query made for a restricted profile carries these three clauses, and a page makes
+        hundreds of queries. Building them is pure Python work (some ten milliseconds a query) that
+        holds up every other request meanwhile, so one build serves every query and every profile
+        with the same rules until the key set changes or the clock in the channel clause is stale.
+        """
+        signature = self._signature(profile)
+        keys = getattr(profile, _KEYS, None)
+        now = time.monotonic()
+        held = self._criteria.get(signature)
+        if held is None or not _same_keys(held[1], keys) or now - held[0] >= CRITERIA_TTL_S:
+            built = (
+                with_loader_criteria(Title, self.title_clause(profile), include_aliases=True),
+                with_loader_criteria(Channel, self.channel_clause(profile), include_aliases=True),
+                with_loader_criteria(
+                    Programme, self.programme_clause(Programme.age_evidence, profile), include_aliases=True
+                ),
+            )
+            if len(self._criteria) >= 64:
+                self._criteria.clear()
+            held = (now, keys, built)
+            self._criteria[signature] = held
+        return held[2]
+
     def scope_statement(self, statement: Any, profile: Profile) -> Any:
         if not self.restricts(profile):
             return statement
-        return statement.options(
-            with_loader_criteria(Title, self.title_clause(profile), include_aliases=True),
-            with_loader_criteria(Channel, self.channel_clause(profile), include_aliases=True),
-            with_loader_criteria(
-                Programme, self.programme_clause(Programme.age_evidence, profile), include_aliases=True
-            ),
-        )
+        return statement.options(*self._loader_criteria(profile))
 
     async def allowed_refs(
         self, profile_id: str, refs: list[str], at: datetime | None = None, *, proven: bool = False
